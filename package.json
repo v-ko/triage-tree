@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "workspaces": [
+    "web-app"
+  ],
+  "scripts": {
+    "dev": "npm run --workspace=web-app dev",
+    "build": "npm run --workspace=web-app build"
+  }
+}

@@ -1,0 +1,147 @@
+"""FastAPI app factory and CLI runner for Triage Tree."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import sivkit
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sivkit.loop import AsyncioMainLoop
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from triage_tree_server.endpoints import build_router
+from triage_tree_server.model.task_item import TaskItem
+from triage_tree_server.storage_service import StorageService
+
+log = logging.getLogger(__name__)
+
+DEFAULT_PORT = 4180
+_WEB_APP_DIST = Path(__file__).resolve().parent / "_web_app_dist"
+_CORS_ORIGINS = [
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://localhost:4180",
+    "http://127.0.0.1:4180",
+]
+
+
+class NoCacheMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return response
+
+
+def create_app(data_dir: Path | None = None, seed_json: Path | None = None) -> FastAPI:
+    resolved_dir = data_dir or Path(
+        os.environ.get("TRIAGE_TREE_DATA_DIR", str(Path.home() / "triage_tree_data"))
+    )
+    resolved_seed = seed_json or (
+        Path(os.environ["TRIAGE_TREE_SEED_JSON"])
+        if os.environ.get("TRIAGE_TREE_SEED_JSON")
+        else None
+    )
+    storage = StorageService(resolved_dir)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        sivkit.set_main_loop(AsyncioMainLoop())
+        storage.start()
+        if (
+            resolved_seed is not None
+            and resolved_seed.is_file()
+            and not any(storage.store.find(type=TaskItem))
+        ):
+            payload = json.loads(resolved_seed.read_text(encoding="utf-8"))
+            count = storage.import_prototype_json(payload, replace=False)
+            log.info("Seeded %d items from %s", count, resolved_seed)
+        yield
+        storage.stop()
+
+    app = FastAPI(title="Triage Tree", lifespan=lifespan)
+    app.state.storage = storage
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.add_middleware(NoCacheMiddleware)
+    app.include_router(build_router(storage))
+
+    if not os.environ.get("TRIAGE_TREE_FRONTEND_DEV") and (_WEB_APP_DIST / "index.html").exists():
+        assets_dir = _WEB_APP_DIST / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="web_app_assets")
+
+        @app.get("/{spa_path:path}", include_in_schema=False)
+        async def spa_fallback(spa_path: str):
+            candidate = (_WEB_APP_DIST / spa_path).resolve()
+            if spa_path and _WEB_APP_DIST in candidate.parents and candidate.is_file():
+                return FileResponse(candidate)
+            return FileResponse(_WEB_APP_DIST / "index.html")
+
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="triage-tree",
+        description="Run the SivKit-backed Triage Tree server",
+    )
+    parser.add_argument(
+        "positional_port",
+        nargs="?",
+        type=int,
+        help=f"Port to listen on (default: {DEFAULT_PORT})",
+    )
+    parser.add_argument(
+        "-p",
+        "--port",
+        type=int,
+        default=None,
+        help=f"Port to listen on (overrides positional port; default: {DEFAULT_PORT})",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("TRIAGE_TREE_HOST", "127.0.0.1"),
+        help="Host interface to bind (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="SQLite data directory (default: ~/triage_tree_data)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=Path,
+        default=None,
+        help="Optional prototype JSON file to seed an empty database",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(level=os.environ.get("LOGLEVEL", "INFO"))
+    port = (
+        args.port
+        if args.port is not None
+        else args.positional_port
+        if args.positional_port is not None
+        else int(os.environ.get("TRIAGE_TREE_PORT", DEFAULT_PORT))
+    )
+    app = create_app(data_dir=args.data_dir, seed_json=args.seed)
+    uvicorn.run(app, host=args.host, port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

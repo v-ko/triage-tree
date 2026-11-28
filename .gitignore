@@ -1,0 +1,20 @@
+# Node
+node_modules/
+dist/
+
+# Built SPA served by Python server
+server/triage_tree_server/_web_app_dist/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+build/
+
+# Local / OS
+.DS_Store
+*.db
+*.db-wal
+*.db-shm

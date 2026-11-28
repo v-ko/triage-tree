@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "sivkit/*": [
+        "../sivkit/typescript/src/*"
+      ]
+    }
+  }
+}

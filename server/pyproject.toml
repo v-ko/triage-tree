@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "triage-tree-server"
+version = "0.1.0"
+description = "SivKit-backed task tree & triage review server"
+requires-python = ">=3.10"
+dependencies = [
+    "sivkit>=0.10.0",
+    "fastapi",
+    "uvicorn",
+]
+
+[project.scripts]
+triage-tree = "triage_tree_server.server:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+triage_tree_server = ["_web_app_dist/**"]
