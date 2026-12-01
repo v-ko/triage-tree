@@ -332,8 +332,7 @@ export function computeDerivedNodeStates(
     const ownDone = node.status === "done";
     const ownRejected = node.status === "rejected";
     const ownClosed = ownDone || ownRejected;
-    const ownInProgress =
-      !ownClosed && (node.status === "in-progress" || Boolean(node.hasAssignee));
+    const ownInProgress = !ownClosed && node.status === "in-progress";
     const ownReady = !ownClosed && !ownInProgress && node.status === "ready";
     const ownPeriodic =
       !ownClosed && isPeriodicTask(node) && !isPeriodicDueTask(node, today);
@@ -641,7 +640,7 @@ export function isReviewableNode(
     return !effFrozen;
   }
   if (isClosedStatus(node.status)) return false;
-  if (node.status === "ready" || node.status === "in-progress" || node.hasAssignee) return false;
+  if (node.status === "ready" || node.status === "in-progress") return false;
   if (node.metadata?.["skip-review"] === "true") return false;
   if (isBlocked) return false;
   if (effFrozen && !isFrozenRipenedTask(node, today)) return false;

@@ -64,8 +64,9 @@ export const AgentDispatchButton: React.FC<{
     isFrozen: item.isFrozenSelf,
     isRejected: item.isRejected,
   });
-  const primary =
-    DISPATCH_OPTIONS.find((o) => o.kind === defaultKind) ?? DISPATCH_OPTIONS[4];
+  const primary = defaultKind
+    ? (DISPATCH_OPTIONS.find((o) => o.kind === defaultKind) ?? DISPATCH_OPTIONS[4])
+    : null;
 
   useLayoutEffect(() => {
     if (!menuOpen || !wrapRef.current) return;
@@ -119,6 +120,10 @@ export const AgentDispatchButton: React.FC<{
       setBusy(false);
     }
   };
+
+  if (!defaultKind || !primary) {
+    return null;
+  }
 
   const disabled = busy || !state.t3Connected;
 

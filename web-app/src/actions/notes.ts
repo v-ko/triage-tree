@@ -43,12 +43,12 @@ export function defaultDispatchKindForItem(opts: {
   isInProgressExplicit: boolean;
   isFrozen: boolean;
   isRejected: boolean;
-}): AgentDispatchKind {
+}): AgentDispatchKind | null {
   if (opts.isDone) return "review";
   if (opts.isReady) return "implement";
   if (opts.isInProgressExplicit) return "continue";
   if (opts.isFrozen || opts.isRejected) return "plan";
-  return "next-step";
+  return null;
 }
 
 export function formatAgentDispatchPrompt(
@@ -59,7 +59,7 @@ export function formatAgentDispatchPrompt(
   const chain = [...state.getAncestorChain(item.parentId), item.title].filter(Boolean);
   const openBlockers = state
     .getOpenBlockerIds(item.id)
-    .map((bid) => state.itemsById.get(bid)?.title)
+    .map((bid) => state.getTreeNode(bid)?.title)
     .filter((t): t is string => Boolean(t));
 
   const introByKind: Record<AgentDispatchKind, string> = {
