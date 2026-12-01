@@ -11,7 +11,7 @@ import {
   Note,
   type T3ThreadRef,
 } from "../model/Note";
-import { Project } from "../model/Project";
+import { Folder } from "../model/Folder";
 import {
   BUFFER_ROOT_ID,
   SELF_ASSIGNEE_URI,
@@ -344,7 +344,7 @@ class NoteActions {
         changes.push(targetNode.changeFrom(updatedTask));
       }
       const displaceParent =
-        store.findEnclosingProjectId(targetNode.parentId) ?? BUFFER_ROOT_ID;
+        store.findEnclosingFolderId(targetNode.parentId) ?? BUFFER_ROOT_ID;
       const existingDisplace = store.agentsOf(displaceParent);
       let nextDisplaceRank =
         existingDisplace.length > 0 ? existingDisplace[0].rank / 2 : 1;
@@ -409,12 +409,12 @@ class NoteActions {
       return;
     }
     const parent = store.getNode(agent.parentId);
-    if (parent instanceof Project) {
+    if (parent instanceof Folder) {
       this.moveAgent(state, agentId, BUFFER_ROOT_ID, { prepend: true });
       return;
     }
     if (parent instanceof TaskItem) {
-      const dest = store.findEnclosingProjectId(parent.parentId) ?? BUFFER_ROOT_ID;
+      const dest = store.findEnclosingFolderId(parent.parentId) ?? BUFFER_ROOT_ID;
       this.moveAgent(state, agentId, dest, { prepend: true });
       return;
     }
@@ -467,7 +467,7 @@ class NoteActions {
     if (agents.length > 0) {
       const destParent = returnToBuffer
         ? BUFFER_ROOT_ID
-        : store.findEnclosingProjectId(item.parentId) ?? BUFFER_ROOT_ID;
+        : store.findEnclosingFolderId(item.parentId) ?? BUFFER_ROOT_ID;
       const existing = store.agentsOf(destParent);
       let nextRank = existing.length > 0 ? existing[0].rank / 2 : 1;
       for (const ag of agents) {
@@ -512,7 +512,7 @@ class NoteActions {
     const existingAgents = store.agentsOf(target.id);
     if (existingAgents.length > 0) {
       const displaceParent =
-        store.findEnclosingProjectId(target.parentId) ?? BUFFER_ROOT_ID;
+        store.findEnclosingFolderId(target.parentId) ?? BUFFER_ROOT_ID;
       const existingDest = store.agentsOf(displaceParent);
       let nextRank = existingDest.length > 0 ? existingDest[0].rank / 2 : 1;
       for (const ag of existingAgents) {
@@ -559,11 +559,11 @@ class NoteActions {
     if (unplaced.length === 0) return 0;
 
     const store = triage.storage.store;
-    const projectByT3Id = new Map<string, string>();
-    for (const proj of state.projectsById.values()) {
-      if (proj.t3ProjectId && !state.isEffectivelyArchived(proj.id)) {
-        if (!projectByT3Id.has(proj.t3ProjectId)) {
-          projectByT3Id.set(proj.t3ProjectId, proj.id);
+    const folderByT3Id = new Map<string, string>();
+    for (const folder of state.foldersById.values()) {
+      if (folder.t3ProjectId && !state.isEffectivelyArchived(folder.id)) {
+        if (!folderByT3Id.has(folder.t3ProjectId)) {
+          folderByT3Id.set(folder.t3ProjectId, folder.id);
         }
       }
     }
@@ -586,7 +586,7 @@ class NoteActions {
       const ag = store.getAgent(agView.id);
       if (!ag) continue;
       const dest =
-        (agView.t3ProjectId ? projectByT3Id.get(agView.t3ProjectId) : undefined) ??
+        (agView.t3ProjectId ? folderByT3Id.get(agView.t3ProjectId) : undefined) ??
         BUFFER_ROOT_ID;
       const updated = ag.copy();
       updated.replace({

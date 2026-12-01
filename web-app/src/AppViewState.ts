@@ -23,7 +23,7 @@ import {
   splitNoteTitleAndBody,
   T3ThreadRef,
 } from "./model/Note";
-import { Project, ProjectData } from "./model/Project";
+import { Folder, FolderData } from "./model/Folder";
 import {
   inspectSuggestionDelta,
   parseDeltaData,
@@ -58,7 +58,7 @@ import { TreeNode } from "./model/TreeNode";
 import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
 import { loadUiState } from "./services/UiStatePersistence";
 
-export type TreeNodeViewState = ProjectViewState | TaskItemViewState | NoteViewState;
+export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewState;
 
 export interface VisibleTreeRow {
   item: TreeNodeViewState;
@@ -77,7 +77,7 @@ export interface VisibleTreeRow {
 }
 
 export interface ArchivableSettledItem {
-  item: TaskItemViewState;
+  item: TaskItemViewState | FolderViewState;
   chain: string[];
   nestedCount: number;
 }
@@ -106,11 +106,11 @@ export interface ResolvedSuggestion {
   problems: string[];
 }
 
-export class ProjectViewState extends ProjectedViewState {
-  readonly nodeKind: "project" = "project";
-  _data: ProjectData;
+export class FolderViewState extends ProjectedViewState {
+  readonly nodeKind: "folder" = "folder";
+  _data: FolderData;
 
-  constructor(entity: Project) {
+  constructor(entity: Folder) {
     super();
     this._data = entity.data();
     makeObservable(this, {
@@ -118,7 +118,7 @@ export class ProjectViewState extends ProjectedViewState {
     });
   }
 
-  update(entity: Project): void {
+  update(entity: Folder): void {
     this._data = entity.data();
   }
 
@@ -156,18 +156,17 @@ export class ProjectViewState extends ProjectedViewState {
     return this._data.created_at;
   }
 
-  // Uniform TreeNodeViewState defaults for issue-only attributes
-  get status(): IssueStatus {
-    return "";
-  }
-  get isProjectSelf(): boolean {
+  get isFolderSelf(): boolean {
     return true;
   }
   get isNoteSelf(): boolean {
     return false;
   }
   get isDone(): boolean {
-    return false;
+    return Boolean(this._data.done);
+  }
+  get status(): IssueStatus {
+    return this.isDone ? "done" : "";
   }
   get isRejected(): boolean {
     return false;
@@ -179,16 +178,22 @@ export class ProjectViewState extends ProjectedViewState {
     return false;
   }
   get isFrozenSelf(): boolean {
-    return false;
+    return isFrozenTask({
+      frozen: Boolean(this._data.frozen),
+      frozenUntil: this._data.frozen_until ?? null,
+    });
   }
   get frozenUntil(): string {
-    return "";
+    return this._data.frozen_until || "";
   }
   get frozenSince(): string {
-    return "";
+    return this._data.frozen_since || "";
   }
   get isFrozenRipened(): boolean {
-    return false;
+    return isFrozenRipenedTask({
+      status: this.status,
+      frozenUntil: this._data.frozen_until ?? null,
+    });
   }
   get isPeriodicSelf(): boolean {
     return false;
@@ -209,10 +214,10 @@ export class ProjectViewState extends ProjectedViewState {
     return "";
   }
   get importance(): number {
-    return 0;
+    return clampImportance(this._data.importance ?? 0);
   }
   get dependsOnIds(): string[] {
-    return [];
+    return this._data.depends_on || [];
   }
   get humanAssignee(): string | null {
     return null;
@@ -223,8 +228,22 @@ export class ProjectViewState extends ProjectedViewState {
   get lastAssigneeName(): string {
     return "";
   }
-  getPeriodPhase(_scale: PhaseScale): PeriodPhaseInfo | null {
-    return null;
+  getPeriodPhase(scale: PhaseScale): PeriodPhaseInfo | null {
+    return computePeriodPhase(
+      {
+        status: this.status,
+        frozen: Boolean(this._data.frozen),
+        frozenUntil: this._data.frozen_until ?? null,
+        frozenSince: this._data.frozen_since ?? null,
+        period: null,
+        periodDays: null,
+        nextDue: null,
+        lastDone: null,
+        metadata: this._data.metadata,
+      },
+      scale,
+      this._data.created_at
+    );
   }
 }
 
@@ -719,7 +738,7 @@ export class SuggestionViewState extends ProjectedViewState {
 
 export class AppViewState {
   connected: boolean = false;
-  projectsById: ObservableMap<string, ProjectViewState> = observable.map();
+  foldersById: ObservableMap<string, FolderViewState> = observable.map();
   itemsById: ObservableMap<string, TaskItemViewState> = observable.map();
   notesById: ObservableMap<string, NoteViewState> = observable.map();
   agentsById: ObservableMap<string, AgentViewState> = observable.map();
@@ -784,7 +803,7 @@ export class AppViewState {
 
     makeObservable(this, {
       connected: observable,
-      projectsById: observable,
+      foldersById: observable,
       itemsById: observable,
       notesById: observable,
       agentsById: observable,
@@ -845,12 +864,16 @@ export class AppViewState {
   }
 
   getTreeNode(id: string): TreeNodeViewState | undefined {
-    return this.projectsById.get(id) ?? this.itemsById.get(id) ?? this.notesById.get(id);
+    return this.foldersById.get(id) ?? this.itemsById.get(id) ?? this.notesById.get(id);
+  }
+
+  getDepNode(id: string): FolderViewState | TaskItemViewState | undefined {
+    return this.itemsById.get(id) ?? this.foldersById.get(id);
   }
 
   get treeNodesById(): Map<string, TreeNodeViewState> {
     const map = new Map<string, TreeNodeViewState>();
-    for (const [id, p] of this.projectsById.entries()) map.set(id, p);
+    for (const [id, f] of this.foldersById.entries()) map.set(id, f);
     for (const [id, i] of this.itemsById.entries()) map.set(id, i);
     for (const [id, n] of this.notesById.entries()) {
       // Plain notes (without external URL attachment) live as first-class tree nodes
@@ -991,29 +1014,31 @@ export class AppViewState {
 
   get dependantsById(): Map<string, string[]> {
     const map = new Map<string, string[]>();
-    for (const item of this.itemsById.values()) {
-      for (const depId of item.dependsOnIds) {
-        if (!this.itemsById.has(depId)) continue;
+    const collect = (node: FolderViewState | TaskItemViewState) => {
+      for (const depId of node.dependsOnIds) {
+        if (!this.getDepNode(depId)) continue;
         let bucket = map.get(depId);
         if (!bucket) {
           bucket = [];
           map.set(depId, bucket);
         }
-        bucket.push(item.id);
+        bucket.push(node.id);
       }
-    }
+    };
+    for (const item of this.itemsById.values()) collect(item);
+    for (const folder of this.foldersById.values()) collect(folder);
     return map;
   }
 
   getDependsOnIds(itemId: string): string[] {
-    const item = this.itemsById.get(itemId);
-    if (!item) return [];
-    return item.dependsOnIds.filter((id) => this.itemsById.has(id));
+    const node = this.getDepNode(itemId);
+    if (!node) return [];
+    return node.dependsOnIds.filter((id) => Boolean(this.getDepNode(id)));
   }
 
   getOpenBlockerIds(itemId: string): string[] {
     return this.getDependsOnIds(itemId).filter((id) => {
-      const dep = this.itemsById.get(id);
+      const dep = this.getDepNode(id);
       return Boolean(dep && !this.isEffectivelyDone(id));
     });
   }
@@ -1044,23 +1069,23 @@ export class AppViewState {
     return false;
   }
 
-  /** Nearest enclosing Project's bound T3 workspace/project ID, if any. */
+  /** Nearest enclosing Folder's bound T3 workspace/project ID, if any. */
   getBoundT3ProjectId(nodeId: string): string | null {
     let cur = this.getTreeNode(nodeId);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
-      if (cur.nodeKind === "project" && cur.t3ProjectId) return cur.t3ProjectId;
+      if (cur.nodeKind === "folder" && cur.t3ProjectId) return cur.t3ProjectId;
       cur = this.getTreeNode(cur.parentId);
     }
     return null;
   }
 
-  /** Active TaskItem/Project cards explicitly parked in Buffer (if any). */
-  get bufferItems(): Array<ProjectViewState | TaskItemViewState> {
+  /** Active TaskItem/Folder cards explicitly parked in Buffer (if any). */
+  get bufferItems(): Array<FolderViewState | TaskItemViewState> {
     const nodes = (this.childrenByParentId.get(BUFFER_ROOT_ID) || []).filter(
-      (n): n is ProjectViewState | TaskItemViewState =>
-        (n.nodeKind === "issue" || n.nodeKind === "project") && !n.isArchivedSelf
+      (n): n is FolderViewState | TaskItemViewState =>
+        (n.nodeKind === "issue" || n.nodeKind === "folder") && !n.isArchivedSelf
     );
     return this.hidePrivate ? nodes.filter((n) => !n.isPrivateSelf) : nodes;
   }
@@ -1117,11 +1142,11 @@ export class AppViewState {
 
   get resolvedSuggestions(): ResolvedSuggestion[] {
     const existingMeta = (id: string) => {
-      const proj = this.projectsById.get(id);
-      if (proj) {
+      const folder = this.foldersById.get(id);
+      if (folder) {
         return {
-          parentId: proj.parentId,
-          title: proj.title || "Untitled project",
+          parentId: folder.parentId,
+          title: folder.title || "Untitled folder",
           isNote: false,
           entityKind: "issue" as const,
         };
@@ -1196,7 +1221,7 @@ export class AppViewState {
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? item.isFrozenSelf));
         const effSettled = !closed && !effFrozen && Boolean(derived?.settled);
         const openBlockers = item.dependsOnIds.filter((depId) => {
-          const dep = this.itemsById.get(depId);
+          const dep = this.getDepNode(depId);
           return Boolean(dep && !this.isEffectivelyDone(depId));
         });
         const blockerCount = openBlockers.length;
@@ -1295,7 +1320,10 @@ export class AppViewState {
         const effPrivate = ancPrivate || node.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
 
-        if (node.nodeKind === "issue" && (node.isDone || node.isRejected)) {
+        if (
+          (node.nodeKind === "issue" && (node.isDone || node.isRejected)) ||
+          (node.nodeKind === "folder" && node.isDone)
+        ) {
           const sub = inspectSubtree(node.id, effPrivate);
           if (!sub.hasOpen) {
             results.push({ item: node, chain, nestedCount: sub.count });

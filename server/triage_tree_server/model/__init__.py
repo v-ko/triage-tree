@@ -3,13 +3,13 @@ from triage_tree_server.model.agent import (
     Agent,
     T3Thread,
 )
+from triage_tree_server.model.folder import Folder
 from triage_tree_server.model.kanban import (
     KANBAN_ROOT_ID,
     KanbanCard,
     KanbanColumn,
 )
 from triage_tree_server.model.note import Note
-from triage_tree_server.model.project import Project
 from triage_tree_server.model.suggestion import (
     SUGGESTIONS_ROOT_ID,
     Suggestion,
@@ -25,11 +25,11 @@ __all__ = [
     "AGENT_ROOT_ID",
     "Agent",
     "BUFFER_ROOT_ID",
+    "Folder",
     "KANBAN_ROOT_ID",
     "KanbanCard",
     "KanbanColumn",
     "Note",
-    "Project",
     "SUGGESTIONS_ROOT_ID",
     "Suggestion",
     "T3Thread",

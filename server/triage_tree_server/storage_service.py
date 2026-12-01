@@ -24,8 +24,8 @@ from triage_tree_server.model import (
     TREE_ROOT_ID,
     UNPLACED_AGENTS_ROOT_ID,
     Agent,
+    Folder,
     Note,
-    Project,
     Suggestion,
     T3Thread,
     TaskItem,
@@ -52,7 +52,7 @@ def _clean_str_metadata(raw: dict[str, Any] | None) -> dict[str, str]:
 
 
 def _node_display_title(node: TreeNode) -> str:
-    if isinstance(node, (Project, TaskItem)):
+    if isinstance(node, (Folder, TaskItem)):
         return node.title
     if isinstance(node, Note):
         first = node.text.splitlines()[0].strip() if node.text else ""
@@ -180,7 +180,7 @@ class StorageService:
                     displace = [a for a in agents if a.id != keeper_id]
 
                 if displace:
-                    dest_parent = self.find_enclosing_project_id(task.parent_id) or BUFFER_ROOT_ID
+                    dest_parent = self.find_enclosing_folder_id(task.parent_id) or BUFFER_ROOT_ID
                     next_rank = next_rank_by_dest.get(
                         dest_parent, self.next_agent_rank(dest_parent, prepend=True)
                     )
@@ -264,13 +264,13 @@ class StorageService:
             cur = self.store.find_one(id=cur.parent_id)
         return False
 
-    def find_enclosing_project_id(
+    def find_enclosing_folder_id(
         self,
         start_id: str | None,
         *,
         exclude_ids: set[str] | None = None,
     ) -> str | None:
-        """Walk up from `start_id` to find the nearest surviving non-archived Project."""
+        """Walk up from `start_id` to find the nearest surviving non-archived Folder."""
         excluded = exclude_ids or set()
         cur_id = start_id or ""
         seen: set[str] = set()
@@ -280,7 +280,7 @@ class StorageService:
             if not isinstance(entity, TreeNode):
                 break
             if (
-                isinstance(entity, Project)
+                isinstance(entity, Folder)
                 and entity.id not in excluded
                 and not self._is_effectively_archived(entity.id)
             ):
@@ -357,7 +357,7 @@ class StorageService:
             raise KeyError(f"Parent {parent_id!r} not found")
         if not isinstance(parent, TreeNode):
             raise ValueError(
-                f"Parent {parent_id!r} must be a TreeNode (Project, TaskItem, or Note), tree root, or buffer root"
+                f"Parent {parent_id!r} must be a TreeNode (Folder, TaskItem, or Note), tree root, or buffer root"
             )
 
     def _validate_agent_parent(self, parent_id: str) -> None:
@@ -366,41 +366,53 @@ class StorageService:
         parent = self.store.find_one(id=parent_id)
         if parent is None:
             raise KeyError(f"Agent parent {parent_id!r} not found")
-        if not isinstance(parent, (Project, TaskItem)):
+        if not isinstance(parent, (Folder, TaskItem)):
             raise ValueError(
-                f"Agent parent {parent_id!r} must be a Project, TaskItem, buffer root, or unplaced root"
+                f"Agent parent {parent_id!r} must be a Folder, TaskItem, buffer root, or unplaced root"
             )
 
-    @action("triage.add_project", issuer="service")
-    def add_project(
+    @action("triage.add_folder", issuer="service")
+    def add_folder(
         self,
         title: str,
         *,
         parent_id: str = TREE_ROOT_ID,
         description: str = "",
+        done: bool = False,
+        importance: float = 0.0,
+        frozen: bool = False,
+        frozen_until: str | None = None,
+        frozen_since: str | None = None,
+        depends_on: list[str] | None = None,
         t3_project_id: str | None = None,
         private: bool = False,
         archived_at: str | None = None,
         metadata: dict[str, Any] | None = None,
         prepend: bool = False,
-        project_id: str | None = None,
-    ) -> Project:
+        folder_id: str | None = None,
+    ) -> Folder:
         self._validate_tree_parent(parent_id)
         kwargs: dict[str, Any] = {
             "parent_id": parent_id,
             "title": title,
             "description": description,
+            "done": done,
+            "importance": max(0.0, min(10.0, round(float(importance), 1))),
+            "frozen": frozen or bool(frozen_until),
+            "frozen_until": frozen_until,
+            "frozen_since": frozen_since,
+            "depends_on": list(depends_on or []),
             "t3_project_id": t3_project_id,
             "private": private,
             "archived_at": archived_at,
             "rank": self.next_rank(parent_id, prepend=prepend),
             "metadata": _clean_str_metadata(metadata),
         }
-        if project_id:
-            kwargs["id"] = project_id
-        project = Project(**kwargs)
-        self.store.insert_one(project)
-        return project
+        if folder_id:
+            kwargs["id"] = folder_id
+        folder = Folder(**kwargs)
+        self.store.insert_one(folder)
+        return folder
 
     @action("triage.add_item", issuer="service")
     def add_item(
@@ -579,15 +591,25 @@ class StorageService:
             return out
 
         def serialize_node(node: TreeNode) -> dict[str, Any]:
-            if isinstance(node, Project):
+            if isinstance(node, Folder):
                 out: dict[str, Any] = {
                     "id": node.id,
                     "parent_id": node.parent_id,
-                    "type_name": "Project",
+                    "type_name": "Folder",
                     "title": node.title,
                 }
                 if node.description:
                     out["description"] = node.description
+                if node.done:
+                    out["done"] = True
+                if node.importance:
+                    out["importance"] = node.importance
+                if node.frozen:
+                    out["frozen"] = True
+                    if node.frozen_until:
+                        out["frozen_until"] = node.frozen_until
+                if node.depends_on:
+                    out["depends_on"] = list(node.depends_on)
                 if node.t3_project_id:
                     out["t3_project_id"] = node.t3_project_id
                 if node.private:
@@ -731,9 +753,9 @@ class StorageService:
                 if parent_ent is None:
                     raise ValueError(f"Target parent {parent_id!r} not found")
                 if for_agent:
-                    if not isinstance(parent_ent, (Project, TaskItem)):
+                    if not isinstance(parent_ent, (Folder, TaskItem)):
                         raise ValueError(
-                            f"Target parent {parent_id!r} for an Agent must be a Project, TaskItem, buffer root, or unplaced root"
+                            f"Target parent {parent_id!r} for an Agent must be a Folder, TaskItem, buffer root, or unplaced root"
                         )
                 elif not isinstance(parent_ent, TreeNode):
                     raise ValueError(
@@ -757,7 +779,7 @@ class StorageService:
                 meta = dict(spec.get("metadata") or {})
                 raw_type = str(spec.get("type_name") or "").strip()
                 raw_kind = str(spec.get("kind") or meta.get("kind") or "").strip().lower()
-                is_project = raw_type == "Project" or raw_kind == "project"
+                is_folder = raw_type in ("Folder", "Project") or raw_kind in ("folder", "project")
                 is_note = raw_type == "Note" or raw_kind == "note"
 
                 explicit_id: str | None = None
@@ -773,12 +795,18 @@ class StorageService:
                 )
 
                 entity: TreeNode
-                if is_project:
+                if is_folder:
                     meta.pop("kind", None)
-                    p_kwargs: dict[str, Any] = {
+                    f_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
-                        "title": str(spec.get("title", "")).strip() or "Untitled project",
+                        "title": str(spec.get("title", "")).strip() or "Untitled folder",
                         "description": str(spec.get("description") or spec.get("notes") or ""),
+                        "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
+                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
+                        "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
+                        "frozen_until": spec.get("frozen_until"),
+                        "frozen_since": spec.get("frozen_since"),
+                        "depends_on": list(spec.get("depends_on") or []),
                         "t3_project_id": spec.get("t3_project_id") or meta.pop("t3-project-id", None),
                         "private": bool(spec.get("private", False)),
                         "archived_at": spec.get("archived_at"),
@@ -786,8 +814,8 @@ class StorageService:
                         "metadata": _clean_str_metadata(meta),
                     }
                     if explicit_id:
-                        p_kwargs["id"] = explicit_id
-                    entity = Project(**p_kwargs)
+                        f_kwargs["id"] = explicit_id
+                    entity = Folder(**f_kwargs)
                 elif is_note:
                     now = _now_iso()
                     content: dict[str, Any] = {}
@@ -940,11 +968,16 @@ class StorageService:
                 )
 
                 target_type = str(spec.get("target_type") or spec.get("type_name") or "TaskItem").strip()
-                if target_type == "Project":
+                if target_type in ("Folder", "Project"):
                     promoted_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": title,
                         "description": description,
+                        "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
+                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
+                        "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
+                        "frozen_until": spec.get("frozen_until"),
+                        "depends_on": list(spec.get("depends_on") or []),
                         "t3_project_id": spec.get("t3_project_id"),
                         "private": existing.private,
                         "archived_at": existing.archived_at,
@@ -952,7 +985,7 @@ class StorageService:
                         "created_at": existing.created_at,
                         "metadata": _clean_str_metadata(meta),
                     }
-                    target_cls: type[TreeNode] = Project
+                    target_cls: type[TreeNode] = Folder
                 else:
                     promoted_kwargs = {
                         "parent_id": parent_id,
@@ -1026,13 +1059,27 @@ class StorageService:
                         else alloc_rank(new_parent)
                     )
 
-                if isinstance(existing, Project):
+                if isinstance(existing, Folder):
                     if "title" in spec and spec["title"] is not None:
                         updates["title"] = str(spec["title"])
                     if "description" in spec or "notes" in spec:
                         desc = spec.get("description") if "description" in spec else spec.get("notes")
                         if desc is not None:
                             updates["description"] = str(desc)
+                    if "done" in spec and spec["done"] is not None:
+                        updates["done"] = bool(spec["done"])
+                    elif "status" in spec and spec["status"] is not None:
+                        updates["done"] = str(spec["status"]).strip() == "done"
+                    if "importance" in spec and spec["importance"] is not None:
+                        updates["importance"] = max(0.0, min(10.0, round(float(spec["importance"]), 1)))
+                    if "frozen" in spec and spec["frozen"] is not None:
+                        updates["frozen"] = bool(spec["frozen"])
+                    if "frozen_until" in spec:
+                        updates["frozen_until"] = spec["frozen_until"]
+                    if "frozen_since" in spec:
+                        updates["frozen_since"] = spec["frozen_since"]
+                    if "depends_on" in spec and isinstance(spec["depends_on"], list):
+                        updates["depends_on"] = [str(d) for d in spec["depends_on"] if str(d).strip()]
                     if "t3_project_id" in spec:
                         updates["t3_project_id"] = spec["t3_project_id"]
                     if "private" in spec and spec["private"] is not None:
@@ -1157,7 +1204,7 @@ class StorageService:
                                     attrs.evolve(target_parent_ent, human_assignee=None),
                                 ).asdict()
                             displace_parent = (
-                                self.find_enclosing_project_id(
+                                self.find_enclosing_folder_id(
                                     target_parent_ent.parent_id, exclude_ids=deleted_ids
                                 )
                                 or BUFFER_ROOT_ID
@@ -1206,7 +1253,7 @@ class StorageService:
 
                 subtree_ids = {n.id for n in to_delete}
                 rescue_parent = (
-                    self.find_enclosing_project_id(
+                    self.find_enclosing_folder_id(
                         existing.parent_id, exclude_ids=deleted_ids | subtree_ids
                     )
                     or BUFFER_ROOT_ID
@@ -1352,7 +1399,7 @@ class StorageService:
         pending_dispatch: bool | None = None,
         prepend: bool = False,
         local_environment_id: str | None = None,
-        target_override: TaskItem | Project | None = None,
+        target_override: TaskItem | Folder | None = None,
     ) -> list[Change]:
         """Validate and construct all atomic Changes to move (or create) an Agent."""
         if target_override is None:
@@ -1381,7 +1428,7 @@ class StorageService:
                     )
                 )
             displace_parent = (
-                self.find_enclosing_project_id(target_entity.parent_id) or BUFFER_ROOT_ID
+                self.find_enclosing_folder_id(target_entity.parent_id) or BUFFER_ROOT_ID
             )
             displaced_rank = self.next_agent_rank(displace_parent, prepend=True)
             for other in list(self.store.find(type=Agent, parent_id=target_entity.id)):
@@ -1485,20 +1532,20 @@ class StorageService:
         return_to_buffer: bool = False,
         pending: bool = False,
         local_environment_id: str | None = None,
-    ) -> TaskItem | Project:
-        """Assign or unassign a human (`user:me`) or T3 Agent on a TaskItem (auto-promoting a Note) or Project lobby."""
+    ) -> TaskItem | Folder:
+        """Assign or unassign a human (`user:me`) or T3 Agent on a TaskItem (auto-promoting a Note) or Folder lobby."""
         raw_target = self.store.find_one(id=item_id)
-        if not isinstance(raw_target, (TaskItem, Project, Note)):
+        if not isinstance(raw_target, (TaskItem, Folder, Note)):
             raise KeyError(f"TreeNode {item_id!r} not found")
 
         raw_assignee = (assignee or "").strip()
         changes: list[Change] = []
 
         # Auto-promote a Note in-place (same ID!) to TaskItem when assigning an agent or human
-        target: TaskItem | Project
+        target: TaskItem | Folder
         if isinstance(raw_target, Note):
             if not raw_assignee:
-                raise KeyError(f"TaskItem or Project {item_id!r} not found")
+                raise KeyError(f"TaskItem or Folder {item_id!r} not found")
             lines = raw_target.text.splitlines() if raw_target.text else []
             title = (lines[0].strip() if lines else "") or raw_target.url or "Untitled item"
             desc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
@@ -1527,16 +1574,16 @@ class StorageService:
                     dest_ent = self.store.find_one(id=destination)
                     if dest_ent is None:
                         raise KeyError(f"Destination {destination!r} not found")
-                    if not isinstance(dest_ent, Project):
+                    if not isinstance(dest_ent, Folder):
                         raise ValueError(
-                            f"Unassign destination {destination!r} must be a Project, buffer root, or unplaced root"
+                            f"Unassign destination {destination!r} must be a Folder, buffer root, or unplaced root"
                         )
             if isinstance(target, TaskItem) and target.human_assignee:
                 changes.append(Change.update(target, attrs.evolve(target, human_assignee=None)))
             dest_parent = (
                 destination
                 or (BUFFER_ROOT_ID if return_to_buffer else None)
-                or self.find_enclosing_project_id(target.parent_id)
+                or self.find_enclosing_folder_id(target.parent_id)
                 or UNPLACED_AGENTS_ROOT_ID
             )
             dest_rank = self.next_agent_rank(dest_parent, prepend=True)
@@ -1558,14 +1605,14 @@ class StorageService:
             if changes:
                 self.store.apply_delta(Delta.from_changes(changes))
             result = self.store.find_one(id=item_id)
-            assert isinstance(result, (TaskItem, Project))
+            assert isinstance(result, (TaskItem, Folder))
             return result
 
         # Human assignment ("user:me") — only applies to TaskItem
         if _is_human_assignee(raw_assignee):
             if not isinstance(target, TaskItem):
                 raise ValueError("Human assignment is only supported on TaskItem issues")
-            displace_parent = self.find_enclosing_project_id(target.parent_id) or BUFFER_ROOT_ID
+            displace_parent = self.find_enclosing_folder_id(target.parent_id) or BUFFER_ROOT_ID
             displaced_rank = self.next_agent_rank(displace_parent, prepend=True)
             for agent in list(self.store.find(type=Agent, parent_id=target.id)):
                 if not isinstance(agent, Agent):
@@ -1646,16 +1693,16 @@ class StorageService:
             self.store.apply_delta(Delta.from_changes(changes))
 
         result = self.store.find_one(id=item_id)
-        assert isinstance(result, (TaskItem, Project))
+        assert isinstance(result, (TaskItem, Folder))
         return result
 
     @action("triage.import_prototype_json", issuer="service")
     def import_prototype_json(self, payload: dict[str, Any], replace: bool = False) -> int:
-        """Import nested {nodes, buffer} prototype JSON into Project, TaskItem, and buffer Note entities."""
+        """Import nested {nodes, buffer} prototype JSON into Folder, TaskItem, and buffer Note entities."""
         changes: list[Change] = []
         removed_node_ids: set[str] = set()
         if replace:
-            for existing in list(self.store.find(type=Project)):
+            for existing in list(self.store.find(type=Folder)):
                 changes.append(Change.delete(existing))
                 removed_node_ids.add(existing.id)
             for existing in list(self.store.find(type=TaskItem)):
@@ -1670,9 +1717,9 @@ class StorageService:
             for idx, raw in enumerate(items, start=1):
                 item_id = raw.get("id")
                 raw_meta = dict(raw.get("meta") or raw.get("metadata") or {})
-                is_project = (
-                    raw.get("type_name") == "Project"
-                    or str(raw_meta.get("kind") or "").lower() == "project"
+                is_folder = (
+                    raw.get("type_name") in ("Folder", "Project")
+                    or str(raw_meta.get("kind") or "").lower() in ("folder", "project")
                     or str(raw_meta.get("container") or "").lower() == "true"
                 )
                 raw_meta.pop("kind", None)
@@ -1686,11 +1733,35 @@ class StorageService:
                     or (now if (archived_raw is True or str(archived_raw).strip().lower() == "true") else None)
                 )
                 entity: TreeNode
-                if is_project:
-                    p_kwargs: dict[str, Any] = {
+                if is_folder:
+                    raw_status = str(raw.get("status") if "status" in raw else raw_meta.pop("status", "") or "").strip()
+                    done = bool(raw.get("done", False)) or raw_status == "done"
+                    raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
+                    try:
+                        importance = max(0.0, min(10.0, round(float(raw_imp), 1)))
+                    except (TypeError, ValueError):
+                        importance = 0.0
+                    frozen_until = raw.get("frozen_until") or str(raw_meta.pop("frozen-until", "") or "").strip() or None
+                    frozen_since = raw.get("frozen_since") or str(raw_meta.pop("frozen-since", "") or "").strip() or None
+                    raw_frozen = raw.get("frozen") if "frozen" in raw else raw_meta.pop("frozen", False)
+                    frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
+                    raw_deps = raw.get("depends_on") if "depends_on" in raw else raw_meta.pop("depends-on", None)
+                    if isinstance(raw_deps, list):
+                        depends_on = [str(d).strip() for d in raw_deps if str(d).strip()]
+                    elif isinstance(raw_deps, str):
+                        depends_on = [d.strip() for d in raw_deps.split(",") if d.strip()]
+                    else:
+                        depends_on = []
+                    f_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": str(raw.get("title", "")),
                         "description": desc,
+                        "done": done,
+                        "importance": importance,
+                        "frozen": frozen,
+                        "frozen_until": frozen_until,
+                        "frozen_since": frozen_since,
+                        "depends_on": depends_on,
                         "t3_project_id": raw.get("t3_project_id") or raw_meta.pop("t3-project-id", None),
                         "private": private,
                         "archived_at": archived_at,
@@ -1698,8 +1769,8 @@ class StorageService:
                         "metadata": _clean_str_metadata(raw_meta),
                     }
                     if item_id:
-                        p_kwargs["id"] = str(item_id)
-                    entity = Project(**p_kwargs)
+                        f_kwargs["id"] = str(item_id)
+                    entity = Folder(**f_kwargs)
                 else:
                     status = str(raw.get("status") if "status" in raw else raw_meta.pop("status", "") or "").strip()
                     if status not in ("", "ready", "in-progress", "done", "rejected"):

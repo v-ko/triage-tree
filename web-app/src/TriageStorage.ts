@@ -6,32 +6,32 @@ import { action, registerRootActionChangesHandler } from "sivkit/registries/Acti
 import { Projector, registerProjection } from "sivkit/registries/Projection";
 import { getLogger } from "sivkit/logging";
 import { Agent, T3Thread } from "./model/Agent";
+import { Folder } from "./model/Folder";
 import { KANBAN_ROOT_ID, KanbanCard, KanbanColumn } from "./model/Kanban";
 import { Note } from "./model/Note";
-import { Project } from "./model/Project";
 import { Suggestion } from "./model/Suggestion";
 import { TaskItem } from "./model/TaskItem";
 import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode } from "./model/TreeNode";
 
 // Ensure all @entityType classes are retained and registered at startup
-void [TreeNode, Project, TaskItem, Note, Agent, T3Thread, Suggestion, KanbanColumn, KanbanCard];
+void [TreeNode, Folder, TaskItem, Note, Agent, T3Thread, Suggestion, KanbanColumn, KanbanCard];
 
 const log = getLogger("TriageStorage");
 
-export type AnyTreeNode = Project | TaskItem | Note;
+export type AnyTreeNode = Folder | TaskItem | Note;
 
 export class TriageStore extends InMemoryStore {
   getNode(id: string): AnyTreeNode | undefined {
     const found = this.findOne({ id });
-    if (found instanceof Project || found instanceof TaskItem || found instanceof Note) {
+    if (found instanceof Folder || found instanceof TaskItem || found instanceof Note) {
       return found;
     }
     return undefined;
   }
 
-  getProject(id: string): Project | undefined {
+  getFolder(id: string): Folder | undefined {
     const found = this.findOne({ id });
-    return found instanceof Project ? found : undefined;
+    return found instanceof Folder ? found : undefined;
   }
 
   getItem(id: string): TaskItem | undefined {
@@ -59,19 +59,19 @@ export class TriageStore extends InMemoryStore {
     return found instanceof Suggestion ? found : undefined;
   }
 
-  /** All TreeNode children (`Project | TaskItem | Note`) under `parentId`, sorted by rank. */
+  /** All TreeNode children (`Folder | TaskItem | Note`) under `parentId`, sorted by rank. */
   treeChildrenOf(parentId: string): AnyTreeNode[] {
     const raw = Array.from(this.find({ parentId })).filter(
       (e): e is AnyTreeNode =>
-        e instanceof Project || e instanceof TaskItem || e instanceof Note
+        e instanceof Folder || e instanceof TaskItem || e instanceof Note
     );
     return TreeNode.sortByRank(raw);
   }
 
-  /** Non-Note tree children (`Project | TaskItem`), useful during staged rollout. */
-  childrenOf(parentId: string): Array<Project | TaskItem> {
+  /** Non-Note tree children (`Folder | TaskItem`), useful during staged rollout. */
+  childrenOf(parentId: string): Array<Folder | TaskItem> {
     const raw = Array.from(this.find({ parentId })).filter(
-      (e): e is Project | TaskItem => e instanceof Project || e instanceof TaskItem
+      (e): e is Folder | TaskItem => e instanceof Folder || e instanceof TaskItem
     );
     return TreeNode.sortByRank(raw);
   }
@@ -125,8 +125,8 @@ export class TriageStore extends InMemoryStore {
     return false;
   }
 
-  /** Walk up from `startId` to find the nearest surviving non-archived Project. */
-  findEnclosingProjectId(
+  /** Walk up from `startId` to find the nearest surviving non-archived Folder. */
+  findEnclosingFolderId(
     startId: string | null | undefined,
     excludeIds?: ReadonlySet<string>
   ): string | null {
@@ -137,7 +137,7 @@ export class TriageStore extends InMemoryStore {
       const node = this.getNode(curId);
       if (!node) break;
       if (
-        node instanceof Project &&
+        node instanceof Folder &&
         (!excludeIds || !excludeIds.has(node.id)) &&
         !this.isEffectivelyArchived(node.id)
       ) {
@@ -168,8 +168,8 @@ export class TriageStore extends InMemoryStore {
       if (curId === itemId) return true;
       if (visited.has(curId)) continue;
       visited.add(curId);
-      const cur = this.getItem(curId);
-      if (!cur) continue;
+      const cur = this.getNode(curId);
+      if (!(cur instanceof TaskItem || cur instanceof Folder)) continue;
       for (const nextId of cur.dependsOn) {
         stack.push(nextId);
       }
@@ -178,19 +178,20 @@ export class TriageStore extends InMemoryStore {
   }
 
   isBlocked(itemId: string): boolean {
-    const item = this.getItem(itemId);
-    if (!item) return false;
-    for (const depId of item.dependsOn) {
-      const dep = this.getItem(depId);
-      if (dep && dep.status !== "done") return true;
+    const node = this.getNode(itemId);
+    if (!(node instanceof TaskItem || node instanceof Folder)) return false;
+    for (const depId of node.dependsOn) {
+      const dep = this.getNode(depId);
+      if (dep instanceof TaskItem && dep.status !== "done") return true;
+      if (dep instanceof Folder && !dep.done) return true;
     }
     return false;
   }
 
   /**
-   * Delete a TreeNode and all descendant TreeNodes (`Project | TaskItem | Note`),
-   * rescuing any contained Agents to the nearest surviving enclosing Project lobby
-   * (or Buffer) and pruning `depends_on` references on surviving TaskItems.
+   * Delete a TreeNode and all descendant TreeNodes (`Folder | TaskItem | Note`),
+   * rescuing any contained Agents to the nearest surviving enclosing Folder lobby
+   * (or Buffer) and pruning `depends_on` references on surviving TaskItems & Folders.
    */
   removeSubtree(id: string): void {
     const root = this.getNode(id);
@@ -210,7 +211,7 @@ export class TriageStore extends InMemoryStore {
 
     // Rescue every Agent parked/assigned inside the deleted subtree
     const rescueParent =
-      this.findEnclosingProjectId(root.parentId, removedIds) ?? BUFFER_ROOT_ID;
+      this.findEnclosingFolderId(root.parentId, removedIds) ?? BUFFER_ROOT_ID;
     const existingRescueAgents = this.agentsOf(rescueParent);
     let rescueRank = existingRescueAgents.length > 0 ? existingRescueAgents[0].rank / 2 : 1;
 
@@ -230,9 +231,9 @@ export class TriageStore extends InMemoryStore {
       this.removeOne(node);
     }
 
-    // Clean up any depends_on references pointing to removed items
+    // Clean up any depends_on references pointing to removed nodes
     for (const entity of Array.from(this.find({}))) {
-      if (!(entity instanceof TaskItem)) continue;
+      if (!(entity instanceof TaskItem || entity instanceof Folder)) continue;
       const deps = entity.dependsOn;
       if (!deps.some((d) => removedIds.has(d))) continue;
       const nextDeps = deps.filter((d) => !removedIds.has(d));

@@ -238,6 +238,38 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
+    # 3b. Project -> Folder (adds done, importance, frozen, depends_on)
+    proj_rows = conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Project'"
+    ).fetchall()
+    for ent_id, raw_json in proj_rows:
+        old = json.loads(raw_json)
+        folder_dict = {
+            "id": old.get("id", ent_id),
+            "parent_id": str(old.get("parent_id") or TREE_ROOT_ID),
+            "rank": float(old.get("rank", 1.0)),
+            "created_at": str(old.get("created_at") or now_iso),
+            "title": str(old.get("title") or ""),
+            "description": str(old.get("description") or ""),
+            "done": bool(old.get("done", False)),
+            "importance": max(0.0, min(10.0, round(_parse_float(old.get("importance", 0.0), 0.0), 1))),
+            "frozen": bool(old.get("frozen", False)),
+            "frozen_until": old.get("frozen_until"),
+            "frozen_since": old.get("frozen_since"),
+            "depends_on": _parse_depends_on(old.get("depends_on")),
+            "t3_project_id": old.get("t3_project_id"),
+            "private": bool(old.get("private", False)),
+            "archived_at": old.get("archived_at"),
+            "metadata": dict(old.get("metadata") or {}) if isinstance(old.get("metadata"), dict) else {},
+            "type_name": "Folder",
+        }
+        conn.execute(
+            "UPDATE entities SET type_name = 'Folder', data_json = ? WHERE id = ?",
+            (json.dumps(folder_dict, ensure_ascii=False), ent_id),
+        )
+    if proj_rows:
+        log.info("Migrated %d Project rows to Folder in %s", len(proj_rows), db_path)
+
     # Track all existing entity IDs so we never overwrite an unrelated entity on T3Thread creation
     all_entity_ids: set[str] = set()
     existing_t3_ids: set[str] = set()
@@ -246,8 +278,8 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         if row_type == "T3Thread":
             existing_t3_ids.add(row_id)
 
-    # 4. Legacy TaskItem (notes/collapsed/untyped metadata) -> Project or typed TaskItem + T3Thread
-    migrated_projects = 0
+    # 4. Legacy TaskItem (notes/collapsed/untyped metadata) -> Folder or typed TaskItem + T3Thread
+    migrated_folders = 0
     migrated_tasks = 0
     created_agents_from_tasks = 0
     ti_rows_post = conn.execute(
@@ -258,7 +290,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
     parent_by_id: dict[str, str] = {}
     directly_archived_ids: set[str] = set()
     for row_id, row_type, row_json in conn.execute(
-        "SELECT id, type_name, data_json FROM entities WHERE type_name IN ('Project', 'TaskItem', 'Note')"
+        "SELECT id, type_name, data_json FROM entities WHERE type_name IN ('Folder', 'Project', 'TaskItem', 'Note')"
     ).fetchall():
         d = json.loads(row_json)
         parent_by_id[row_id] = str(d.get("parent_id") or "")
@@ -296,7 +328,11 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
 
         raw_kind = str(meta.pop("kind", "") or "").strip().lower()
         raw_container = meta.pop("container", None)
-        is_project = raw_kind == "project" or raw_container is True or str(raw_container).strip().lower() == "true"
+        is_folder = (
+            raw_kind in ("project", "folder")
+            or raw_container is True
+            or str(raw_container).strip().lower() == "true"
+        )
 
         raw_archived = meta.pop("archived", None)
         archived_at_raw = str(meta.pop("archived-at", "") or "").strip()
@@ -312,26 +348,40 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         assignee_pending = str(meta.pop("assignee-pending", "") or "").strip().lower() == "true"
         assignee_ref = parse_t3_thread_uri(assignee_uri) if assignee_uri else None
 
-        if is_project:
+        if is_folder:
+            raw_status = str(meta.pop("status", "") or "").strip()
+            done = raw_status == "done"
+            importance = max(0.0, min(10.0, round(_parse_float(meta.pop("importance", 0.0), 0.0), 1)))
+            frozen_until = str(meta.pop("frozen-until", "") or "").strip() or None
+            frozen_since = str(meta.pop("frozen-since", "") or "").strip() or None
+            raw_frozen = meta.pop("frozen", None)
+            frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
+            depends_on = _parse_depends_on(meta.pop("depends-on", None))
             clean_meta = {str(k): str(v) for k, v in meta.items() if v is not None}
-            proj_dict = {
+            folder_dict = {
                 "id": old.get("id", ent_id),
                 "parent_id": parent_id,
                 "rank": rank,
                 "created_at": created_at,
                 "title": title,
                 "description": description,
+                "done": done,
+                "importance": importance,
+                "frozen": frozen,
+                "frozen_until": frozen_until,
+                "frozen_since": frozen_since,
+                "depends_on": depends_on,
                 "t3_project_id": t3_project_id,
                 "private": private,
                 "archived_at": archived_at,
                 "metadata": clean_meta,
-                "type_name": "Project",
+                "type_name": "Folder",
             }
             conn.execute(
-                "UPDATE entities SET type_name = 'Project', data_json = ? WHERE id = ?",
-                (json.dumps(proj_dict, ensure_ascii=False), ent_id),
+                "UPDATE entities SET type_name = 'Folder', data_json = ? WHERE id = ?",
+                (json.dumps(folder_dict, ensure_ascii=False), ent_id),
             )
-            migrated_projects += 1
+            migrated_folders += 1
         else:
             raw_status = str(meta.pop("status", "") or "").strip()
             if raw_status not in ("", "ready", "in-progress", "done", "rejected"):
@@ -411,10 +461,10 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
                 existing_t3_ids.add(assignee_ref.thread_id)
                 created_agents_from_tasks += 1
 
-    if migrated_projects or migrated_tasks:
+    if migrated_folders or migrated_tasks:
         log.info(
-            "Migrated %d Projects, %d TaskItems, %d active T3Thread placements in %s",
-            migrated_projects,
+            "Migrated %d Folders, %d TaskItems, %d active T3Thread placements in %s",
+            migrated_folders,
             migrated_tasks,
             created_agents_from_tasks,
             db_path,

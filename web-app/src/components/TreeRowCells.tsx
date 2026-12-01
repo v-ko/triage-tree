@@ -38,9 +38,8 @@ export const PhaseCell: React.FC<{
 }> = observer(({ state, row, linking }) => {
   const [dragStep, setDragStep] = useState<number | null>(null);
   const { item, effFrozen, derivedFrozenUntil, derivedFrozenSince } = row;
-  const isProject = item.nodeKind === "project";
   const closed = item.isDone || item.isRejected;
-  const canDragFreeze = !linking && !isProject && !closed && !item.isPeriodicSelf;
+  const canDragFreeze = !linking && !closed && !item.isPeriodicSelf;
   const ownPhase = closed ? null : item.getPeriodPhase(state.phaseScale);
   const phase =
     ownPhase ??

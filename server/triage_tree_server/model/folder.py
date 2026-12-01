@@ -1,0 +1,26 @@
+"""First-class Folder entity (tree grouping scope & multi-agent lobby)."""
+
+from __future__ import annotations
+
+import attrs
+from sivkit.libs.model import entity_type
+
+from triage_tree_server.model.tree_node import TreeNode
+
+
+@entity_type
+class Folder(TreeNode):
+    """A folder / scope node in the tree that groups child nodes, supports done/frozen/importance/deps, and hosts lobby agents."""
+
+    title: str = ""
+    description: str = ""
+    done: bool = False
+    importance: float = 0.0
+    frozen: bool = False
+    frozen_until: str | None = None
+    frozen_since: str | None = None
+    depends_on: list[str] = attrs.Factory(list)
+    t3_project_id: str | None = None
+    private: bool = False
+    archived_at: str | None = None
+    metadata: dict[str, str] = attrs.Factory(dict)

@@ -137,7 +137,11 @@ export function inspectSuggestionDelta(
       const meta = (fwd.metadata as Record<string, unknown> | undefined) || {};
       const isFrozen =
         fwd.frozen === true || meta.frozen === "true" || meta.frozen === true;
-      const isProject = fwd.type_name === "Project" || meta.kind === "project";
+      const isFolder =
+        fwd.type_name === "Folder" ||
+        fwd.type_name === "Project" ||
+        meta.kind === "folder" ||
+        meta.kind === "project";
       if (existingMeta(id)) {
         problems.push(`Item "${title}" (${id}) already exists.`);
       }
@@ -150,7 +154,7 @@ export function inspectSuggestionDelta(
         isNote,
         entityKind,
         isFrozen,
-        isProject,
+        isProject: isFolder,
       });
     } else if (change.isUpdate()) {
       const meta = existingMeta(change.entityId);

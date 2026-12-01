@@ -26,7 +26,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const item = state.detailItem;
   if (!item) return null;
 
-  const isProject = item.nodeKind === "project";
+  const isFolder = item.nodeKind === "folder";
   const isNote = item.nodeKind === "note";
   const isIssue = item.nodeKind === "issue";
 
@@ -34,9 +34,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   const isVisibleDep = (id: string) => !(state.hidePrivate && state.isEffectivelyPrivate(id));
   const blockerIds = state.getDependsOnIds(item.id).filter(isVisibleDep);
-  const allItems = Array.from(state.treeNodesById.values()).filter(
-    (cand) => cand.nodeKind !== "project" && isVisibleDep(cand.id)
-  );
+  const allItems = Array.from(state.treeNodesById.values()).filter((cand) => isVisibleDep(cand.id));
 
   const blockerCandidates = blockerQuery.trim()
     ? allItems
@@ -109,7 +107,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           <button
             type="button"
             className="detail-chip"
-            title={isProject ? "Move to Buffer" : "Unassign"}
+            title={isFolder ? "Move to Buffer" : "Unassign"}
             onClick={() => noteActions.unparkAgent(state, ag.id)}
           >
             ×
@@ -128,7 +126,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     <aside className="detail-pane" aria-label="Item properties">
       <div className="detail-header">
         <span className="detail-header-title">
-          {isProject ? "Project" : isNote ? "Note" : "Issue"}
+          {isFolder ? "Folder" : isNote ? "Note" : "Issue"}
         </span>
         <div className="spacer" />
         <button
@@ -151,7 +149,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             className="detail-title-input"
             type="text"
             value={item.title}
-            placeholder={isProject ? "Project title…" : "Item title…"}
+            placeholder={isFolder ? "Folder title…" : "Item title…"}
             onChange={(e) => treeActions.renameItem(state, item.id, e.target.value)}
           />
         </div>
@@ -169,23 +167,23 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           />
         </div>
 
-        {/* Project Lobby Agents (0..N) */}
-        {isProject && (
+        {/* Folder Lobby Agents (0..N) */}
+        {isFolder && (
           <div>
             <span className="detail-label">Lobby Agents ({nodeAgents.length})</span>
             {nodeAgents.length > 0 ? (
               nodeAgents.map((ag) => renderAgentRow(ag, false))
             ) : (
               <div style={{ fontSize: 12, color: "var(--text-faded)", marginTop: 4 }}>
-                No agents parked in this project lobby. Drag agents here or archive an issue inside
-                this project to park its agent here.
+                No agents parked in this folder lobby. Drag agents here or archive an issue inside
+                this folder to park its agent here.
               </div>
             )}
           </div>
         )}
 
         {/* Issue / Note Assignee */}
-        {!isProject && (
+        {!isFolder && (
           <div>
             <span className="detail-label">Assignee</span>
             {primaryAgent ? (
@@ -234,146 +232,144 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         )}
 
-        {!isProject && (
-          <>
-            <div className="detail-importance-row">
-              <span className="detail-label">Importance</span>
-              <input
-                type="range"
-                className="detail-importance-slider"
-                min={0}
-                max={10}
-                step={0.1}
-                value={item.importance}
-                onChange={(e) => treeActions.setImportance(state, item.id, Number(e.target.value))}
-              />
-              <span className="detail-importance-val">
-                {item.importance > 0 ? item.importance.toFixed(1) : "—"}
-              </span>
-            </div>
+        <div className="detail-importance-row">
+          <span className="detail-label">Importance</span>
+          <input
+            type="range"
+            className="detail-importance-slider"
+            min={0}
+            max={10}
+            step={0.1}
+            value={item.importance}
+            onChange={(e) => treeActions.setImportance(state, item.id, Number(e.target.value))}
+          />
+          <span className="detail-importance-val">
+            {item.importance > 0 ? item.importance.toFixed(1) : "—"}
+          </span>
+        </div>
 
-            <PeriodicControl
-              period={item.periodSpec}
-              periodDays={item.periodDays}
-              nextDue={item.nextDue}
-              lastDone={item.lastDone}
-              isDue={item.isPeriodicDue}
-              onCommit={(period, nextDue, periodDays) =>
-                treeActions.setPeriodicState(state, item.id, period, nextDue, periodDays)
-              }
-              onCompleteOccurrence={() => treeActions.completePeriodicOccurrence(state, item.id)}
-            />
-
-            <DurationControl
-              kind="freeze"
-              label="Freeze"
-              enabled={item.isFrozenSelf}
-              until={item.frozenUntil}
-              allowIndefinite={true}
-              onCommit={(enabled, until) =>
-                treeActions.setFreezeState(state, item.id, enabled, until)
-              }
-            />
-
-            {/* Dependencies */}
-            <div className="detail-deps-card">
-              <div className="detail-deps-section">
-                <div className="detail-deps-head">
-                  <span className="detail-deps-title blocker">
-                    Depends on ({blockerIds.length})
-                  </span>
-                  <button
-                    type="button"
-                    className={`detail-chip ${
-                      state.linkingDep?.itemId === item.id && state.linkingDep.mode === "depends-on"
-                        ? "active-red"
-                        : ""
-                    }`}
-                    onClick={() => {
-                      if (
-                        state.linkingDep?.itemId === item.id &&
-                        state.linkingDep.mode === "depends-on"
-                      ) {
-                        treeActions.cancelLinkingDep(state);
-                      } else {
-                        treeActions.startLinkingDep(state, item.id, "depends-on");
-                      }
-                    }}
-                  >
-                    Pick in tree
-                  </button>
-                </div>
-                {blockerIds.length > 0 && (
-                  <div className="dep-chip-list">
-                    {blockerIds.map((depId) => {
-                      const dep = state.itemsById.get(depId);
-                      if (!dep) return null;
-                      return (
-                        <div
-                          key={depId}
-                          className={`dep-chip blocker ${dep.isDone ? "done" : ""}`}
-                          onMouseEnter={() => treeActions.setHoveredDepId(state, depId)}
-                          onMouseLeave={() => treeActions.setHoveredDepId(state, null)}
-                        >
-                          <button
-                            type="button"
-                            className="dep-chip-jump"
-                            title="Jump to item"
-                            onClick={() => treeActions.jumpToItem(state, depId)}
-                          >
-                            <span className="dep-chip-arrow">←</span>
-                            <span className="dep-chip-title">{dep.title}</span>
-                            {dep.parentId === BUFFER_ROOT_ID && (
-                              <span className="dep-chip-tag">buffer</span>
-                            )}
-                            {dep.isDone && <span className="dep-chip-tag">done</span>}
-                          </button>
-                          <button
-                            type="button"
-                            className="dep-chip-del"
-                            title="Remove dependency"
-                            onClick={() => treeActions.removeDependency(state, item.id, depId)}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="dep-search-wrap">
-                  <input
-                    type="text"
-                    className="dep-search-input"
-                    value={blockerQuery}
-                    placeholder="Search item this depends on…"
-                    onChange={(e) => setBlockerQuery(e.target.value)}
-                  />
-                  {blockerCandidates.length > 0 && (
-                    <div className="dep-search-results">
-                      {blockerCandidates.map((cand) => (
-                        <button
-                          key={cand.id}
-                          type="button"
-                          className="dep-search-option"
-                          onClick={() => {
-                            treeActions.addDependency(state, item.id, cand.id);
-                            setBlockerQuery("");
-                          }}
-                        >
-                          <span>{cand.title}</span>
-                          {cand.parentId === BUFFER_ROOT_ID && (
-                            <span className="dep-chip-tag">buffer</span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </>
+        {!isFolder && (
+          <PeriodicControl
+            period={item.periodSpec}
+            periodDays={item.periodDays}
+            nextDue={item.nextDue}
+            lastDone={item.lastDone}
+            isDue={item.isPeriodicDue}
+            onCommit={(period, nextDue, periodDays) =>
+              treeActions.setPeriodicState(state, item.id, period, nextDue, periodDays)
+            }
+            onCompleteOccurrence={() => treeActions.completePeriodicOccurrence(state, item.id)}
+          />
         )}
+
+        <DurationControl
+          kind="freeze"
+          label="Freeze"
+          enabled={item.isFrozenSelf}
+          until={item.frozenUntil}
+          allowIndefinite={true}
+          onCommit={(enabled, until) =>
+            treeActions.setFreezeState(state, item.id, enabled, until)
+          }
+        />
+
+        {/* Dependencies */}
+        <div className="detail-deps-card">
+          <div className="detail-deps-section">
+            <div className="detail-deps-head">
+              <span className="detail-deps-title blocker">
+                Depends on ({blockerIds.length})
+              </span>
+              <button
+                type="button"
+                className={`detail-chip ${
+                  state.linkingDep?.itemId === item.id && state.linkingDep.mode === "depends-on"
+                    ? "active-red"
+                    : ""
+                }`}
+                onClick={() => {
+                  if (
+                    state.linkingDep?.itemId === item.id &&
+                    state.linkingDep.mode === "depends-on"
+                  ) {
+                    treeActions.cancelLinkingDep(state);
+                  } else {
+                    treeActions.startLinkingDep(state, item.id, "depends-on");
+                  }
+                }}
+              >
+                Pick in tree
+              </button>
+            </div>
+            {blockerIds.length > 0 && (
+              <div className="dep-chip-list">
+                {blockerIds.map((depId) => {
+                  const dep = state.getTreeNode(depId);
+                  if (!dep) return null;
+                  return (
+                    <div
+                      key={depId}
+                      className={`dep-chip blocker ${dep.isDone ? "done" : ""}`}
+                      onMouseEnter={() => treeActions.setHoveredDepId(state, depId)}
+                      onMouseLeave={() => treeActions.setHoveredDepId(state, null)}
+                    >
+                      <button
+                        type="button"
+                        className="dep-chip-jump"
+                        title="Jump to item"
+                        onClick={() => treeActions.jumpToItem(state, depId)}
+                      >
+                        <span className="dep-chip-arrow">←</span>
+                        <span className="dep-chip-title">{dep.title}</span>
+                        {dep.parentId === BUFFER_ROOT_ID && (
+                          <span className="dep-chip-tag">buffer</span>
+                        )}
+                        {dep.isDone && <span className="dep-chip-tag">done</span>}
+                      </button>
+                      <button
+                        type="button"
+                        className="dep-chip-del"
+                        title="Remove dependency"
+                        onClick={() => treeActions.removeDependency(state, item.id, depId)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className="dep-search-wrap">
+              <input
+                type="text"
+                className="dep-search-input"
+                value={blockerQuery}
+                placeholder="Search item or folder this depends on…"
+                onChange={(e) => setBlockerQuery(e.target.value)}
+              />
+              {blockerCandidates.length > 0 && (
+                <div className="dep-search-results">
+                  {blockerCandidates.map((cand) => (
+                    <button
+                      key={cand.id}
+                      type="button"
+                      className="dep-search-option"
+                      onClick={() => {
+                        treeActions.addDependency(state, item.id, cand.id);
+                        setBlockerQuery("");
+                      }}
+                    >
+                      <span>{cand.title}</span>
+                      {cand.parentId === BUFFER_ROOT_ID && (
+                        <span className="dep-chip-tag">buffer</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
 
         <div>
           <span className="detail-label">Metadata</span>
@@ -469,7 +465,27 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
-        {!isProject && (
+        {isFolder ? (
+          <div>
+            <span className="detail-label">State</span>
+            <div className="ctx-chips" style={{ marginTop: 4 }}>
+              <button
+                type="button"
+                className={`ctx-chip ${!item.isDone ? "chosen" : ""}`}
+                onClick={() => treeActions.setDoneState(state, item.id, false)}
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                className={`ctx-chip ${item.isDone ? "chosen" : ""}`}
+                onClick={() => treeActions.setDoneState(state, item.id, true)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
           <div>
             <span className="detail-label">Status</span>
             <div className="ctx-chips" style={{ marginTop: 4 }}>
@@ -502,7 +518,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               [
                 ["note", "Note"],
                 ["issue", "Issue"],
-                ["project", "Project"],
+                ["folder", "Folder"],
               ] as [ItemKind, string][]
             ).map(([k, label]) => (
               <button
@@ -515,13 +531,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               </button>
             ))}
           </div>
-          {isProject && state.t3Catalog.projects.length > 0 && (
+          {isFolder && state.t3Catalog.projects.length > 0 && (
             <div className="detail-t3-project-row">
               <span className="detail-t3-project-label">T3 Workspace</span>
               <select
                 className="gcal-repeat-select"
                 value={item.t3ProjectId}
-                onChange={(e) => treeActions.setProjectT3Id(state, item.id, e.target.value)}
+                onChange={(e) => treeActions.setFolderT3Id(state, item.id, e.target.value)}
               >
                 <option value="">Default (inherit)</option>
                 {state.t3Catalog.projects.map((p) => (

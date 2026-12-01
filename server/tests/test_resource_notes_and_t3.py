@@ -807,7 +807,7 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
     bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
     app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
     with TestClient(app) as client:
-        proj = client.post("/api/projects", json={"title": "Proj Alpha"}).json()
+        proj = client.post("/api/folders", json={"title": "Folder Alpha"}).json()
         a = client.post(
             "/api/items", json={"title": "Issue A", "description": "First issue", "parent_id": proj["id"]}
         ).json()

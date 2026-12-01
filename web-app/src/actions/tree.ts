@@ -5,8 +5,8 @@ import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
+import { Folder } from "../model/Folder";
 import { joinNoteTitleAndBody, Note, splitNoteTitleAndBody } from "../model/Note";
-import { Project } from "../model/Project";
 import {
   addPeriodIso,
   BUFFER_ROOT_ID,
@@ -80,7 +80,7 @@ export function ensureTaskItemInStore(
   const existing = store.getNode(id);
   if (!existing) return undefined;
   if (existing instanceof TaskItem) return existing;
-  if (existing instanceof Project) return undefined;
+  if (existing instanceof Folder) return undefined;
 
   const { title, body } = splitNoteTitleAndBody(existing.text);
   const resolvedTitle = title.trim() || existing.url || "Untitled item";
@@ -113,6 +113,20 @@ export function ensureTaskItemInStore(
   return store.getItem(id);
 }
 
+/**
+ * Return a `Folder` or `TaskItem` as-is, or promote a `Note` in-place to `TaskItem`.
+ * Used for fields shared by both `TaskItem` and `Folder` (`done`, `frozen`, `importance`, `depends_on`).
+ */
+export function ensureIssueOrFolderInStore(
+  store: TriageStore,
+  id: string
+): TaskItem | Folder | undefined {
+  const existing = store.getNode(id);
+  if (!existing) return undefined;
+  if (existing instanceof Folder || existing instanceof TaskItem) return existing;
+  return ensureTaskItemInStore(store, id);
+}
+
 function collectStoreTreeRows(
   store: TriageStore,
   hidePrivate: boolean,
@@ -124,7 +138,7 @@ function collectStoreTreeRows(
 
   for (const entity of store.find({})) {
     if (
-      !(entity instanceof Project) &&
+      !(entity instanceof Folder) &&
       !(entity instanceof TaskItem) &&
       !(entity instanceof Note && !entity.url)
     ) {
@@ -138,14 +152,14 @@ function collectStoreTreeRows(
     }
     bucket.push(entity);
 
-    if (entity instanceof Project) {
+    if (entity instanceof Folder) {
       inputsById.set(entity.id, {
         id: entity.id,
-        nodeKind: "project",
-        status: "",
-        frozen: false,
-        frozenUntil: null,
-        frozenSince: null,
+        nodeKind: "folder",
+        status: entity.done ? "done" : "",
+        frozen: entity.frozen,
+        frozenUntil: entity.frozenUntil,
+        frozenSince: entity.frozenSince,
         period: null,
         periodDays: null,
         nextDue: null,
@@ -556,8 +570,8 @@ class TreeActions {
   @action
   setFreezeState(state: AppViewState, id: string, frozen: boolean, until: string): void {
     const store = triage.storage.store;
-    const item = ensureTaskItemInStore(store, id);
-    if (!item) return;
+    const target = ensureIssueOrFolderInStore(store, id);
+    if (!target) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
@@ -565,29 +579,38 @@ class TreeActions {
     const cleanUntil = until.trim();
     if (frozen || cleanUntil) {
       const nextSince =
-        cleanUntil && item.frozenUntil === cleanUntil && item.frozenSince
-          ? item.frozenSince
+        cleanUntil && target.frozenUntil === cleanUntil && target.frozenSince
+          ? target.frozenSince
           : cleanUntil
             ? todayIso()
             : null;
-      item.replace({
-        frozen: true,
-        frozen_until: cleanUntil || null,
-        frozen_since: nextSince,
-        period: null,
-        period_days: null,
-        next_due: null,
-        last_done: null,
-        status: "",
-      });
+      if (target instanceof Folder) {
+        target.replace({
+          frozen: true,
+          frozen_until: cleanUntil || null,
+          frozen_since: nextSince,
+          done: false,
+        });
+      } else {
+        target.replace({
+          frozen: true,
+          frozen_until: cleanUntil || null,
+          frozen_since: nextSince,
+          period: null,
+          period_days: null,
+          next_due: null,
+          last_done: null,
+          status: "",
+        });
+      }
     } else {
-      item.replace({
+      target.replace({
         frozen: false,
         frozen_until: null,
         frozen_since: null,
       });
     }
-    store.updateOne(item);
+    store.updateOne(target);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -675,11 +698,11 @@ class TreeActions {
   @action
   setImportance(_state: AppViewState, id: string, value: number): void {
     const store = triage.storage.store;
-    const item = ensureTaskItemInStore(store, id);
-    if (!item) return;
+    const target = ensureIssueOrFolderInStore(store, id);
+    if (!target) return;
     const clamped = clampImportance(value);
-    item.replace({ importance: clamped });
-    store.updateOne(item);
+    target.replace({ importance: clamped });
+    store.updateOne(target);
   }
 
   @action
@@ -687,10 +710,10 @@ class TreeActions {
     const clamped = clampImportance(value);
     const store = triage.storage.store;
     for (const id of getTargetIdsForBulkAction(state, false)) {
-      const item = ensureTaskItemInStore(store, id);
-      if (!item) continue;
-      item.replace({ importance: clamped });
-      store.updateOne(item);
+      const target = ensureIssueOrFolderInStore(store, id);
+      if (!target) continue;
+      target.replace({ importance: clamped });
+      store.updateOne(target);
     }
   }
 
@@ -711,7 +734,7 @@ class TreeActions {
         ? focused
         : rows.filter(
             (r) =>
-              r.item.nodeKind === "issue" &&
+              (r.item.nodeKind === "issue" || r.item.nodeKind === "folder") &&
               !r.effFrozen &&
               !r.item.isDone &&
               !r.item.isRejected &&
@@ -724,19 +747,19 @@ class TreeActions {
       targetSum
     );
     for (const [id, nextVal] of rescaled.entries()) {
-      const item = store.getItem(id);
-      if (!item) continue;
-      item.replace({ importance: nextVal });
-      store.updateOne(item);
+      const target = store.getItem(id) ?? store.getFolder(id);
+      if (!target) continue;
+      target.replace({ importance: nextVal });
+      store.updateOne(target);
     }
   }
 
   @action
   toggleFreezeItem(state: AppViewState, id: string): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node) return;
     const currentlyFrozen =
-      node instanceof TaskItem &&
+      (node instanceof TaskItem || node instanceof Folder) &&
       isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
     this.setFreezeState(state, id, !currentlyFrozen, "");
   }
@@ -744,7 +767,7 @@ class TreeActions {
   @action
   togglePeriodicItem(state: AppViewState, id: string): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node || node instanceof Folder) return;
     if (
       node instanceof TaskItem &&
       isPeriodicDueTask({ status: node.status, period: node.period, nextDue: node.nextDue })
@@ -788,7 +811,7 @@ class TreeActions {
 
   /**
    * Convert a TreeNode in-place (preserving its exact `id`, children, rank, and metadata)
-   * between `Project`, `TaskItem`, and `Note` via SivKit same-ID `Change.update`.
+   * between `Folder`, `TaskItem`, and `Note` via SivKit same-ID `Change.update`.
    */
   @action
   setItemKind(state: AppViewState, id: string, kind: ItemKind): void {
@@ -799,7 +822,7 @@ class TreeActions {
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    if (kind === "project" && existing instanceof Project) return;
+    if (kind === "folder" && existing instanceof Folder) return;
     if (kind === "issue" && existing instanceof TaskItem) return;
     if (kind === "note" && existing instanceof Note) return;
 
@@ -819,36 +842,48 @@ class TreeActions {
     }
 
     const changes: Change[] = [];
-    if (kind === "project") {
-      const proj = Project.create({
+    if (kind === "folder") {
+      const folder = Folder.create({
         id: existing.id,
         parentId: existing.parentId,
         title,
         rank: existing.rank,
         createdAt: existing.createdAt,
         description,
+        done: existing instanceof TaskItem ? existing.status === "done" : false,
+        importance: existing instanceof TaskItem ? existing.importance : 0,
+        frozen: existing instanceof TaskItem ? existing.frozen : false,
+        frozenUntil: existing instanceof TaskItem ? existing.frozenUntil : null,
+        frozenSince: existing instanceof TaskItem ? existing.frozenSince : null,
+        dependsOn: existing instanceof TaskItem ? existing.dependsOn : [],
         isPrivate: existing.isPrivate,
         archivedAt: existing.archivedAt,
         metadata: strMeta,
       });
-      changes.push(existing.changeFrom(proj));
+      changes.push(existing.changeFrom(folder));
     } else if (kind === "issue") {
       const task = TaskItem.create(existing.parentId, title, existing.rank, {
         id: existing.id,
         created_at: existing.createdAt,
         description,
+        status: existing instanceof Folder && existing.done ? "done" : "",
+        importance: existing instanceof Folder ? existing.importance : 0,
+        frozen: existing instanceof Folder ? existing.frozen : false,
+        frozen_until: existing instanceof Folder ? existing.frozenUntil : null,
+        frozen_since: existing instanceof Folder ? existing.frozenSince : null,
+        depends_on: existing instanceof Folder ? existing.dependsOn : [],
         private: existing.isPrivate,
         archived_at: existing.archivedAt,
         metadata: strMeta,
       });
       changes.push(existing.changeFrom(task));
 
-      // If converting Project -> TaskItem and Project lobby had >1 agents, rescue extras
-      if (existing instanceof Project) {
+      // If converting Folder -> TaskItem and Folder lobby had >1 agents, rescue extras
+      if (existing instanceof Folder) {
         const lobbyAgents = store.agentsOf(existing.id);
         if (lobbyAgents.length > 1) {
           const rescueParent =
-            store.findEnclosingProjectId(existing.parentId) ?? BUFFER_ROOT_ID;
+            store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
           const existingRescue = store.agentsOf(rescueParent);
           let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
           for (const extra of lobbyAgents.slice(1)) {
@@ -860,7 +895,7 @@ class TreeActions {
         }
       }
     } else {
-      // Convert to Note (rescue any agents on it to enclosing Project lobby or Buffer)
+      // Convert to Note (rescue any agents on it to enclosing Folder lobby or Buffer)
       const note = Note.create({
         id: existing.id,
         parentId: existing.parentId,
@@ -875,7 +910,7 @@ class TreeActions {
       const existingAgents = store.agentsOf(existing.id);
       if (existingAgents.length > 0) {
         const rescueParent =
-          store.findEnclosingProjectId(existing.parentId) ?? BUFFER_ROOT_ID;
+          store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
         const existingRescue = store.agentsOf(rescueParent);
         let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
         for (const ag of existingAgents) {
@@ -894,17 +929,33 @@ class TreeActions {
   }
 
   @action
-  setProjectT3Id(_state: AppViewState, id: string, t3ProjectId: string): void {
-    const proj = triage.storage.store.getProject(id);
-    if (!proj) return;
+  setFolderT3Id(_state: AppViewState, id: string, t3ProjectId: string): void {
+    const folder = triage.storage.store.getFolder(id);
+    if (!folder) return;
     const clean = t3ProjectId.trim();
-    proj.replace({ t3_project_id: clean || null });
-    triage.storage.store.updateOne(proj);
+    folder.replace({ t3_project_id: clean || null });
+    triage.storage.store.updateOne(folder);
   }
 
   @action
   setIssueStatus(state: AppViewState, id: string, status: IssueStatus): void {
     const store = triage.storage.store;
+    const existing = store.getNode(id);
+    if (existing instanceof Folder) {
+      if (status === "done") {
+        existing.replace({
+          done: true,
+          frozen: false,
+          frozen_until: null,
+          frozen_since: null,
+        });
+        store.updateOne(existing);
+      } else if (!status) {
+        existing.replace({ done: false });
+        store.updateOne(existing);
+      }
+      return;
+    }
     const item = ensureTaskItemInStore(store, id);
     if (!item) return;
     const prevIdx = state.reviewMode
@@ -938,7 +989,16 @@ class TreeActions {
   @action
   setDoneState(state: AppViewState, id: string, done: boolean): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node) return;
+    if (node instanceof Folder) {
+      if (done) {
+        node.replace({ done: true, frozen: false, frozen_until: null, frozen_since: null });
+      } else {
+        node.replace({ done: false });
+      }
+      triage.storage.store.updateOne(node);
+      return;
+    }
     if (done) this.setIssueStatus(state, id, "done");
     else if (node instanceof TaskItem && node.status === "done") this.setIssueStatus(state, id, "");
   }
@@ -946,7 +1006,7 @@ class TreeActions {
   @action
   setRejectedState(state: AppViewState, id: string, rejected: boolean): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node || node instanceof Folder) return;
     if (rejected) this.setIssueStatus(state, id, "rejected");
     else if (node instanceof TaskItem && node.status === "rejected") this.setIssueStatus(state, id, "");
   }
@@ -954,7 +1014,7 @@ class TreeActions {
   @action
   toggleReadyItem(state: AppViewState, id: string): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node || node instanceof Folder) return;
     const isReady = node instanceof TaskItem && node.status === "ready";
     this.setIssueStatus(state, id, isReady ? "" : "ready");
   }
@@ -962,7 +1022,11 @@ class TreeActions {
   @action
   toggleDoneItem(state: AppViewState, id: string): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node) return;
+    if (node instanceof Folder) {
+      this.setDoneState(state, id, !node.done);
+      return;
+    }
     if (node instanceof TaskItem && isPeriodicTask({ period: node.period })) {
       this.completePeriodicOccurrence(state, id);
       return;
@@ -974,7 +1038,7 @@ class TreeActions {
   @action
   toggleRejectItem(state: AppViewState, id: string): void {
     const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Project) return;
+    if (!node || node instanceof Folder) return;
     const isRejected = node instanceof TaskItem && node.status === "rejected";
     this.setIssueStatus(state, id, isRejected ? "" : "rejected");
   }
@@ -1101,7 +1165,7 @@ class TreeActions {
 
       // Rescue all agents under this swept node
       const rescueParent =
-        store.findEnclosingProjectId(swept.parentId, sweptIds) ?? BUFFER_ROOT_ID;
+        store.findEnclosingFolderId(swept.parentId, sweptIds) ?? BUFFER_ROOT_ID;
       for (const ag of agentsHere) {
         if (movedAgentIds.has(ag.id)) continue;
         movedAgentIds.add(ag.id);
@@ -1188,7 +1252,11 @@ class TreeActions {
     }
     if (cleanKey === "kind") {
       const k = value.trim().toLowerCase();
-      this.setItemKind(state, id, k === "project" ? "project" : k === "note" ? "note" : "issue");
+      this.setItemKind(
+        state,
+        id,
+        k === "folder" || k === "project" ? "folder" : k === "note" ? "note" : "issue"
+      );
       return;
     }
     if (cleanKey === "archived") {
@@ -1273,20 +1341,20 @@ class TreeActions {
   @action
   addDependency(state: AppViewState, itemId: string, dependsOnId: string): boolean {
     const store = triage.storage.store;
-    const item = ensureTaskItemInStore(store, itemId);
-    const dep = ensureTaskItemInStore(store, dependsOnId);
-    if (!item || !dep) return false;
+    const target = ensureIssueOrFolderInStore(store, itemId);
+    const dep = ensureIssueOrFolderInStore(store, dependsOnId);
+    if (!target || !dep) return false;
     if (store.wouldCreateDepCycle(itemId, dependsOnId)) return false;
 
-    const current = item.dependsOn;
+    const current = target.dependsOn;
     if (current.includes(dependsOnId)) return true;
 
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    item.replace({ depends_on: [...current, dependsOnId] });
-    store.updateOne(item);
+    target.replace({ depends_on: [...current, dependsOnId] });
+    store.updateOne(target);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -1297,13 +1365,13 @@ class TreeActions {
   @action
   removeDependency(_state: AppViewState, itemId: string, dependsOnId: string): void {
     const store = triage.storage.store;
-    const item = store.getItem(itemId);
-    if (!item) return;
-    const current = item.dependsOn;
+    const target = store.getItem(itemId) ?? store.getFolder(itemId);
+    if (!target) return;
+    const current = target.dependsOn;
     if (!current.includes(dependsOnId)) return;
 
-    item.replace({ depends_on: current.filter((id) => id !== dependsOnId) });
-    store.updateOne(item);
+    target.replace({ depends_on: current.filter((id) => id !== dependsOnId) });
+    store.updateOne(target);
   }
 
   @action
@@ -1335,7 +1403,8 @@ class TreeActions {
 
     const dependentId = link.mode === "depends-on" ? link.itemId : targetId;
     const blockerId = link.mode === "depends-on" ? targetId : link.itemId;
-    const dependent = triage.storage.store.getItem(dependentId);
+    const dependent =
+      triage.storage.store.getItem(dependentId) ?? triage.storage.store.getFolder(dependentId);
     if (dependent && dependent.dependsOn.includes(blockerId)) {
       this.removeDependency(state, dependentId, blockerId);
     } else {

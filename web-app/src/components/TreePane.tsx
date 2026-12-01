@@ -252,7 +252,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   ).length;
   const fallbackImpCount = rows.filter(
     (r) =>
-      r.item.nodeKind === "issue" &&
+      (r.item.nodeKind === "issue" || r.item.nodeKind === "folder") &&
       !r.effFrozen &&
       !r.item.isDone &&
       !r.item.isRejected &&

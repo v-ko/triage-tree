@@ -9,7 +9,6 @@ import {
   BlockedIcon,
   DoneIcon,
   InProgressIcon,
-  ProjectIcon,
   ReadyIcon,
   RejectIcon,
   SnowflakeIcon,
@@ -69,14 +68,14 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
       hasChildren,
       isCollapsed,
     } = row;
-    const isProject = item.nodeKind === "project";
+    const isFolder = item.nodeKind === "folder";
     const isNote = item.nodeKind === "note";
     const linking = state.linkingDep;
     const isSel = state.selectedIds.has(item.id);
     const isReviewCurrent = state.reviewMode && state.reviewId === item.id;
     const isEditing = state.editingId === item.id;
     const isLinkingSource = linking?.itemId === item.id;
-    const isLinkingCandidate = Boolean(linking && linking.itemId !== item.id && !isProject);
+    const isLinkingCandidate = Boolean(linking && linking.itemId !== item.id);
     const isAgentDrag =
       dragRef.current?.source === "agent" || dragRef.current?.source === "human";
     const dropClass =
@@ -89,7 +88,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         : "";
 
     const nodeAgents = state.getAgentsForNode(item.id);
-    const primaryAgent: AgentViewState | null = !isProject ? (nodeAgents[0] ?? null) : null;
+    const primaryAgent: AgentViewState | null = !isFolder ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
     const frozenUntil = item.frozenUntil;
 
@@ -205,7 +204,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           isBlocked ? "is-blocked" : "",
           item.isDone ? "is-done" : "",
           item.isRejected ? "is-rejected" : "",
-          isProject ? "is-project" : "",
+          isFolder ? "is-folder" : "",
           isNote ? "is-tree-note" : "",
           isFocalBlocker ? "is-dep-blocker" : "",
           isFocalNext ? "is-dep-next" : "",
@@ -221,7 +220,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           onOpenContextMenu({
             itemId: item.id,
             itemTitle: item.title,
-            isProject,
+            isFolder,
             x: e.clientX,
             y: e.clientY,
           });
@@ -240,7 +239,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           const drag = dragRef.current;
           if (!drag) return;
           if (drag.source === "agent" && drag.sourceParentId === item.id) return;
-          if (drag.source === "human" && (drag.ids.includes(item.id) || isProject)) return;
+          if (drag.source === "human" && (drag.ids.includes(item.id) || isFolder)) return;
           if (drag.source === "tree") {
             if (
               drag.ids.includes(item.id) ||
@@ -306,7 +305,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 }
               }
             } else if (drag.source === "human") {
-              if (!isProject) {
+              if (!isFolder) {
                 noteActions.assignSelfToItem(
                   state,
                   item.id,
@@ -397,10 +396,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           onClick={(e) => {
             if (isEditing) return;
             if (linking) {
-              if (!isProject) {
-                e.stopPropagation();
-                treeActions.applyLinkingDep(state, item.id, e.shiftKey);
-              }
+              e.stopPropagation();
+              treeActions.applyLinkingDep(state, item.id, e.shiftKey);
               return;
             }
             if (e.shiftKey && state.rangeAnchorId && !state.reviewMode) {
@@ -429,19 +426,13 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               {isCollapsed ? "▸" : "▾"}
             </span>
 
-            {isProject && !isEditing && (
-              <span className="project-icon" title="Project" aria-label="Project">
-                <ProjectIcon />
-              </span>
-            )}
-
             {isEditing ? (
               <input
                 className="inline-input"
                 autoFocus
                 value={inlineDraft}
                 placeholder={
-                  isProject ? "Project title…" : isNote ? "Note or item…" : "Item title…"
+                  isFolder ? "Folder title…" : isNote ? "Note or item…" : "Item title…"
                 }
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setInlineDraft(e.target.value)}
@@ -486,45 +477,45 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               </span>
             )}
 
-            {!isProject && (
-              <div className="row-status-controls">
-                {row.reviewable && (
-                  <span
-                    className="untriaged-badge"
-                    title="Untriaged (pending review)"
-                    aria-label="Untriaged"
-                  >
-                    <span className="untriaged-dot" />
-                  </span>
-                )}
-
-                <button
-                  type="button"
-                  data-dep-badge="true"
-                  className={[
-                    "dep-toggle",
-                    blockerCount > 0 ? "has-blockers" : "",
-                    isLinkingSource ? "linking-active" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  title={depTooltip}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (linking && linking.itemId === item.id) {
-                      treeActions.cancelLinkingDep(state);
-                      return;
-                    }
-                    if (linking) {
-                      treeActions.applyLinkingDep(state, item.id, e.shiftKey);
-                      return;
-                    }
-                    treeActions.startLinkingDep(state, item.id, "depends-on");
-                  }}
+            <div className="row-status-controls">
+              {!isFolder && row.reviewable && (
+                <span
+                  className="untriaged-badge"
+                  title="Untriaged (pending review)"
+                  aria-label="Untriaged"
                 >
-                  <BlockedIcon />
-                </button>
+                  <span className="untriaged-dot" />
+                </span>
+              )}
 
+              <button
+                type="button"
+                data-dep-badge="true"
+                className={[
+                  "dep-toggle",
+                  blockerCount > 0 ? "has-blockers" : "",
+                  isLinkingSource ? "linking-active" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                title={depTooltip}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (linking && linking.itemId === item.id) {
+                    treeActions.cancelLinkingDep(state);
+                    return;
+                  }
+                  if (linking) {
+                    treeActions.applyLinkingDep(state, item.id, e.shiftKey);
+                    return;
+                  }
+                  treeActions.startLinkingDep(state, item.id, "depends-on");
+                }}
+              >
+                <BlockedIcon />
+              </button>
+
+              {!isFolder && (
                 <button
                   type="button"
                   className={`ready-toggle ${item.isReady ? "active" : ""}`}
@@ -536,52 +527,54 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 >
                   <ReadyIcon />
                 </button>
+              )}
 
-                {item.isInProgressExplicit && !primaryAgent && !assigneeIsHuman && (
-                  <span className="in-progress-badge" title="In progress" aria-label="In progress">
-                    <InProgressIcon />
-                  </span>
-                )}
+              {!isFolder && item.isInProgressExplicit && !primaryAgent && !assigneeIsHuman && (
+                <span className="in-progress-badge" title="In progress" aria-label="In progress">
+                  <InProgressIcon />
+                </span>
+              )}
 
-                <button
-                  type="button"
-                  className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""} ${
-                    item.isFrozenRipened ? "ripened" : ""
-                  }`}
-                  title={
-                    item.isFrozenSelf
-                      ? frozenUntil
-                        ? `Frozen until ${frozenUntil} (click to unfreeze)`
-                        : "Frozen / Backlog (click to unfreeze)"
-                      : "Freeze / Backlog"
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    treeActions.toggleFreezeItem(state, item.id);
-                  }}
-                >
-                  <SnowflakeIcon />
-                  {item.isFrozenSelf && frozenUntil && <span>{frozenUntil}</span>}
-                </button>
+              <button
+                type="button"
+                className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""} ${
+                  item.isFrozenRipened ? "ripened" : ""
+                }`}
+                title={
+                  item.isFrozenSelf
+                    ? frozenUntil
+                      ? `Frozen until ${frozenUntil} (click to unfreeze)`
+                      : "Frozen / Backlog (click to unfreeze)"
+                    : "Freeze / Backlog"
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  treeActions.toggleFreezeItem(state, item.id);
+                }}
+              >
+                <SnowflakeIcon />
+                {item.isFrozenSelf && frozenUntil && <span>{frozenUntil}</span>}
+              </button>
 
-                <button
-                  type="button"
-                  className={`done-toggle ${item.isDone ? "active" : ""}`}
-                  title={
-                    item.isPeriodicSelf
-                      ? "Complete current cycle and schedule next"
-                      : item.isDone
-                        ? "Done (click to reopen)"
-                        : "Mark done"
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    treeActions.toggleDoneItem(state, item.id);
-                  }}
-                >
-                  <DoneIcon />
-                </button>
+              <button
+                type="button"
+                className={`done-toggle ${item.isDone ? "active" : ""}`}
+                title={
+                  item.isPeriodicSelf
+                    ? "Complete current cycle and schedule next"
+                    : item.isDone
+                      ? "Done (click to reopen)"
+                      : "Mark done"
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  treeActions.toggleDoneItem(state, item.id);
+                }}
+              >
+                <DoneIcon />
+              </button>
 
+              {!isFolder && (
                 <button
                   type="button"
                   className={`reject-toggle ${item.isRejected ? "active" : ""}`}
@@ -593,20 +586,20 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 >
                   <RejectIcon />
                 </button>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* Project lobby: 0..N agents parked directly on the Project row */}
-            {isProject && nodeAgents.length > 0 && (
+            {/* Folder lobby: 0..N agents parked directly on the Folder row */}
+            {isFolder && nodeAgents.length > 0 && (
               <div className="project-lobby-agents">
                 {nodeAgents.map((ag) => renderAgentChip(ag, true))}
               </div>
             )}
 
             {/* TaskItem single assignee: T3 Agent or human self */}
-            {!isProject && primaryAgent && renderAgentChip(primaryAgent, false)}
+            {!isFolder && primaryAgent && renderAgentChip(primaryAgent, false)}
 
-            {!isProject && !primaryAgent && assigneeIsHuman && (
+            {!isFolder && !primaryAgent && assigneeIsHuman && (
               <div
                 className="row-assignee-slot"
                 draggable
@@ -663,12 +656,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         </div>
 
         <PhaseCell state={state} row={row} linking={Boolean(linking)} />
-        <ImportanceCell
-          state={state}
-          itemId={item.id}
-          importance={item.importance}
-          disabled={isProject}
-        />
+        <ImportanceCell state={state} itemId={item.id} importance={item.importance} />
       </div>
     );
   }

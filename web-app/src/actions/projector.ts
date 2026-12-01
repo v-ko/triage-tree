@@ -3,18 +3,18 @@ import { Delta } from "sivkit/model/Delta";
 import {
   AgentViewState,
   AppViewState,
+  FolderViewState,
   KanbanCardViewState,
   KanbanColumnViewState,
   NoteViewState,
-  ProjectViewState,
   SuggestionViewState,
   TaskItemViewState,
 } from "../AppViewState";
 import { TriageStore } from "../TriageStorage";
 import { Agent } from "../model/Agent";
+import { Folder } from "../model/Folder";
 import { KanbanCard, KanbanColumn } from "../model/Kanban";
 import { Note } from "../model/Note";
-import { Project } from "../model/Project";
 import { Suggestion } from "../model/Suggestion";
 import { TaskItem } from "../model/TaskItem";
 
@@ -40,7 +40,7 @@ export function mainProjection(
 ): void {
   // Initial hydration after WebSocketSyncedStore.initialize() loads the snapshot
   if (
-    appState.projectsById.size === 0 &&
+    appState.foldersById.size === 0 &&
     appState.itemsById.size === 0 &&
     appState.notesById.size === 0 &&
     appState.agentsById.size === 0 &&
@@ -49,8 +49,8 @@ export function mainProjection(
     appState.kanbanCardsById.size === 0
   ) {
     for (const entity of store.find({})) {
-      if (entity instanceof Project) {
-        appState.projectsById.set(entity.id, new ProjectViewState(entity));
+      if (entity instanceof Folder) {
+        appState.foldersById.set(entity.id, new FolderViewState(entity));
       } else if (entity instanceof TaskItem) {
         appState.itemsById.set(entity.id, new TaskItemViewState(entity));
       } else if (entity instanceof Note) {
@@ -77,7 +77,7 @@ export function mainProjection(
 
     if (change.isDelete()) {
       const wasTreeNode =
-        appState.projectsById.delete(id) ||
+        appState.foldersById.delete(id) ||
         appState.itemsById.delete(id) ||
         appState.notesById.delete(id);
       if (wasTreeNode) {
@@ -105,20 +105,20 @@ export function mainProjection(
     if (!entity) continue;
 
     // Handle same-ID entity type conversions cleanly by evicting stale map entries
-    if (entity instanceof Project) {
+    if (entity instanceof Folder) {
       appState.itemsById.delete(id);
       appState.notesById.delete(id);
-      const existing = appState.projectsById.get(id);
+      const existing = appState.foldersById.get(id);
       if (existing) existing.update(entity);
-      else appState.projectsById.set(id, new ProjectViewState(entity));
+      else appState.foldersById.set(id, new FolderViewState(entity));
     } else if (entity instanceof TaskItem) {
-      appState.projectsById.delete(id);
+      appState.foldersById.delete(id);
       appState.notesById.delete(id);
       const existing = appState.itemsById.get(id);
       if (existing) existing.update(entity);
       else appState.itemsById.set(id, new TaskItemViewState(entity));
     } else if (entity instanceof Note) {
-      appState.projectsById.delete(id);
+      appState.foldersById.delete(id);
       appState.itemsById.delete(id);
       const existing = appState.notesById.get(id);
       if (existing) existing.update(entity);

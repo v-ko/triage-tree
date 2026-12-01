@@ -416,27 +416,7 @@
 }
 .row-title:hover { background: rgba(0, 0, 0, 0.045); }
 .row.depth-0 .row-title,
-.row.is-project .row-title { font-weight: 600; }
-.project-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  color: #5c708a;
-  flex-shrink: 0;
-}
-.project-icon svg {
-  width: 14px;
-  height: 14px;
-}
-.row.is-settled .project-icon,
-.row.is-done .project-icon {
-  color: #2f7d55;
-}
-.row.is-frozen .project-icon {
-  color: #8ca8c7;
-}
+.row.is-folder .row-title { font-weight: 600; }
 .project-lobby-agents {
   display: inline-flex;
   align-items: center;

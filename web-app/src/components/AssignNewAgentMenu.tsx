@@ -14,7 +14,7 @@ import { UserIcon } from "./Icons";
 export interface ItemContextMenuState {
   itemId: string;
   itemTitle: string;
-  isProject?: boolean;
+  isFolder?: boolean;
   x: number;
   y: number;
 }
@@ -262,7 +262,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
               <span className="item-ctx-title">
                 {busy
                   ? "Spawning agent…"
-                  : menu.isProject
+                  : menu.isFolder
                     ? "Add new agent to lobby"
                     : "Assign to new agent"}
               </span>
@@ -285,7 +285,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           </button>
         </div>
 
-        {!menu.isProject && (
+        {!menu.isFolder && (
           <button
             type="button"
             className="item-ctx-primary"

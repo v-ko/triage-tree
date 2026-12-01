@@ -140,7 +140,7 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
               const offscreen = y < paneTop + 2 || y > paneBottom - 2;
               return { y, offscreen, viaCollapsed };
             }
-            const item = state.itemsById.get(curId);
+            const item = state.getTreeNode(curId);
             if (!item) break;
             curId = item.parentId;
             viaCollapsed = true;
@@ -208,7 +208,7 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
           });
           const blockerNames = blockerIds
             .filter((id) => !(state.hidePrivate && state.isEffectivelyPrivate(id)))
-            .map((id) => state.itemsById.get(id)?.title)
+            .map((id) => state.getTreeNode(id)?.title)
             .filter(Boolean);
           const title = svgEl("title");
           title.textContent = blockerNames.length

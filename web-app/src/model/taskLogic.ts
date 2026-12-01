@@ -5,7 +5,7 @@
 
 export type ItemMetadata = Record<string, string>;
 export type IssueStatus = "" | "ready" | "in-progress" | "done" | "rejected";
-export type ItemKind = "issue" | "project" | "note";
+export type ItemKind = "issue" | "folder" | "note";
 
 export interface DurationStep {
   label: string;
@@ -350,7 +350,7 @@ export function computeDerivedNodeStates(
       settled: false,
     };
 
-    if (node.nodeKind === "project") {
+    if (node.nodeKind === "folder" && !ownDone && !ownFrozen) {
       const kids = (childrenByParentId.get(id) || []).filter((k) => !k.archivedAt);
       if (kids.length > 0) {
         const kidResults = kids.map((k) => ({ node: k, state: evalNode(k.id) }));
@@ -635,7 +635,7 @@ export function isReviewableNode(
   isBlocked: boolean = false,
   today: string = todayIso()
 ): boolean {
-  if (node.nodeKind === "project") return false;
+  if (node.nodeKind === "folder") return false;
   if (node.nodeKind === "note") {
     if (node.metadata?.["skip-review"] === "true") return false;
     return !effFrozen;

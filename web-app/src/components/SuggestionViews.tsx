@@ -16,7 +16,7 @@ export function destinationPath(state: AppViewState, parentId: string): string {
   if (parentId === TREE_ROOT_ID) return "Root";
   const chain = state.getAncestorChain(parentId);
   if (chain.length > 0) return chain.join(" › ");
-  return state.itemsById.get(parentId)?.title || parentId;
+  return state.getTreeNode(parentId)?.title || parentId;
 }
 
 function standaloneBadge(r: ResolvedSuggestion): { label: string; cls: string } {
@@ -26,7 +26,7 @@ function standaloneBadge(r: ResolvedSuggestion): { label: string; cls: string } 
     if (ti.created.length === 1) {
       if (first.entityKind === "chat") return { label: "New chat", cls: "tree-insert" };
       if (first.entityKind === "note") return { label: "New note", cls: "tree-insert" };
-      return { label: first.isProject ? "New project" : "New issue", cls: "tree-insert" };
+      return { label: first.isProject ? "New folder" : "New issue", cls: "tree-insert" };
     }
     return { label: `New (${ti.created.length})`, cls: "tree-insert" };
   }

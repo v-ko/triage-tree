@@ -15,10 +15,10 @@ from triage_tree_server.model import (
     KANBAN_ROOT_ID,
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
+    Folder,
     KanbanCard,
     KanbanColumn,
     Note,
-    Project,
     Suggestion,
     T3Thread,
     TaskItem,
@@ -59,7 +59,7 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         assert pushed_data["rank"] < 1.0
 
         health = client.get("/api/health").json()
-        assert health == {"ok": True, "projects": 0, "items": 2, "notes": 2, "agents": 0}
+        assert health == {"ok": True, "folders": 0, "items": 2, "notes": 2, "agents": 0}
 
     # 3. Inject legacy MarkdownDoc, ResourceNote (T3), buffer TaskItem, TandemSuggestions,
     #    legacy container TaskItem, legacy typed-metadata TaskItem (active + archived),
@@ -131,7 +131,7 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
             ),
         ),
     )
-    # Legacy container TaskItem p1 -> Project
+    # Legacy container TaskItem p1 -> Folder (plus an existing Project row -> Folder)
     conn.execute(
         "UPDATE entities SET data_json = ? WHERE id = 'p1'",
         (
@@ -140,12 +140,34 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
                     "id": "p1",
                     "parent_id": TREE_ROOT_ID,
                     "title": "Pamet",
-                    "notes": "Project desc",
+                    "notes": "Folder desc",
                     "rank": 1.0,
                     "collapsed": False,
                     "metadata": {"container": "true", "t3-project-id": "t3-proj-1"},
                     "created_at": "2026-11-29T00:00:00Z",
                     "type_name": "TaskItem",
+                }
+            ),
+        ),
+    )
+    conn.execute(
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
+        (
+            "p2-legacy-proj",
+            "Project",
+            json.dumps(
+                {
+                    "id": "p2-legacy-proj",
+                    "parent_id": TREE_ROOT_ID,
+                    "title": "Legacy Project Row",
+                    "description": "From Phase 1",
+                    "rank": 2.0,
+                    "t3_project_id": None,
+                    "private": False,
+                    "archived_at": None,
+                    "metadata": {},
+                    "created_at": "2026-11-29T00:00:00Z",
+                    "type_name": "Project",
                 }
             ),
         ),
@@ -274,11 +296,14 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
     # 4. Restart app and verify all migrations landed cleanly
     app2 = create_app(data_dir=tmp_path, enable_t3_bridge=False)
     with TestClient(app2) as client2:
-        projects = {p["id"]: p for p in client2.get("/api/projects").json()}
-        assert set(projects.keys()) == {"p1"}
-        assert projects["p1"]["title"] == "Pamet"
-        assert projects["p1"]["description"] == "Project desc"
-        assert projects["p1"]["t3_project_id"] == "t3-proj-1"
+        folders = {f["id"]: f for f in client2.get("/api/folders").json()}
+        assert set(folders.keys()) == {"p1", "p2-legacy-proj"}
+        assert folders["p1"]["title"] == "Pamet"
+        assert folders["p1"]["description"] == "Folder desc"
+        assert folders["p1"]["t3_project_id"] == "t3-proj-1"
+        assert folders["p2-legacy-proj"]["type_name"] == "Folder"
+        assert folders["p2-legacy-proj"]["done"] is False
+        assert folders["p2-legacy-proj"]["depends_on"] == []
 
         items = {item["id"]: item for item in client2.get("/api/items").json()}
         assert set(items.keys()) == {"c1", "legacy-active", "legacy-archived"}
@@ -327,14 +352,15 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         loaded_card = storage_check.store.find_one(id=card.id)
         assert isinstance(loaded_col, KanbanColumn) and loaded_col.title == "Doing"
         assert isinstance(loaded_card, KanbanCard) and loaded_card.parent_id == col.id
-        assert isinstance(storage_check.store.find_one(id="p1"), Project)
+        assert isinstance(storage_check.store.find_one(id="p1"), Folder)
+        assert isinstance(storage_check.store.find_one(id="p2-legacy-proj"), Folder)
         assert isinstance(storage_check.store.find_one(id="th-active"), T3Thread)
     finally:
         storage_check.stop()
 
     conn = sqlite3.connect(str(tmp_path / "triage_tree.db"))
     legacy_left = conn.execute(
-        "SELECT COUNT(*) FROM entities WHERE type_name IN ('MarkdownDoc', 'ResourceNote', 'TandemSuggestion')"
+        "SELECT COUNT(*) FROM entities WHERE type_name IN ('MarkdownDoc', 'ResourceNote', 'TandemSuggestion', 'Project')"
     ).fetchone()[0]
     conn.close()
     assert legacy_left == 0
@@ -344,7 +370,10 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
     # 1. Seed a Project > TaskItem hierarchy, an Agent on the TaskItem, and a plain buffer Note
     app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
     with TestClient(app) as client:
-        proj = client.post("/api/projects", json={"title": "Existing Project"}).json()
+        proj = client.post(
+            "/api/folders",
+            json={"title": "Existing Folder", "importance": 8.0, "frozen": False},
+        ).json()
         child = client.post(
             "/api/items", json={"title": "Existing Child", "parent_id": proj["id"]}
         ).json()
@@ -365,9 +394,10 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
             },
         ).json()
 
-        # 2. Verify triage_get_tree surfaces projects, agents, and buffer notes
+        # 2. Verify triage_get_tree surfaces folders, agents, and buffer notes
         tree = client.get("/api/tree").json()
-        assert tree["nodes"][0]["type_name"] == "Project"
+        assert tree["nodes"][0]["type_name"] == "Folder"
+        assert tree["nodes"][0]["importance"] == 8.0
         assert tree["nodes"][0]["children"][0]["agent"]["id"] == "th-rescue"
         assert {b["id"] for b in tree["buffer"]} == {buf_note["id"], url_note["id"]}
 
@@ -415,10 +445,11 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
                                 "tree_ops": [
                                     {
                                         "op": "create",
-                                        "type_name": "Project",
+                                        "type_name": "Folder",
                                         "id": "proj-chat-ui",
                                         "parent_id": TREE_ROOT_ID,
                                         "title": "Chat UI",
+                                        "depends_on": [child["id"]],
                                     },
                                     {
                                         "op": "promote",
@@ -518,7 +549,8 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
         new_proj = storage.store.find_one(id="proj-chat-ui")
         promoted = storage.store.find_one(id=buf_note["id"])
         moved_url = storage.store.find_one(id=url_note["id"])
-        assert isinstance(new_proj, Project)
+        assert isinstance(new_proj, Folder)
+        assert new_proj.depends_on == [child["id"]]
         assert isinstance(promoted, TaskItem)
         assert promoted.parent_id == "proj-chat-ui"
         assert promoted.title == "Clean buffer thought"

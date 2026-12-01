@@ -22,8 +22,8 @@ from triage_tree_server.model import (
     BUFFER_ROOT_ID,
     TREE_ROOT_ID,
     Agent,
+    Folder,
     Note,
-    Project,
     Suggestion,
     T3Thread,
     TaskItem,
@@ -59,10 +59,15 @@ def _require_local_http(request: Request) -> None:
         )
 
 
-class CreateProjectRequest(BaseModel):
+class CreateFolderRequest(BaseModel):
     title: str
     description: str = ""
     parent_id: str | None = None
+    done: bool = False
+    importance: float = 0.0
+    frozen: bool = False
+    frozen_until: str | None = None
+    depends_on: list[str] = Field(default_factory=list)
     t3_project_id: str | None = None
     private: bool = False
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -225,9 +230,9 @@ def _serialize_suggestion(s: Suggestion) -> dict[str, Any]:
     return s.to_api_dict()
 
 
-def _format_assignment_prompt(storage: StorageService, item: TaskItem | Project) -> str:
+def _format_assignment_prompt(storage: StorageService, item: TaskItem | Folder) -> str:
     chain = [*storage.get_ancestor_chain(item.parent_id), item.title]
-    kind = "project" if isinstance(item, Project) else "issue"
+    kind = "folder" if isinstance(item, Folder) else "issue"
     lines = [f"You have been assigned to TriageTree {kind} `{item.id}`: **{item.title}**"]
     if len(chain) > 1:
         lines.append(f"Path: {' › '.join(chain)}")
@@ -244,32 +249,37 @@ def build_router(
 
     @router.get("/api/health")
     async def health() -> dict[str, Any]:
-        projects = sum(1 for _ in storage.store.find(type=Project))
+        folders = sum(1 for _ in storage.store.find(type=Folder))
         items = sum(1 for _ in storage.store.find(type=TaskItem))
         notes = sum(1 for _ in storage.store.find(type=Note))
         agents = sum(1 for _ in storage.store.find(type=Agent))
-        return {"ok": True, "projects": projects, "items": items, "notes": notes, "agents": agents}
+        return {"ok": True, "folders": folders, "items": items, "notes": notes, "agents": agents}
 
     @router.get("/api/tree")
     async def get_tree() -> dict[str, Any]:
         return storage.get_tree_summary()
 
-    @router.get("/api/projects")
-    async def list_projects() -> list[dict[str, Any]]:
+    @router.get("/api/folders")
+    async def list_folders() -> list[dict[str, Any]]:
         return [
             dump_to_dict(e)
-            for e in storage.store.find(type=Project)
-            if isinstance(e, Project)
+            for e in storage.store.find(type=Folder)
+            if isinstance(e, Folder)
         ]
 
-    @router.post("/api/projects")
-    async def create_project(req: CreateProjectRequest) -> dict[str, Any]:
+    @router.post("/api/folders")
+    async def create_folder(req: CreateFolderRequest) -> dict[str, Any]:
         parent_id = req.parent_id or TREE_ROOT_ID
         try:
-            proj = storage.add_project(
+            folder = storage.add_folder(
                 title=req.title,
                 parent_id=parent_id,
                 description=req.description,
+                done=req.done,
+                importance=req.importance,
+                frozen=req.frozen,
+                frozen_until=req.frozen_until,
+                depends_on=req.depends_on,
                 t3_project_id=req.t3_project_id,
                 private=req.private,
                 metadata=req.metadata,
@@ -279,7 +289,7 @@ def build_router(
             raise HTTPException(status_code=404, detail=str(err))
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
-        return dump_to_dict(proj)
+        return dump_to_dict(folder)
 
     @router.get("/api/items")
     async def list_items() -> list[dict[str, Any]]:
@@ -413,7 +423,7 @@ def build_router(
     async def assign_new_agent(item_id: str, req: AssignNewAgentRequest) -> dict[str, Any]:
         bridge = _require_t3_bridge()
         existing = storage.store.find_one(id=item_id)
-        if not isinstance(existing, (TaskItem, Project, Note)):
+        if not isinstance(existing, (TaskItem, Folder, Note)):
             raise HTTPException(status_code=404, detail=f"TreeNode {item_id!r} not found")
         try:
             created = await bridge.create_thread(
@@ -685,7 +695,7 @@ def build_router(
         target_item_id = (body.target_item_id or "").strip() or None
         if target_item_id is not None:
             existing = storage.store.find_one(id=target_item_id)
-            if not isinstance(existing, (TaskItem, Project, Note)):
+            if not isinstance(existing, (TaskItem, Folder, Note)):
                 raise HTTPException(
                     status_code=404, detail=f"TreeNode {target_item_id!r} not found"
                 )
