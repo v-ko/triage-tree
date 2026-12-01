@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -87,6 +88,7 @@ class StorageService:
         self.store = InMemoryStore()
         self.persistence = SqlitePersistence(data_dir / "triage_tree.db", self.store)
         self.ws_sync_endpoint = StarletteSyncEndpoint(self.store, role="authority")
+        self._reconciling = False
         self.store.add_on_changes_callback(self._on_store_changes)
 
     def start(self) -> None:
@@ -100,6 +102,106 @@ class StorageService:
 
     def _on_store_changes(self, delta: Delta, origin: Origin | None = None) -> None:
         self.persistence.on_changes(delta, origin)
+        if origin is None or origin.name != "websocket" or self._reconciling:
+            return
+        affected_task_ids: set[str] = set()
+        human_won_ids: set[str] = set()
+        preferred_agent_by_task: dict[str, str] = {}
+        for eid, cdata in delta.asdict().items():
+            if not isinstance(cdata, (list, tuple)) or len(cdata) != 3:
+                continue
+            fwd = cdata[2] if isinstance(cdata[2], dict) else {}
+            ent = self.store.find_one(id=eid)
+            if isinstance(ent, Agent) and "parent_id" in fwd:
+                parent = self.store.find_one(id=ent.parent_id)
+                if isinstance(parent, TaskItem):
+                    affected_task_ids.add(parent.id)
+                    preferred_agent_by_task[parent.id] = ent.id
+            elif isinstance(ent, TaskItem) and "human_assignee" in fwd and ent.human_assignee:
+                affected_task_ids.add(ent.id)
+                human_won_ids.add(ent.id)
+        if not affected_task_ids:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._reconcile_task_assignments(
+                affected_task_ids, human_won_ids, preferred_agent_by_task
+            )
+        else:
+            loop.call_soon(
+                self._reconcile_task_assignments,
+                affected_task_ids,
+                human_won_ids,
+                preferred_agent_by_task,
+            )
+
+    def _reconcile_task_assignments(
+        self,
+        task_ids: set[str],
+        human_won_ids: set[str],
+        preferred_agent_by_task: dict[str, str],
+    ) -> None:
+        """Enforce single-agent and human-exclusivity invariants on TaskItems after concurrent WS deltas."""
+        if self._reconciling:
+            return
+        self._reconciling = True
+        try:
+            changes: list[Change] = []
+            next_rank_by_dest: dict[str, float] = {}
+            for tid in task_ids:
+                task = self.store.find_one(id=tid)
+                if not isinstance(task, TaskItem):
+                    continue
+                agents = sorted(
+                    (a for a in self.store.find(type=Agent, parent_id=tid) if isinstance(a, Agent)),
+                    key=lambda a: (a.rank, a.id),
+                )
+                if not agents:
+                    continue
+
+                displace: list[Agent] = []
+                if task.human_assignee:
+                    if tid in human_won_ids:
+                        displace = agents
+                    else:
+                        changes.append(
+                            Change.update(task, attrs.evolve(task, human_assignee=None))
+                        )
+                        if len(agents) > 1:
+                            keeper_id = preferred_agent_by_task.get(tid)
+                            if not any(a.id == keeper_id for a in agents):
+                                keeper_id = agents[0].id
+                            displace = [a for a in agents if a.id != keeper_id]
+                elif len(agents) > 1:
+                    keeper_id = preferred_agent_by_task.get(tid)
+                    if not any(a.id == keeper_id for a in agents):
+                        keeper_id = agents[0].id
+                    displace = [a for a in agents if a.id != keeper_id]
+
+                if displace:
+                    dest_parent = self.find_enclosing_project_id(task.parent_id) or BUFFER_ROOT_ID
+                    next_rank = next_rank_by_dest.get(
+                        dest_parent, self.next_agent_rank(dest_parent, prepend=True)
+                    )
+                    for ag in displace:
+                        changes.append(
+                            Change.update(
+                                ag,
+                                attrs.evolve(
+                                    ag,
+                                    parent_id=dest_parent,
+                                    pending_dispatch=False,
+                                    rank=next_rank,
+                                ),
+                            )
+                        )
+                        next_rank /= 2.0
+                    next_rank_by_dest[dest_parent] = next_rank
+            if changes:
+                self.store.apply_delta(Delta.from_changes(changes))
+        finally:
+            self._reconciling = False
 
     def next_rank(self, parent_id: str, prepend: bool = False) -> float:
         siblings = [
@@ -810,6 +912,12 @@ class StorageService:
                 lines = existing.text.splitlines() if existing.text else []
                 default_title = (lines[0].strip() if lines else "") or existing.url or "Untitled item"
                 default_desc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+                if (
+                    existing.url
+                    and default_title != existing.url
+                    and existing.url not in default_desc
+                ):
+                    default_desc = f"{default_desc}\n\n{existing.url}" if default_desc else existing.url
                 title = str(spec.get("title") or default_title).strip()
                 description = str(
                     spec.get("description")
@@ -1394,6 +1502,8 @@ class StorageService:
             lines = raw_target.text.splitlines() if raw_target.text else []
             title = (lines[0].strip() if lines else "") or raw_target.url or "Untitled item"
             desc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+            if raw_target.url and title != raw_target.url and raw_target.url not in desc:
+                desc = f"{desc}\n\n{raw_target.url}" if desc else raw_target.url
             promoted = TaskItem(
                 id=raw_target.id,
                 parent_id=raw_target.parent_id,

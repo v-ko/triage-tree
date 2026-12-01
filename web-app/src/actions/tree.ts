@@ -83,18 +83,27 @@ export function ensureTaskItemInStore(
   if (existing instanceof Project) return undefined;
 
   const { title, body } = splitNoteTitleAndBody(existing.text);
+  const resolvedTitle = title.trim() || existing.url || "Untitled item";
+  let resolvedBody = body;
+  if (
+    existing.url &&
+    resolvedTitle !== existing.url &&
+    !resolvedBody.includes(existing.url)
+  ) {
+    resolvedBody = resolvedBody ? `${resolvedBody}\n\n${existing.url}` : existing.url;
+  }
   const cleanMeta: Record<string, string> = {};
   for (const [k, v] of Object.entries(existing.metadata)) {
     if (v !== undefined && v !== null) cleanMeta[k] = String(v);
   }
   const promoted = TaskItem.create(
     existing.parentId,
-    title.trim() || existing.url || "Untitled item",
+    resolvedTitle,
     existing.rank,
     {
       id: existing.id,
       created_at: existing.createdAt,
-      description: body,
+      description: resolvedBody,
       private: existing.isPrivate,
       archived_at: existing.archivedAt,
       metadata: cleanMeta,
@@ -795,7 +804,15 @@ class TreeActions {
     if (kind === "note" && existing instanceof Note) return;
 
     const title = existing instanceof Note ? existing.titleLine : existing.title;
-    const description = existing instanceof Note ? existing.bodyText : existing.description;
+    let description = existing instanceof Note ? existing.bodyText : existing.description;
+    if (
+      existing instanceof Note &&
+      existing.url &&
+      title !== existing.url &&
+      !description.includes(existing.url)
+    ) {
+      description = description ? `${description}\n\n${existing.url}` : existing.url;
+    }
     const strMeta: Record<string, string> = {};
     for (const [k, v] of Object.entries(existing.metadata)) {
       if (v !== undefined && v !== null) strMeta[k] = String(v);

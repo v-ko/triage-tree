@@ -80,6 +80,8 @@ def sync_t3_threads(
     thread_states: dict[str, dict[str, Any]],
     *,
     environment_id: str | None = None,
+    deleted_ids: set[str] | None = None,
+    prune_missing: bool = False,
 ) -> int:
     """Reconcile a full T3 shell snapshot into `store` in one atomic Delta.
 
@@ -87,6 +89,7 @@ def sync_t3_threads(
     """
     changes: list[Change] = []
     next_rank = _next_unplaced_rank(store)
+    explicitly_deleted = deleted_ids or set()
 
     existing_threads: dict[str, T3Thread] = {
         e.id: e for e in store.find(type=T3Thread) if isinstance(e, T3Thread)
@@ -128,15 +131,22 @@ def sync_t3_threads(
         next_rank += 1.0
         changes.append(Change.create(created))
 
-    # 2. Prune unplaced threads that vanished from the T3 snapshot (for the same environment)
+    # 2. Prune deleted or vanished threads for the same environment
     for tid, existing in existing_threads.items():
         if tid in thread_states:
             continue
-        if existing.parent_id != UNPLACED_AGENTS_ROOT_ID:
+        same_env = (
+            existing.environment_id is None
+            or environment_id is None
+            or existing.environment_id == environment_id
+        )
+        if tid in explicitly_deleted and same_env:
+            changes.append(Change.delete(existing))
             continue
-        if existing.environment_id is not None and environment_id is not None and existing.environment_id != environment_id:
+        if not same_env:
             continue
-        changes.append(Change.delete(existing))
+        if prune_missing or existing.parent_id == UNPLACED_AGENTS_ROOT_ID:
+            changes.append(Change.delete(existing))
 
     if changes:
         store.apply_delta(Delta.from_changes(changes))

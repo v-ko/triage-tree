@@ -612,13 +612,15 @@ class T3BridgeService:
 
         next_threads: dict[str, dict[str, Any]] = {}
         next_states: dict[str, dict[str, Any]] = {}
+        deleted_ids: set[str] = set()
         for bucket in (snapshot.get("threads") or [], snapshot.get("archivedThreads") or []):
             for thread in bucket:
                 if not isinstance(thread, dict) or not thread.get("id"):
                     continue
-                if thread.get("deletedAt") is not None:
-                    continue
                 tid = str(thread["id"])
+                if thread.get("deletedAt") is not None:
+                    deleted_ids.add(tid)
+                    continue
                 next_threads[tid] = thread
                 next_states[tid] = derive_t3_thread_state(thread)
         self._threads = next_threads
@@ -628,6 +630,8 @@ class T3BridgeService:
                 self._storage.store,
                 self._states,
                 environment_id=self._environment_id,
+                deleted_ids=deleted_ids,
+                prune_missing="threads" in snapshot,
             )
 
     def _apply_shell_event(self, payload: dict[str, Any]) -> None:

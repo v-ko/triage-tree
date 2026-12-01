@@ -476,10 +476,15 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
         del_delta_data = del_sugg.json()["delta"]
         assert set(del_delta_data.keys()) == {child["id"], "th-rescue"}
 
-        # 5b. Assigning a T3 agent to a tree Note auto-promotes it in-place (same ID, children intact)
+        # 5b. Assigning a T3 agent to a tree Note (even with a bookmark URL) auto-promotes it
+        #     in-place (same ID, children intact, URL preserved in description)
         tree_note = client.post(
             "/api/notes",
-            json={"parent_id": proj["id"], "text": "Light note\nMore context"},
+            json={
+                "parent_id": proj["id"],
+                "text": "Light note\nMore context",
+                "url": "https://example.com/spec",
+            },
         ).json()
         sub_note = client.post(
             "/api/notes",
@@ -494,7 +499,7 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
         assert promoted_body["id"] == tree_note["id"]
         assert promoted_body["type_name"] == "TaskItem"
         assert promoted_body["title"] == "Light note"
-        assert promoted_body["description"] == "More context"
+        assert promoted_body["description"] == "More context\n\nhttps://example.com/spec"
         assert promoted_body["agent"]["id"] == "th-auto"
         assert promoted_body["agent"]["parent_id"] == tree_note["id"]
         notes_after = {n["id"]: n for n in client.get("/api/notes").json()}

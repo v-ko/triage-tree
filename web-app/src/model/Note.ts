@@ -141,7 +141,6 @@ export function splitNoteTitleAndBody(text: string): { title: string; body: stri
 export function joinNoteTitleAndBody(title: string, body: string): string {
   const cleanBody = body.trim();
   if (!cleanBody) return title;
-  if (!title.trim()) return cleanBody;
   return `${title}\n\n${cleanBody}`;
 }
 
