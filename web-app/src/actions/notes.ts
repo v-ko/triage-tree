@@ -561,7 +561,7 @@ class NoteActions {
     const store = triage.storage.store;
     const folderByT3Id = new Map<string, string>();
     for (const folder of state.foldersById.values()) {
-      if (folder.t3ProjectId && !state.isEffectivelyArchived(folder.id)) {
+      if (folder.isProject && folder.t3ProjectId && !state.isEffectivelyArchived(folder.id)) {
         if (!folderByT3Id.has(folder.t3ProjectId)) {
           folderByT3Id.set(folder.t3ProjectId, folder.id);
         }

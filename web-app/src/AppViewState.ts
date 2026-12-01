@@ -1078,7 +1078,7 @@ export class AppViewState {
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
-      if (cur.nodeKind === "folder" && cur.t3ProjectId) return cur.t3ProjectId;
+      if (cur.nodeKind === "folder" && cur.isProject && cur.t3ProjectId) return cur.t3ProjectId;
       cur = this.getTreeNode(cur.parentId);
     }
     return null;

@@ -534,7 +534,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               </button>
             ))}
           </div>
-          {isFolder && state.t3Catalog.projects.length > 0 && (
+          {isProject && state.t3Catalog.projects.length > 0 && (
             <div className="detail-t3-project-row">
               <span className="detail-t3-project-label">T3 Workspace</span>
               <select
