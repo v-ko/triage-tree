@@ -1366,6 +1366,7 @@ class StorageService:
         assignee: str | None,
         *,
         assignee_title: str = "",
+        t3_project_id: str | None = None,
         destination: str | None = None,
         return_to_buffer: bool = False,
         pending: bool = False,
@@ -1480,6 +1481,7 @@ class StorageService:
                 target.id,
                 name=assignee_title or None,
                 environment_id=env_id,
+                t3_project_id=t3_project_id,
                 pending_dispatch=pending if isinstance(target, TaskItem) else False,
                 local_environment_id=local_environment_id,
             )

@@ -433,6 +433,7 @@ def build_router(
                 item_id,
                 created["uri"],
                 assignee_title=created["title"],
+                t3_project_id=created.get("project_id"),
                 local_environment_id=bridge.environment_id,
             )
         except KeyError as err:
@@ -611,7 +612,6 @@ def build_router(
             return {
                 "connected": False,
                 "environment_id": None,
-                "threads": {},
                 "catalog": {
                     "projects": [],
                     "providers": [],
@@ -705,6 +705,7 @@ def build_router(
                     target_item_id,
                     forked["uri"],
                     assignee_title=forked["title"],
+                    t3_project_id=forked.get("project_id"),
                     pending=not body.notify,
                     local_environment_id=bridge.environment_id,
                 )
@@ -726,6 +727,7 @@ def build_router(
                 forked["thread_id"],
                 BUFFER_ROOT_ID,
                 name=forked["title"],
+                t3_project_id=forked.get("project_id"),
                 pending_dispatch=False,
                 prepend=True,
                 local_environment_id=bridge.environment_id,
@@ -798,55 +800,6 @@ def build_router(
         except Exception as err:
             raise HTTPException(status_code=500, detail=str(err))
         return {"ok": True, "url": deep_link, "launcher": launcher}
-
-    @router.websocket("/ws/t3/state")
-    async def t3_state_ws(websocket: WebSocket) -> None:
-        if not _is_allowed_local_headers(websocket.headers):
-            await websocket.close(code=1008, reason="Forbidden origin or host")
-            return
-        await websocket.accept()
-        if t3_bridge is None:
-            await websocket.send_json(
-                {"type": "snapshot", "connected": False, "environment_id": None, "threads": {}}
-            )
-            with suppress(WebSocketDisconnect):
-                while True:
-                    await websocket.receive_text()
-            return
-
-        async with t3_bridge.subscribe_state() as queue:
-            await websocket.send_json({"type": "snapshot", **t3_bridge.get_snapshot()})
-
-            async def _sender() -> None:
-                while True:
-                    event = await queue.get()
-                    await websocket.send_json(event)
-
-            async def _receiver() -> None:
-                with suppress(WebSocketDisconnect):
-                    while True:
-                        await websocket.receive_text()
-
-            send_task = asyncio.create_task(_sender())
-            recv_task = asyncio.create_task(_receiver())
-            try:
-                done, pending = await asyncio.wait(
-                    {send_task, recv_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for t in pending:
-                    t.cancel()
-                    with suppress(asyncio.CancelledError, Exception):
-                        await t
-                for t in done:
-                    with suppress(WebSocketDisconnect, asyncio.CancelledError, Exception):
-                        t.result()
-            except WebSocketDisconnect:
-                pass
-            finally:
-                for t in (send_task, recv_task):
-                    if not t.done():
-                        t.cancel()
 
     @router.websocket("/ws/t3/chat/{thread_id}")
     async def t3_chat_ws(websocket: WebSocket, thread_id: str) -> None:

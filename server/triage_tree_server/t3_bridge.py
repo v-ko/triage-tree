@@ -18,6 +18,11 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
+from triage_tree_server.actions.agents import (
+    remove_t3_thread,
+    sync_t3_threads,
+    upsert_t3_thread,
+)
 from triage_tree_server.bulgarian_names import pick_bulgarian_name
 from triage_tree_server.t3_uri import normalize_resource_uri, read_local_t3_environment_id
 
@@ -170,9 +175,17 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
     else:
         display_state = "regular"
 
+    raw_project_id = thread.get("projectId")
+    t3_project_id = (
+        raw_project_id.strip()
+        if isinstance(raw_project_id, str) and raw_project_id.strip()
+        else None
+    )
+
     return {
         "thread_id": tid,
         "title": str(thread.get("title") or "New thread"),
+        "t3_project_id": t3_project_id,
         "status": raw_status,
         "display_state": display_state,
         "settled": settled,
@@ -342,11 +355,13 @@ class T3BridgeService:
     def __init__(
         self,
         *,
+        storage: Any | None = None,
         t3_home: Path | None = None,
         token_provider: Any | None = None,
         endpoint_finder: Callable[[], Any | None] | None = None,
         retry_delay: float = 5.0,
     ) -> None:
+        self._storage = storage
         self._t3_home = t3_home
         self._retry_delay = retry_delay
         self._endpoint_finder = endpoint_finder
@@ -369,8 +384,11 @@ class T3BridgeService:
         self._providers: list[dict[str, Any]] = []
         self._threads: dict[str, dict[str, Any]] = {}
         self._states: dict[str, dict[str, Any]] = {}
-        self._state_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._task: asyncio.Task[None] | None = None
+
+    def attach_storage(self, storage: Any) -> None:
+        """Bind the SivKit StorageService so T3 thread state syncs directly into the store."""
+        self._storage = storage
 
     @property
     def connected(self) -> bool:
@@ -468,7 +486,6 @@ class T3BridgeService:
         return {
             "connected": self._connected,
             "environment_id": self._environment_id,
-            "threads": {tid: dict(st) for tid, st in self._states.items()},
             "catalog": self.get_catalog(),
         }
 
@@ -489,34 +506,8 @@ class T3BridgeService:
                 await conn.close()
         self._set_connected(False)
 
-    @asynccontextmanager
-    async def subscribe_state(self) -> AsyncIterator[asyncio.Queue[dict[str, Any]]]:
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
-        self._state_subscribers.add(queue)
-        try:
-            yield queue
-        finally:
-            self._state_subscribers.discard(queue)
-
-    def _broadcast_state(self, event: dict[str, Any]) -> None:
-        for q in list(self._state_subscribers):
-            if q.full():
-                with suppress(asyncio.QueueEmpty):
-                    q.get_nowait()
-            with suppress(asyncio.QueueFull):
-                q.put_nowait(event)
-
     def _set_connected(self, connected: bool) -> None:
-        if self._connected == connected:
-            return
         self._connected = connected
-        self._broadcast_state(
-            {
-                "type": "connection",
-                "connected": connected,
-                "environment_id": self._environment_id,
-            }
-        )
 
     async def _run_loop(self) -> None:
         while True:
@@ -578,7 +569,6 @@ class T3BridgeService:
                 raise shell_error[0]
             await self._fetch_provider_catalog(conn)
             self._set_connected(True)
-            self._broadcast_state({"type": "snapshot", **self.get_snapshot()})
 
             closed_waiter = asyncio.create_task(conn.closed.wait())
             shell_waiter = asyncio.create_task(shell_ended.wait())
@@ -614,14 +604,10 @@ class T3BridgeService:
     def _apply_shell_snapshot(
         self, snapshot: dict[str, Any], *, projects_only: bool = False
     ) -> None:
-        projects_changed = False
         for proj in snapshot.get("projects") or []:
             if isinstance(proj, dict) and proj.get("id"):
                 self._projects[str(proj["id"])] = proj
-                projects_changed = True
         if projects_only:
-            if projects_changed and self._connected:
-                self._broadcast_state({"type": "catalog", "catalog": self.get_catalog()})
             return
 
         next_threads: dict[str, dict[str, Any]] = {}
@@ -637,8 +623,12 @@ class T3BridgeService:
                 next_states[tid] = derive_t3_thread_state(thread)
         self._threads = next_threads
         self._states = next_states
-        if self._connected:
-            self._broadcast_state({"type": "snapshot", **self.get_snapshot()})
+        if self._storage is not None:
+            sync_t3_threads(
+                self._storage.store,
+                self._states,
+                environment_id=self._environment_id,
+            )
 
     def _apply_shell_event(self, payload: dict[str, Any]) -> None:
         kind = str(payload.get("kind") or "")
@@ -650,17 +640,13 @@ class T3BridgeService:
             proj = payload.get("project") or event.get("project")
             if isinstance(proj, dict) and proj.get("id"):
                 self._projects[str(proj["id"])] = proj
-                if self._connected:
-                    self._broadcast_state({"type": "catalog", "catalog": self.get_catalog()})
             if kind == "project.updated":
                 return
 
         if kind == "project.removed":
             pid = str(payload.get("projectId") or event.get("projectId") or "")
-            if pid and pid in self._projects:
+            if pid:
                 self._projects.pop(pid, None)
-                if self._connected:
-                    self._broadcast_state({"type": "catalog", "catalog": self.get_catalog()})
             return
 
         if kind == "thread.removed":
@@ -682,7 +668,12 @@ class T3BridgeService:
             self._threads[tid] = thread
             state = derive_t3_thread_state(thread)
             self._states[tid] = state
-            self._broadcast_state({"type": "thread", "thread_id": tid, "state": state})
+            if self._storage is not None:
+                upsert_t3_thread(
+                    self._storage.store,
+                    state,
+                    environment_id=self._environment_id,
+                )
             return
 
         ev_kind = kind or str(event.get("type") or "")
@@ -694,8 +685,9 @@ class T3BridgeService:
 
     def _remove_thread(self, tid: str) -> None:
         self._threads.pop(tid, None)
-        if self._states.pop(tid, None) is not None:
-            self._broadcast_state({"type": "thread_removed", "thread_id": tid})
+        self._states.pop(tid, None)
+        if self._storage is not None:
+            remove_t3_thread(self._storage.store, tid)
 
     # --- T3 write-back & interactive chat commands -----------------------
 
@@ -918,6 +910,11 @@ class T3BridgeService:
             "source_thread_id": src_id,
             "uri": uri,
             "title": resolved_title,
+            "project_id": (
+                str(source_thread.get("projectId")).strip()
+                if isinstance(source_thread, dict) and source_thread.get("projectId")
+                else None
+            ),
         }
 
     async def send_prompt(self, thread_id: str, text: str) -> str:

@@ -62,8 +62,10 @@ def create_app(
     bridge = (
         t3_bridge
         if t3_bridge is not None
-        else (T3BridgeService() if enable_t3_bridge else None)
+        else (T3BridgeService(storage=storage) if enable_t3_bridge else None)
     )
+    if bridge is not None:
+        bridge.attach_storage(storage)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

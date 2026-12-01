@@ -283,7 +283,16 @@ class _FakeT3Server:
                                                         },
                                                     }
                                                 ],
-                                                "threads": [dict(self.thread_state)],
+                                                "threads": [
+                                                    dict(self.thread_state),
+                                                    {
+                                                        "id": "thread:delegated-task:sub-1",
+                                                        "projectId": "proj-1",
+                                                        "title": "Hidden subagent",
+                                                        "status": "completed",
+                                                        "lineage": {"relationshipToParent": "subagent"},
+                                                    },
+                                                ],
                                                 "archivedThreads": [],
                                             },
                                         }
@@ -522,17 +531,24 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
         app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
 
         with TestClient(app) as client:
-            # 1. Wait for bridge to hydrate initial T3 shell snapshot
+            # 1. Wait for bridge to hydrate initial T3 shell snapshot into SivKit store
             wait_until = time.monotonic() + 5.0
             snap = client.get("/api/t3/status").json()
-            while (not snap["connected"] or "th-live-1" not in snap["threads"]) and time.monotonic() < wait_until:
+            agents = {a["id"]: a for a in client.get("/api/agents").json()}
+            while (not snap["connected"] or "th-live-1" not in agents) and time.monotonic() < wait_until:
                 time.sleep(0.05)
                 snap = client.get("/api/t3/status").json()
+                agents = {a["id"]: a for a in client.get("/api/agents").json()}
             assert snap["connected"] is True
-            # Completed but lastVisitedAt < latestRunCompletedAt -> "done" (unread)
-            assert snap["threads"]["th-live-1"]["display_state"] == "done"
+            assert "threads" not in snap
+            # Completed but lastVisitedAt < latestRunCompletedAt -> "done" (unread), unplaced in store
+            assert agents["th-live-1"]["parent_id"] == "__unplaced_agents__"
+            assert agents["th-live-1"]["display_state"] == "done"
+            assert agents["th-live-1"]["t3_project_id"] == "proj-1"
+            # Unplaced subagent thread is filtered out of store
+            assert "thread:delegated-task:sub-1" not in agents
 
-            # 1.5 Verify untrusted origins & hosts are rejected on T3 REST and WebSocket endpoints
+            # 1.5 Verify untrusted origins & hosts are rejected on T3 REST endpoints and /ws/t3/state is removed
             assert (
                 client.get("/api/t3/status", headers={"Origin": "https://evil.example"}).status_code
                 == 403
@@ -545,38 +561,55 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 == 403
             )
             with pytest.raises(Exception):
-                with client.websocket_connect(
-                    "/ws/t3/state", headers={"Origin": "https://evil.example"}
-                ):
+                with client.websocket_connect("/ws/t3/state"):
                     pass
 
-            # 2. Verify live /ws/t3/state receives snapshot and state transitions (visit -> regular, settle -> settled, unsettle -> regular, mark_unread -> done)
-            with client.websocket_connect("/ws/t3/state") as state_ws:
-                first = _recv_json_timeout(state_ws)
-                assert first["type"] == "snapshot"
-                assert first["threads"]["th-live-1"]["display_state"] == "done"
+            # Place th-live-1 into Buffer so T3 state transitions (including settle) keep it in store
+            placed = client.post(
+                "/api/agents/th-live-1/move", json={"parent_id": "__buffer_root__"}
+            )
+            assert placed.status_code == 200
+            assert placed.json()["parent_id"] == "__buffer_root__"
+
+            def _wait_store_delta(ws: Any, entity_id: str) -> dict[str, Any]:
+                for _ in range(12):
+                    msg = _recv_json_timeout(ws)
+                    if msg.get("type") == "delta" and entity_id in (msg.get("delta") or {}):
+                        return msg["delta"][entity_id][2]
+                raise AssertionError(f"Did not receive SivKit delta for {entity_id!r}")
+
+            # 2. Verify live SivKit /store/ws receives T3Thread snapshot and state transitions
+            #    while preserving TriageTree-owned parent_id (__buffer_root__)
+            with client.websocket_connect("/store/ws") as sync_ws:
+                init_msg = _recv_json_timeout(sync_ws)
+                assert init_msg["type"] == "full_state"
+                live_ent = next(e for e in init_msg["entities"] if e["id"] == "th-live-1")
+                assert live_ent["type_name"] == "T3Thread"
+                assert live_ent["parent_id"] == "__buffer_root__"
+                assert live_ent["display_state"] == "done"
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "visit"}).status_code
                     == 200
                 )
-                ev = _recv_json_timeout(state_ws)
-                assert ev["type"] == "thread" and ev["state"]["display_state"] == "regular"
+                fwd = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd["display_state"] == "regular"
+                assert "parent_id" not in fwd  # placement untouched by T3 sync
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "settle"}).status_code
                     == 200
                 )
-                ev = _recv_json_timeout(state_ws)
-                assert ev["state"]["display_state"] == "settled"
-                assert ev["state"]["settled"] is True
+                fwd = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd["display_state"] == "settled"
+                assert fwd["settled"] is True
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "unsettle"}).status_code
                     == 200
                 )
-                ev = _recv_json_timeout(state_ws)
-                assert ev["state"]["display_state"] == "regular"
+                fwd = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd["display_state"] == "regular"
 
                 assert (
                     client.post(
@@ -585,27 +618,25 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                     ).status_code
                     == 200
                 )
-                ev = _recv_json_timeout(state_ws)
-                assert ev["state"]["display_state"] == "frozen"
-                assert ev["state"]["snoozed"] is True
-                assert isinstance(ev["state"]["snoozed_until"], str)
-                assert int(ev["state"]["snoozed_until"][:4]) >= 2035
+                fwd = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd["display_state"] == "frozen"
+                assert isinstance(fwd["snoozed_until"], str)
+                assert int(fwd["snoozed_until"][:4]) >= 2035
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "unsnooze"}).status_code
                     == 200
                 )
-                ev = _recv_json_timeout(state_ws)
-                assert ev["state"]["display_state"] == "regular"
-                assert ev["state"]["snoozed"] is False
-                assert ev["state"]["snoozed_until"] is None
+                fwd = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd["display_state"] == "regular"
+                assert fwd["snoozed_until"] is None
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "mark_unread"}).status_code
                     == 200
                 )
-                ev = _recv_json_timeout(state_ws)
-                assert ev["state"]["display_state"] == "done"
+                fwd = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd["display_state"] == "done"
 
                 # 3. Verify live /ws/t3/chat/{thread_id} projects @misli/chat-ui messages + live deltas + approval clearing + cancel
                 with client.websocket_connect("/ws/t3/chat/th-live-1") as chat_ws:
@@ -624,9 +655,9 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                         client.post("/api/t3/threads/th-live-1/prompt", json={"text": "Nice!"}).status_code
                         == 200
                     )
-                    ev_wait = _recv_json_timeout(state_ws)
-                    assert ev_wait["state"]["display_state"] == "waiting"
-                    assert ev_wait["state"]["pending_request"]["request_id"] == "perm-1"
+                    fwd_wait = _wait_store_delta(sync_ws, "th-live-1")
+                    assert fwd_wait["display_state"] == "waiting"
+                    assert fwd_wait["pending_request"]["request_id"] == "perm-1"
 
                     chat_upd = _recv_json_timeout(chat_ws)
                     assert chat_upd["type"] == "update"
@@ -643,9 +674,9 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                         ).status_code
                         == 200
                     )
-                    ev_cleared = _recv_json_timeout(state_ws)
-                    assert ev_cleared["state"]["pending_request"] is None
-                    assert ev_cleared["state"]["display_state"] == "running"
+                    fwd_cleared = _wait_store_delta(sync_ws, "th-live-1")
+                    assert fwd_cleared["pending_request"] is None
+                    assert fwd_cleared["display_state"] == "running"
 
                     assert client.post("/api/t3/threads/th-live-1/cancel").status_code == 200
 
@@ -667,17 +698,18 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert spawn_data["agent"]["id"] == spawn_data["thread_id"]
                 assert spawn_data["agent"]["parent_id"] == issue["id"]
                 assert spawn_data["agent"]["name"] == spawn_data["title"]
+                assert spawn_data["agent"]["t3_project_id"] == "proj-1"
                 assert spawn_data["model_selection"]["model"] == "gemini-4-neon"
 
-                # 5. Verify thread rename (explicit title + random Bulgarian name) updates T3 and local cache
+                # 5. Verify thread rename (explicit title + random Bulgarian name) updates T3 and T3Thread.name in store
                 ren = client.post(
                     "/api/t3/threads/th-live-1/rename",
                     json={"title": "Страхил"},
                 )
                 assert ren.status_code == 200
                 assert ren.json()["title"] == "Страхил"
-                ev_renamed = _recv_json_timeout(state_ws)
-                assert ev_renamed["state"]["title"] == "Страхил"
+                fwd_renamed = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd_renamed["name"] == "Страхил"
 
                 ren_rand = client.post(
                     "/api/t3/threads/th-live-1/rename",
@@ -685,8 +717,8 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 )
                 assert ren_rand.status_code == 200
                 assert ren_rand.json()["title"] in BULGARIAN_NAMES
-                ev_rand = _recv_json_timeout(state_ws)
-                assert ev_rand["state"]["title"] == ren_rand.json()["title"]
+                fwd_rand = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd_rand["name"] == ren_rand.json()["title"]
 
                 # 6. Verify Ctrl+drag fork: assign fork to a target issue (keeps source assigned, marks pending,
                 #    displaces previous target agent to Buffer), fork directly to Buffer, and reject missing target early
@@ -714,8 +746,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert fork_data["title"] == f"{ren_rand.json()['title']} fork"
                 assert fork_data["agent"]["parent_id"] == issue["id"]
                 assert fork_data["agent"]["pending_dispatch"] is True
-                ev_forked = _recv_json_timeout(state_ws)
-                assert ev_forked["thread_id"] == fork_data["thread_id"]
+                _wait_store_delta(sync_ws, fork_data["thread_id"])
 
                 agents_after_fork = {a["id"]: a for a in client.get("/api/agents").json()}
                 # Original agent stays assigned to src_issue; displaced spawn agent moved to Buffer
@@ -731,7 +762,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert fork_buf_data["agent"]["parent_id"] == "__buffer_root__"
                 buf_agent_ids = {a["id"] for a in client.get("/api/tree").json()["buffer_agents"]}
                 assert fork_buf_data["thread_id"] in buf_agent_ids
-                _recv_json_timeout(state_ws)
+                _wait_store_delta(sync_ws, fork_buf_data["thread_id"])
 
             cmd_types = [c["type"] for c in fake.commands]
             assert cmd_types == [

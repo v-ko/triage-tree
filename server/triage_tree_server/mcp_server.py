@@ -22,9 +22,9 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "triage_get_tree",
         "description": (
-            "Return the current Triage Tree hierarchy (TaskItems with IDs, parent_ids, titles, "
-            "notes, metadata, attached Notes) and Buffer Notes (text jottings and T3/URL notes) "
-            "so you can pick exact item, note, and parent IDs."
+            "Return the current Triage Tree hierarchy (Projects with lobby agents, TaskItems with "
+            "typed fields and assigned agent, Notes) plus Buffer Notes and Buffer Agents so you "
+            "can pick exact node, agent, and parent IDs."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -54,18 +54,18 @@ TOOLS: list[dict[str, Any]] = [
                             "note": {"type": "string", "description": "Optional short rationale for the suggestion."},
                             "tree_items": {
                                 "type": "array",
-                                "description": "Shorthand TaskItems to create: [{title, parent_id?, notes?, metadata?, id?, children?}].",
+                                "description": "Shorthand tree nodes to create: [{type_name?: 'Project'|'TaskItem'|'Note', title, parent_id?, description?, status?, metadata?, id?, children?}].",
                                 "items": {"type": "object"},
                             },
                             "tree_ops": {
                                 "type": "array",
                                 "description": (
-                                    "Atomic tree/buffer ops on TaskItems and Notes: "
-                                    "[{op: 'create', title, parent_id?, notes?, metadata?, id?, children?}, "
+                                    "Atomic tree/buffer ops on Projects, TaskItems, Notes, and Agents: "
+                                    "[{op: 'create', type_name?: 'Project'|'TaskItem'|'Note', title, parent_id?, description?, status?, metadata?, id?, children?}, "
                                     "{op: 'add_note'|'attach_note', text?, url?, parent_id?, metadata?, style?, id?}, "
-                                    "{op: 'promote', id, parent_id?, title?, notes?, metadata?, new_id?}, "
-                                    "{op: 'move', id, parent_id, title?, text?, notes?, url?, metadata?, merge_metadata?}, "
-                                    "{op: 'update', id, parent_id?, title?, text?, notes?, url?, metadata?, merge_metadata?, style?}, "
+                                    "{op: 'promote', id, target_type?: 'TaskItem'|'Project', parent_id?, title?, description?, metadata?, new_id?}, "
+                                    "{op: 'move', id, parent_id, title?, text?, description?, url?, metadata?, merge_metadata?}, "
+                                    "{op: 'update', id, parent_id?, title?, text?, description?, status?, importance?, frozen?, url?, metadata?, merge_metadata?, style?}, "
                                     "{op: 'delete', id}]."
                                 ),
                                 "items": {"type": "object"},
