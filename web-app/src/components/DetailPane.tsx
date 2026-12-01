@@ -808,44 +808,54 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         </div>
       </div>
 
-      <div className="detail-footer-save">
-        <button
-          className="detail-btn"
-          type="button"
-          disabled={!isDirty}
-          title="Discard unsaved changes"
-          onClick={handleDiscard}
-        >
-          Discard
-        </button>
-        <div className="spacer" />
-        <button
-          className={`detail-btn primary ${isDirty ? "is-dirty" : ""}`}
-          type="button"
-          disabled={!isDirty}
-          title="Save changes (Ctrl+S)"
-          onClick={handleSave}
-        >
-          Save (Ctrl+S)
-        </button>
-      </div>
-
       <div className="detail-footer">
-        <button
-          className="detail-btn danger"
-          type="button"
-          onClick={() => treeActions.deleteItem(state, item.id)}
-        >
-          Delete
-        </button>
-        <div className="spacer" />
-        <button
-          className="detail-btn"
-          type="button"
-          onClick={() => treeActions.setArchivedState(state, item.id, !item.isArchivedSelf)}
-        >
-          {item.isArchivedSelf ? "↩ Restore" : "Archive"}
-        </button>
+        {isDirty ? (
+          <>
+            <button
+              className="detail-btn"
+              type="button"
+              title="Discard unsaved changes"
+              onClick={handleDiscard}
+            >
+              Discard
+            </button>
+            <div className="spacer" />
+            <button
+              className="detail-btn primary"
+              type="button"
+              title="Save changes (Ctrl+S)"
+              onClick={handleSave}
+            >
+              Save (Ctrl+S)
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className="detail-btn danger"
+              type="button"
+              onClick={() => treeActions.deleteItem(state, item.id)}
+            >
+              Delete
+            </button>
+            <button
+              className="detail-btn"
+              type="button"
+              onClick={() => treeActions.setArchivedState(state, item.id, !item.isArchivedSelf)}
+            >
+              {item.isArchivedSelf ? "↩ Restore" : "Archive"}
+            </button>
+            <div className="spacer" />
+            <button
+              className="detail-btn primary"
+              type="button"
+              disabled
+              title="No unsaved changes"
+            >
+              Save
+            </button>
+          </>
+        )}
       </div>
     </aside>
   );

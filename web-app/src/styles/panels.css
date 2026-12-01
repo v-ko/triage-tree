@@ -1043,22 +1043,13 @@
   font-weight: 600;
   letter-spacing: 0.02em;
 }
-.detail-footer-save {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  background: var(--bg);
-  border-top: 1px solid var(--border);
-}
-.detail-footer-save .spacer { flex: 1; }
 .detail-footer {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 10px 16px;
   background: var(--bg-subtle);
-  border-top: 1px solid var(--border-light);
+  border-top: 1px solid var(--border);
 }
 .detail-btn {
   border: 1px solid var(--border);
