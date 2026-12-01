@@ -2,26 +2,48 @@ import React, { useEffect, useRef } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "./AppViewState";
 import { treeActions } from "./actions/tree";
+import { noteActions } from "./actions/notes";
+import { tandemActions } from "./actions/tandem";
+import { kanbanActions } from "./actions/kanban";
 import { triage } from "./facade";
 import { TreeHeader } from "./components/TreeHeader";
+import { KanbanBoard } from "./components/KanbanBoard";
 import { DragPayload, TreePane } from "./components/TreePane";
+import { ChatPane } from "./components/ChatPane";
 import { BufferPane } from "./components/BufferPane";
 import { DetailPane } from "./components/DetailPane";
+import { LinkOverlay } from "./components/LinkOverlay";
+import type { OverlayLink, OverlayLinkKind } from "./services/LinkOverlayService";
 
 export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
+  const mainRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragPayload | null>(null);
-  const resizingRef = useRef(false);
+  const resizingRef = useRef<null | "chat" | "buffer" | "kanban">(null);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!resizingRef.current) return;
-      const detailW = state.detailItem ? 360 : 0;
-      const raw = window.innerWidth - detailW - e.clientX;
-      const clamped = Math.max(240, Math.min(window.innerWidth * 0.5, raw));
-      treeActions.setBufferWidth(state, Math.round(clamped));
+      if (resizingRef.current === "buffer") {
+        const raw = window.innerWidth - e.clientX;
+        const clamped = Math.max(240, Math.min(window.innerWidth * 0.45, raw));
+        treeActions.setBufferWidth(state, Math.round(clamped));
+        triage.linkOverlay.notifyLayoutChanged();
+      } else if (resizingRef.current === "chat") {
+        const bufW = state.bufferCollapsed ? 0 : state.bufferWidth + 5;
+        const raw = window.innerWidth - bufW - e.clientX;
+        const clamped = Math.max(320, Math.min(window.innerWidth * 0.6, raw));
+        noteActions.setChatWidth(state, Math.round(clamped));
+        triage.linkOverlay.notifyLayoutChanged();
+      } else if (resizingRef.current === "kanban") {
+        // TreeHeader is 40px tall at the top of .tree-column
+        const raw = e.clientY - 40;
+        const clamped = Math.max(120, Math.min(window.innerHeight * 0.65, raw));
+        kanbanActions.setKanbanHeight(state, Math.round(clamped));
+        triage.linkOverlay.notifyLayoutChanged();
+      }
     };
     const onUp = () => {
-      resizingRef.current = false;
+      resizingRef.current = null;
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -35,8 +57,15 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
     const onKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement as HTMLElement | null;
       const tag = activeEl?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") {
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         if (e.key === "Escape") activeEl?.blur();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) tandemActions.redo(state);
+        else tandemActions.undo(state);
         return;
       }
 
@@ -52,6 +81,11 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           treeActions.cancelLinkingDep(state);
           return;
         }
+        if (state.selectedSuggestionId) {
+          e.preventDefault();
+          tandemActions.setSelectedSuggestion(state, null);
+          return;
+        }
         if (state.reviewMode) {
           e.preventDefault();
           treeActions.setReviewMode(state, false);
@@ -60,6 +94,11 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         if (state.detailId) {
           e.preventDefault();
           treeActions.closeDetail(state);
+          return;
+        }
+        if (state.activeChatThreadId) {
+          e.preventDefault();
+          noteActions.closeChat(state);
           return;
         }
       }
@@ -133,7 +172,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         }, 0);
       } else if (e.key === "a" && current) {
         e.preventDefault();
-        treeActions.toggleActiveSelected(state);
+        treeActions.togglePeriodicSelected(state);
       } else if (e.key === "f" && current) {
         e.preventDefault();
         treeActions.toggleFreezeSelected(state);
@@ -148,9 +187,25 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         } else {
           treeActions.startLinkingDep(state, targetId, "depends-on");
         }
-      } else if ((e.key === "Delete" || e.key === "Backspace") && state.selectedIds.size) {
+      } else if (
+        /^[0-9]$/.test(e.key) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        current
+      ) {
         e.preventDefault();
-        treeActions.deleteSelectedTreeItems(state);
+        treeActions.setImportanceSelected(state, Number(e.key));
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        (state.selectedIds.size > 0 || (state.reviewMode && Boolean(state.reviewId)))
+      ) {
+        e.preventDefault();
+        if (state.reviewMode && state.reviewId) {
+          treeActions.deleteItem(state, state.reviewId);
+        } else {
+          treeActions.deleteSelectedTreeItems(state);
+        }
       }
     };
 
@@ -158,25 +213,120 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [state]);
 
+  // Derive declarative cross-pane OverlayLinks purely from state (zero DOM coupling)
+  const overlayLinks: OverlayLink[] = [];
+  if (!state.bufferCollapsed) {
+    // Count how many suggestions claim each buffer entity so collisions fall back to standalone cards
+    const inlineClaimCounts = new Map<string, number>();
+    for (const r of state.resolvedSuggestions) {
+      const id = r.treeInspection.inlineBufferEntityId;
+      if (id) inlineClaimCounts.set(id, (inlineClaimCounts.get(id) ?? 0) + 1);
+    }
+
+    for (const r of state.resolvedSuggestions) {
+      const sid = r.suggestion.id;
+      const firstTree = r.treeInspection.targets[0];
+      if (!firstTree) continue;
+
+      const treeKind: OverlayLinkKind =
+        firstTree.kind === "delete"
+          ? "tree-delete"
+          : firstTree.kind === "move"
+            ? "move"
+            : firstTree.kind === "update"
+              ? "tree-update"
+              : "tree-insert";
+
+      const inlineId = r.treeInspection.inlineBufferEntityId;
+      const isInline = Boolean(inlineId && inlineClaimCounts.get(inlineId) === 1);
+
+      if (isInline && inlineId) {
+        // Inline suggestion lives directly on the buffer card/pill: one clean arrow to the tree slot
+        overlayLinks.push({
+          id: `${sid}:inline`,
+          groupId: sid,
+          from: { pane: "buffer", key: `${sid}:left` },
+          to: { pane: "left", key: sid },
+          kind: treeKind,
+          routing: "cross-pane",
+        });
+      } else {
+        // Standalone suggestion card connector + center-to-center arrows from any consumed buffer items
+        overlayLinks.push({
+          id: `${sid}:left`,
+          groupId: sid,
+          from: { pane: "buffer", key: `${sid}:left` },
+          to: { pane: "left", key: sid },
+          kind: treeKind,
+          routing: "cross-pane",
+        });
+        for (const srcId of r.treeInspection.bufferSourceIds) {
+          overlayLinks.push({
+            id: `${sid}:move-src:${srcId}`,
+            groupId: sid,
+            from: { pane: "buffer", key: `src:${srcId}` },
+            to: { pane: "left", key: sid },
+            kind: "move",
+            routing: "cross-pane",
+          });
+        }
+      }
+    }
+  }
+
+  const activeSuggestionId = state.hoveredSuggestionId ?? state.selectedSuggestionId;
+
   return (
     <div className="app">
-      <div className="main">
+      <div ref={mainRef} className="main">
         <section className="tree-column">
           <TreeHeader state={state} />
+          <KanbanBoard state={state} />
+          {!state.kanbanCollapsed && (
+            <div
+              className="h-resizer"
+              title="Drag to resize Kanban height"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                resizingRef.current = "kanban";
+              }}
+            />
+          )}
           <TreePane state={state} dragRef={dragRef} />
         </section>
+
+        {state.activeChatThreadId && (
+          <>
+            <div
+              className="resizer"
+              title="Drag to resize chat panel"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                resizingRef.current = "chat";
+              }}
+            />
+            <ChatPane key={state.activeChatThreadId} state={state} />
+          </>
+        )}
 
         <div
           className={`resizer ${state.bufferCollapsed ? "collapsed" : ""}`}
           title="Drag to resize buffer panel"
           onMouseDown={(e) => {
             e.preventDefault();
-            resizingRef.current = true;
+            resizingRef.current = "buffer";
           }}
         />
 
         <BufferPane state={state} dragRef={dragRef} />
         <DetailPane state={state} />
+
+        <LinkOverlay
+          service={triage.linkOverlay}
+          containerRef={mainRef}
+          links={overlayLinks}
+          activeGroupId={activeSuggestionId}
+        />
       </div>
     </div>
   );

@@ -1,0 +1,885 @@
+"""Workflow tests for ResourceNote attachments, T3 URI normalization, and live T3 bridge."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import socket
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+import uvicorn
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.testclient import TestClient
+
+from assistant.agents.t3_connection import T3ServerEndpoint, T3TokenProvider
+from triage_tree_server.bulgarian_names import BULGARIAN_NAMES, pick_bulgarian_name
+from triage_tree_server.server import create_app
+from triage_tree_server.t3_bridge import T3BridgeService, derive_t3_thread_state
+from triage_tree_server.t3_uri import normalize_resource_uri, parse_t3_thread_uri
+
+
+def _recv_json_timeout(ws: Any, timeout: float = 5.0) -> Any:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(ws.receive_json).result(timeout=timeout)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_resource_note_lifecycle_t3_uri_normalization_and_persistence(tmp_path: Path) -> None:
+    # 1. Seed a nested Pamet > Funding > Find investors hierarchy
+    t3_home = tmp_path / "t3home"
+    (t3_home / "userdata").mkdir(parents=True)
+    (t3_home / "userdata" / "environment-id").write_text("env-local-1\n", encoding="utf-8")
+
+    bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
+    with TestClient(app) as client:
+        p = client.post("/api/items", json={"title": "Pamet"}).json()
+        f = client.post("/api/items", json={"title": "Funding", "parent_id": p["id"]}).json()
+        leaf = client.post(
+            "/api/items", json={"title": "Find investors", "parent_id": f["id"]}
+        ).json()
+
+        # 2. Attach shorthand T3 URI -> normalized to canonical t3-thread://v2/<env>/<tid>
+        created = client.post(
+            "/api/notes",
+            json={
+                "parent_id": leaf["id"],
+                "uri": "t3://thread/th-abc-123",
+                "title": "Investor outreach brainstorm",
+                "notes": "Follow up next week",
+            },
+        )
+        assert created.status_code == 200
+        note = created.json()
+        assert note["type_name"] == "Note"
+        assert note["content"]["url"] == "t3-thread://v2/env-local-1/th-abc-123"
+        assert note["content"]["text"] == "Investor outreach brainstorm"
+        assert note["chain"] == ["Pamet", "Funding", "Find investors"]
+
+        # 3. Also accept web T3 URL and plain non-T3 URL; reject attaching to a note or missing parent
+        web_note = client.post(
+            "/api/notes",
+            json={
+                "parent_id": leaf["id"],
+                "uri": "https://app.t3.codes/threads/env-remote/th-xyz",
+            },
+        )
+        assert web_note.status_code == 200
+        assert web_note.json()["content"]["url"] == "t3-thread://v2/env-remote/th-xyz"
+
+        ext_note = client.post(
+            "/api/notes",
+            json={"parent_id": f["id"], "uri": "https://example.com/spec", "title": "Spec"},
+        )
+        assert ext_note.status_code == 200
+        assert ext_note.json()["content"]["url"] == "https://example.com/spec"
+
+        assert (
+            client.post("/api/notes", json={"parent_id": "missing", "uri": "t3://thread/x"}).status_code
+            == 404
+        )
+        assert (
+            client.post("/api/notes", json={"parent_id": note["id"], "uri": "t3://thread/x"}).status_code
+            == 400
+        )
+
+        # 4. Verify filtering, tree summary attachments, PATCH reparenting, and MCP tools
+        by_uri = client.get("/api/notes", params={"uri": "t3://thread/th-abc-123"}).json()
+        assert [n["id"] for n in by_uri] == [note["id"]]
+
+        tree_summary = client.get("/api/tree").json()
+        leaf_node = tree_summary["nodes"][0]["children"][0]["children"][0]
+        assert len(leaf_node["attachments"]) == 2
+        assert leaf_node["attachments"][0]["url"] == "t3-thread://v2/env-local-1/th-abc-123"
+
+        patched = client.patch(
+            f"/api/notes/{note['id']}",
+            json={"parent_id": f["id"], "title": "Renamed chat"},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["chain"] == ["Pamet", "Funding"]
+        assert patched.json()["content"]["text"] == "Renamed chat"
+
+        mcp_res = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "triage_attach_note",
+                    "arguments": {"parent_id": p["id"], "uri": "t3-thread://th-mcp-1", "title": "MCP thread"},
+                },
+            },
+        )
+        assert mcp_res.status_code == 200
+        assert mcp_res.json()["result"]["isError"] is False
+        assert "th-mcp-1" in mcp_res.json()["result"]["content"][0]["text"]
+
+        # 5. Delete one note, test malformed percent-escape URI safety, and verify replace-import cleans orphaned notes
+        assert client.delete(f"/api/notes/{ext_note.json()['id']}").status_code == 200
+        assert parse_t3_thread_uri("t3://thread/%ZZbad") is None
+        assert normalize_resource_uri("t3://thread/%ZZbad") == "t3://thread/%ZZbad"
+
+        # Replace tree keeping `f["id"]` (where `note` lives) while dropping `leaf["id"]` (where `web_note` lives)
+        rep = client.post(
+            "/api/import-prototype",
+            json={
+                "replace": True,
+                "nodes": [{"id": f["id"], "title": "Funding (kept)"}],
+                "buffer": [],
+            },
+        )
+        assert rep.status_code == 200
+
+    app2 = create_app(data_dir=tmp_path / "db", enable_t3_bridge=False)
+    with TestClient(app2) as client2:
+        reloaded = {n["id"]: n for n in client2.get("/api/notes").json()}
+        assert note["id"] in reloaded
+        assert reloaded[note["id"]]["content"]["text"] == "Renamed chat"
+        assert reloaded[note["id"]]["parent_id"] == f["id"]
+        assert web_note.json()["id"] not in reloaded
+        assert ext_note.json()["id"] not in reloaded
+        # ResourceNote never appears in /api/items (TaskItem-only)
+        task_ids = {it["id"] for it in client2.get("/api/items").json()}
+        assert note["id"] not in task_ids
+
+
+class _FakeT3Server:
+    """Minimal Effect RPC fake T3 v0.1.12 server for end-to-end T3BridgeService tests."""
+
+    def __init__(self) -> None:
+        self.commands: list[dict[str, Any]] = []
+        self.shell_sockets: list[tuple[WebSocket, str]] = []
+        self.thread_sockets: dict[str, list[tuple[WebSocket, str]]] = {}
+        self.thread_state: dict[str, Any] = {
+            "id": "th-live-1",
+            "projectId": "proj-1",
+            "title": "Build T3 attachments",
+            "status": "completed",
+            "activeRunId": None,
+            "latestRunId": "run-1",
+            "latestRunCompletedAt": "2026-11-29T04:00:00.000Z",
+            "lastVisitedAt": "2026-11-29T03:00:00.000Z",
+            "settledAt": None,
+            "archivedAt": None,
+            "deletedAt": None,
+            "pendingRuntimeRequest": None,
+            "updatedAt": "2026-11-29T04:00:00.000Z",
+        }
+        self.projection: dict[str, Any] = {
+            "thread": dict(self.thread_state),
+            "runs": [
+                {
+                    "id": "run-1",
+                    "status": "completed",
+                    "requestedAt": "2026-11-29T03:59:00.000Z",
+                    "startedAt": "2026-11-29T03:59:01.000Z",
+                }
+            ],
+            "visibleTurnItems": [
+                {
+                    "position": 0,
+                    "visibility": "local",
+                    "sourceItemId": "ti-1",
+                    "item": {
+                        "id": "ti-1",
+                        "runId": "run-1",
+                        "type": "user_message",
+                        "text": "Wire up attachments",
+                        "status": "completed",
+                        "startedAt": "2026-11-29T03:59:01.000Z",
+                    },
+                },
+                {
+                    "position": 1,
+                    "visibility": "local",
+                    "sourceItemId": "ti-2",
+                    "item": {
+                        "id": "ti-2",
+                        "runId": "run-1",
+                        "type": "command_execution",
+                        "toolName": "run_command",
+                        "input": "pytest -q",
+                        "output": "2 passed",
+                        "exitCode": 0,
+                        "status": "completed",
+                        "startedAt": "2026-11-29T03:59:05.000Z",
+                    },
+                },
+                {
+                    "position": 2,
+                    "visibility": "local",
+                    "sourceItemId": "ti-3",
+                    "item": {
+                        "id": "ti-3",
+                        "runId": "run-1",
+                        "type": "assistant_message",
+                        "text": "All wired up.",
+                        "status": "completed",
+                        "startedAt": "2026-11-29T03:59:10.000Z",
+                    },
+                },
+            ],
+            "turnItems": [],
+            "messages": [],
+            "runtimeRequests": [],
+        }
+
+    def build_app(self) -> FastAPI:
+        app = FastAPI()
+
+        @app.post("/api/auth/websocket-ticket")
+        async def ws_ticket() -> dict[str, str]:
+            return {"ticket": "fake-ticket"}
+
+        @app.websocket("/ws")
+        async def ws_rpc(ws: WebSocket) -> None:
+            await ws.accept()
+            try:
+                while True:
+                    msg = json.loads(await ws.receive_text())
+                    tag = msg.get("_tag")
+                    if tag != "Request":
+                        continue
+                    req_id = msg["id"]
+                    rpc_tag = msg["tag"]
+                    payload = msg.get("payload") or {}
+
+                    if rpc_tag == "orchestration.subscribeShell":
+                        self.shell_sockets.append((ws, req_id))
+                        await ws.send_text(
+                            json.dumps(
+                                {
+                                    "_tag": "Chunk",
+                                    "requestId": req_id,
+                                    "values": [
+                                        {
+                                            "kind": "snapshot",
+                                            "snapshot": {
+                                                "projects": [
+                                                    {
+                                                        "id": "proj-1",
+                                                        "title": "misli",
+                                                        "workspaceRoot": "/sync/projects/misli",
+                                                        "defaultModelSelection": {
+                                                            "instanceId": "antigravity",
+                                                            "model": "gemini-4-neon",
+                                                        },
+                                                    }
+                                                ],
+                                                "threads": [dict(self.thread_state)],
+                                                "archivedThreads": [],
+                                            },
+                                        }
+                                    ],
+                                }
+                            )
+                        )
+                    elif rpc_tag == "server.getConfig":
+                        await ws.send_text(
+                            json.dumps(
+                                {
+                                    "_tag": "Exit",
+                                    "requestId": req_id,
+                                    "exit": {
+                                        "_tag": "Success",
+                                        "value": {
+                                            "providers": [
+                                                {
+                                                    "instanceId": "antigravity",
+                                                    "displayName": "Antigravity",
+                                                    "driver": "antigravity",
+                                                    "enabled": True,
+                                                    "status": "ready",
+                                                    "models": [
+                                                        {
+                                                            "slug": "gemini-4-neon",
+                                                            "name": "Gemini 4 Neon",
+                                                            "capabilities": {
+                                                                "optionDescriptors": [
+                                                                    {
+                                                                        "id": "effort",
+                                                                        "label": "Effort",
+                                                                        "options": [
+                                                                            {"id": "low", "label": "Low"},
+                                                                            {"id": "high", "label": "High", "isDefault": True},
+                                                                        ],
+                                                                    }
+                                                                ]
+                                                            },
+                                                        }
+                                                    ],
+                                                }
+                                            ]
+                                        },
+                                    },
+                                }
+                            )
+                        )
+                    elif rpc_tag == "orchestration.subscribeThread":
+                        tid = str(payload["threadId"])
+                        self.thread_sockets.setdefault(tid, []).append((ws, req_id))
+                        await ws.send_text(
+                            json.dumps(
+                                {
+                                    "_tag": "Chunk",
+                                    "requestId": req_id,
+                                    "values": [
+                                        {"kind": "snapshot", "projection": self.projection}
+                                    ],
+                                }
+                            )
+                        )
+                    elif rpc_tag == "orchestration.dispatchCommand":
+                        self.commands.append(payload)
+                        await self._handle_command(payload)
+                        await ws.send_text(
+                            json.dumps(
+                                {
+                                    "_tag": "Exit",
+                                    "requestId": req_id,
+                                    "exit": {"_tag": "Success", "value": {"ok": True}},
+                                }
+                            )
+                        )
+            except WebSocketDisconnect:
+                pass
+
+        return app
+
+    async def _broadcast_shell_thread(self) -> None:
+        for ws, req_id in list(self.shell_sockets):
+            try:
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "_tag": "Chunk",
+                            "requestId": req_id,
+                            "values": [
+                                {"kind": "thread.updated", "thread": dict(self.thread_state)}
+                            ],
+                        }
+                    )
+                )
+            except Exception:
+                pass
+
+    async def _handle_command(self, cmd: dict[str, Any]) -> None:
+        ctype = cmd.get("type")
+        if ctype == "thread.visit":
+            assert isinstance(cmd.get("visitedAt"), str) and cmd["visitedAt"]
+            self.thread_state["lastVisitedAt"] = cmd["visitedAt"]
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.settle":
+            self.thread_state["settledAt"] = "2026-11-29T04:10:00.000Z"
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.unsettle":
+            assert cmd.get("reason") == "user"
+            self.thread_state["settledAt"] = None
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.snooze":
+            assert isinstance(cmd.get("snoozedUntil"), str) and cmd["snoozedUntil"]
+            self.thread_state["snoozedUntil"] = cmd["snoozedUntil"]
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.unsnooze":
+            assert cmd.get("reason") == "user"
+            self.thread_state["snoozedUntil"] = None
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.mark-unread":
+            self.thread_state["lastVisitedAt"] = None
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.metadata.update":
+            if isinstance(cmd.get("title"), str) and cmd["title"].strip():
+                self.thread_state["title"] = cmd["title"].strip()
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.fork":
+            fork_id = str(cmd["targetThreadId"])
+            fork_title = (
+                str(cmd["title"]).strip()
+                if isinstance(cmd.get("title"), str) and cmd["title"].strip()
+                else f"{self.thread_state['title']} fork"
+            )
+            fork_thread = {
+                **self.thread_state,
+                "id": fork_id,
+                "title": fork_title,
+                "status": "idle",
+                "activeRunId": None,
+                "latestRunId": None,
+                "latestRunCompletedAt": None,
+                "lastVisitedAt": None,
+                "settledAt": None,
+                "pendingRuntimeRequest": None,
+            }
+            for ws, req_id in list(self.shell_sockets):
+                try:
+                    await ws.send_text(
+                        json.dumps(
+                            {
+                                "_tag": "Chunk",
+                                "requestId": req_id,
+                                "values": [
+                                    {"kind": "thread.updated", "thread": fork_thread}
+                                ],
+                            }
+                        )
+                    )
+                except Exception:
+                    pass
+        elif ctype == "runtime-request.respond":
+            self.thread_state["pendingRuntimeRequest"] = None
+            self.thread_state["status"] = "running"
+            await self._broadcast_shell_thread()
+        elif ctype == "message.dispatch":
+            if cmd.get("threadId") != "th-live-1":
+                return
+            self.thread_state["status"] = "waiting"
+            self.thread_state["activeRunId"] = "run-2"
+            self.thread_state["pendingRuntimeRequest"] = {
+                "id": "perm-1",
+                "status": "pending",
+                "title": "Run shell command",
+            }
+            await self._broadcast_shell_thread()
+            for ws, req_id in list(self.thread_sockets.get("th-live-1", [])):
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "_tag": "Chunk",
+                            "requestId": req_id,
+                            "values": [
+                                {
+                                    "kind": "event",
+                                    "type": "turn-item.updated",
+                                    "payload": {
+                                        "id": "ti-4",
+                                        "runId": "run-1",
+                                        "type": "assistant_message",
+                                        "text": "Follow-up streamed.",
+                                        "status": "completed",
+                                        "startedAt": "2026-11-29T04:15:00.000Z",
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                )
+
+
+def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
+    # Verify failed-but-unread prioritizes "error" while keeping unread=True
+    failed_state = derive_t3_thread_state(
+        {
+            "id": "th-err",
+            "status": "failed",
+            "latestRunCompletedAt": "2026-11-29T02:00:00.000Z",
+            "lastVisitedAt": "2026-11-29T01:00:00.000Z",
+        }
+    )
+    assert failed_state["display_state"] == "error"
+    assert failed_state["unread"] is True
+
+    fake = _FakeT3Server()
+    port = _free_port()
+    config = uvicorn.Config(fake.build_app(), host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    deadline = time.monotonic() + 5.0
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert server.started
+
+    try:
+        endpoint = T3ServerEndpoint(
+            origin=f"http://127.0.0.1:{port}",
+            ws_origin=f"ws://127.0.0.1:{port}",
+            pid=1,
+            server_version="0.1.12",
+        )
+        bridge = T3BridgeService(
+            token_provider=T3TokenProvider(token="test-token"),
+            endpoint_finder=lambda: endpoint,
+            retry_delay=0.1,
+        )
+        app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
+
+        with TestClient(app) as client:
+            # 1. Wait for bridge to hydrate initial T3 shell snapshot
+            wait_until = time.monotonic() + 5.0
+            snap = client.get("/api/t3/status").json()
+            while (not snap["connected"] or "th-live-1" not in snap["threads"]) and time.monotonic() < wait_until:
+                time.sleep(0.05)
+                snap = client.get("/api/t3/status").json()
+            assert snap["connected"] is True
+            # Completed but lastVisitedAt < latestRunCompletedAt -> "done" (unread)
+            assert snap["threads"]["th-live-1"]["display_state"] == "done"
+
+            # 1.5 Verify untrusted origins & hosts are rejected on T3 REST and WebSocket endpoints
+            assert (
+                client.get("/api/t3/status", headers={"Origin": "https://evil.example"}).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/t3/threads/th-live-1/cancel",
+                    headers={"Origin": "https://evil.example"},
+                ).status_code
+                == 403
+            )
+            with pytest.raises(Exception):
+                with client.websocket_connect(
+                    "/ws/t3/state", headers={"Origin": "https://evil.example"}
+                ):
+                    pass
+
+            # 2. Verify live /ws/t3/state receives snapshot and state transitions (visit -> regular, settle -> settled, unsettle -> regular, mark_unread -> done)
+            with client.websocket_connect("/ws/t3/state") as state_ws:
+                first = _recv_json_timeout(state_ws)
+                assert first["type"] == "snapshot"
+                assert first["threads"]["th-live-1"]["display_state"] == "done"
+
+                assert (
+                    client.post("/api/t3/threads/th-live-1/state", json={"action": "visit"}).status_code
+                    == 200
+                )
+                ev = _recv_json_timeout(state_ws)
+                assert ev["type"] == "thread" and ev["state"]["display_state"] == "regular"
+
+                assert (
+                    client.post("/api/t3/threads/th-live-1/state", json={"action": "settle"}).status_code
+                    == 200
+                )
+                ev = _recv_json_timeout(state_ws)
+                assert ev["state"]["display_state"] == "settled"
+                assert ev["state"]["settled"] is True
+
+                assert (
+                    client.post("/api/t3/threads/th-live-1/state", json={"action": "unsettle"}).status_code
+                    == 200
+                )
+                ev = _recv_json_timeout(state_ws)
+                assert ev["state"]["display_state"] == "regular"
+
+                assert (
+                    client.post(
+                        "/api/t3/threads/th-live-1/state",
+                        json={"action": "snooze"},
+                    ).status_code
+                    == 200
+                )
+                ev = _recv_json_timeout(state_ws)
+                assert ev["state"]["display_state"] == "frozen"
+                assert ev["state"]["snoozed"] is True
+                assert isinstance(ev["state"]["snoozed_until"], str)
+                assert int(ev["state"]["snoozed_until"][:4]) >= 2035
+
+                assert (
+                    client.post("/api/t3/threads/th-live-1/state", json={"action": "unsnooze"}).status_code
+                    == 200
+                )
+                ev = _recv_json_timeout(state_ws)
+                assert ev["state"]["display_state"] == "regular"
+                assert ev["state"]["snoozed"] is False
+                assert ev["state"]["snoozed_until"] is None
+
+                assert (
+                    client.post("/api/t3/threads/th-live-1/state", json={"action": "mark_unread"}).status_code
+                    == 200
+                )
+                ev = _recv_json_timeout(state_ws)
+                assert ev["state"]["display_state"] == "done"
+
+                # 3. Verify live /ws/t3/chat/{thread_id} projects @misli/chat-ui messages + live deltas + approval clearing + cancel
+                with client.websocket_connect("/ws/t3/chat/th-live-1") as chat_ws:
+                    chat_snap = _recv_json_timeout(chat_ws)
+                    assert chat_snap["type"] == "snapshot"
+                    assert len(chat_snap["messages"]) == 2
+                    assert chat_snap["messages"][0]["role"] == "user"
+                    assert chat_snap["messages"][0]["parts"][0]["text"] == "Wire up attachments"
+                    asst_parts = chat_snap["messages"][1]["parts"]
+                    assert asst_parts[0]["type"] == "tool-call"
+                    assert asst_parts[0]["toolName"] == "run_command"
+                    assert asst_parts[0]["result"] == "2 passed"
+                    assert asst_parts[1] == {"type": "text", "text": "All wired up."}
+
+                    assert (
+                        client.post("/api/t3/threads/th-live-1/prompt", json={"text": "Nice!"}).status_code
+                        == 200
+                    )
+                    ev_wait = _recv_json_timeout(state_ws)
+                    assert ev_wait["state"]["display_state"] == "waiting"
+                    assert ev_wait["state"]["pending_request"]["request_id"] == "perm-1"
+
+                    chat_upd = _recv_json_timeout(chat_ws)
+                    assert chat_upd["type"] == "update"
+                    assert any(
+                        p.get("text") == "Follow-up streamed."
+                        for m in chat_upd["messages"]
+                        for p in m["parts"]
+                    )
+
+                    assert (
+                        client.post(
+                            "/api/t3/threads/th-live-1/permission",
+                            json={"request_id": "perm-1", "approved": True},
+                        ).status_code
+                        == 200
+                    )
+                    ev_cleared = _recv_json_timeout(state_ws)
+                    assert ev_cleared["state"]["pending_request"] is None
+                    assert ev_cleared["state"]["display_state"] == "running"
+
+                    assert client.post("/api/t3/threads/th-live-1/cancel").status_code == 200
+
+                # 4. Verify catalog + one-click assign-new-agent picks a Bulgarian name, creates thread & notifies
+                cat = client.get("/api/t3/catalog").json()
+                assert cat["default_project_id"] == "proj-1"
+                assert cat["default_model_selection"]["model"] == "gemini-4-neon"
+                assert cat["providers"][0]["id"] == "antigravity"
+
+                issue = client.post(
+                    "/api/items", json={"title": "Spawned issue", "notes": "Do the thing"}
+                ).json()
+                spawn = client.post(f"/api/items/{issue['id']}/assign-new-agent", json={})
+                assert spawn.status_code == 200
+                spawn_data = spawn.json()
+                assert len(set(BULGARIAN_NAMES)) == 100
+                assert spawn_data["title"] in BULGARIAN_NAMES
+                assert pick_bulgarian_name(BULGARIAN_NAMES[:-1]) == BULGARIAN_NAMES[-1]
+                assert spawn_data["item"]["metadata"]["assignee"] == spawn_data["uri"]
+                assert spawn_data["item"]["metadata"]["assignee-title"] == spawn_data["title"]
+                assert spawn_data["model_selection"]["model"] == "gemini-4-neon"
+
+                # 5. Verify thread rename (explicit title + random Bulgarian name) updates T3 and local cache
+                ren = client.post(
+                    "/api/t3/threads/th-live-1/rename",
+                    json={"title": "Страхил"},
+                )
+                assert ren.status_code == 200
+                assert ren.json()["title"] == "Страхил"
+                ev_renamed = _recv_json_timeout(state_ws)
+                assert ev_renamed["state"]["title"] == "Страхил"
+
+                ren_rand = client.post(
+                    "/api/t3/threads/th-live-1/rename",
+                    json={"random_name": True},
+                )
+                assert ren_rand.status_code == 200
+                assert ren_rand.json()["title"] in BULGARIAN_NAMES
+                ev_rand = _recv_json_timeout(state_ws)
+                assert ev_rand["state"]["title"] == ren_rand.json()["title"]
+
+                # 6. Verify Ctrl+drag fork: assign fork to a target issue (keeps source assigned, marks pending,
+                #    displaces previous target assignee to Buffer), fork directly to Buffer, and reject missing target early
+                src_issue = client.post("/api/items", json={"title": "Source issue"}).json()
+                client.post(
+                    f"/api/items/{src_issue['id']}/assign",
+                    json={"assignee": "t3-thread://th-live-1"},
+                )
+                assert (
+                    client.post(
+                        "/api/t3/threads/th-live-1/fork",
+                        json={"target_item_id": "missing-item"},
+                    ).status_code
+                    == 404
+                )
+
+                fork_to_issue = client.post(
+                    "/api/t3/threads/th-live-1/fork",
+                    json={"target_item_id": issue["id"]},
+                )
+                assert fork_to_issue.status_code == 200
+                fork_data = fork_to_issue.json()
+                assert fork_data["source_thread_id"] == "th-live-1"
+                assert fork_data["thread_id"] != "th-live-1"
+                assert fork_data["title"] == f"{ren_rand.json()['title']} fork"
+                assert fork_data["item"]["metadata"]["assignee"] == fork_data["uri"]
+                assert fork_data["item"]["metadata"]["assignee-pending"] == "true"
+                ev_forked = _recv_json_timeout(state_ws)
+                assert ev_forked["thread_id"] == fork_data["thread_id"]
+
+                items_after_fork = {it["id"]: it for it in client.get("/api/items").json()}
+                # Original agent stays assigned to src_issue; displaced spawn agent moved to Buffer
+                assert items_after_fork[src_issue["id"]]["metadata"]["assignee"].endswith("/th-live-1") or items_after_fork[src_issue["id"]]["metadata"]["assignee"] == "t3-thread://th-live-1"
+                buf_urls_after_issue_fork = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
+                assert spawn_data["uri"] in buf_urls_after_issue_fork
+
+                fork_to_buf = client.post(
+                    "/api/t3/threads/th-live-1/fork",
+                    json={"add_to_buffer": True},
+                )
+                assert fork_to_buf.status_code == 200
+                fork_buf_data = fork_to_buf.json()
+                assert fork_buf_data["note"]["content"]["url"] == fork_buf_data["uri"]
+                buf_urls_after_buf_fork = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
+                assert fork_buf_data["uri"] in buf_urls_after_buf_fork
+                _recv_json_timeout(state_ws)
+
+            cmd_types = [c["type"] for c in fake.commands]
+            assert cmd_types == [
+                "thread.visit",
+                "thread.settle",
+                "thread.unsettle",
+                "thread.snooze",
+                "thread.unsnooze",
+                "thread.mark-unread",
+                "message.dispatch",
+                "runtime-request.respond",
+                "run.interrupt",
+                "thread.create",
+                "message.dispatch",
+                "thread.metadata.update",
+                "thread.metadata.update",
+                "thread.fork",
+                "thread.fork",
+            ]
+            fork_cmds = [c for c in fake.commands if c["type"] == "thread.fork"]
+            assert len(fork_cmds) == 2
+            assert fork_cmds[0]["sourceThreadId"] == "th-live-1"
+            assert fork_cmds[0]["targetThreadId"] == fork_data["thread_id"]
+            assert fork_cmds[0]["sourcePoint"] == {"type": "latest_stable"}
+            create_cmd = [c for c in fake.commands if c["type"] == "thread.create"][0]
+            assert create_cmd["title"] == spawn_data["title"]
+            assert create_cmd["projectId"] == "proj-1"
+            assign_msg = [c for c in fake.commands if c["type"] == "message.dispatch"][-1]
+            assert assign_msg["threadId"] == spawn_data["thread_id"]
+            assert "Spawned issue" in assign_msg["text"]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any) -> None:
+    # 1. Seed two issues and a buffered agent note
+    t3_home = tmp_path / "t3home"
+    (t3_home / "userdata").mkdir(parents=True)
+    (t3_home / "userdata" / "environment-id").write_text("env-local-1\n", encoding="utf-8")
+
+    bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
+    with TestClient(app) as client:
+        a = client.post("/api/items", json={"title": "Issue A", "notes": "First issue"}).json()
+        b = client.post("/api/items", json={"title": "Issue B"}).json()
+        client.post(
+            "/api/buffer",
+            json={"url": "t3://thread/agent-1", "text": "Agent One"},
+        )
+
+        # 2. Assigning Agent One to Issue A normalizes URI and consumes the buffer note
+        r1 = client.post(
+            f"/api/items/{a['id']}/assign",
+            json={"assignee": "t3://thread/agent-1", "assignee_title": "Agent One"},
+        )
+        assert r1.status_code == 200
+        assert r1.json()["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-1"
+        assert r1.json()["metadata"]["assignee-title"] == "Agent One"
+        assert client.get("/api/tree").json()["buffer"] == []
+
+        # 3. Assigning Agent Two to Issue A displaces Agent One back into the Buffer (single assignee)
+        r2 = client.post(
+            f"/api/items/{a['id']}/assign",
+            json={"assignee": "t3://thread/agent-2", "assignee_title": "Agent Two"},
+        )
+        assert r2.status_code == 200
+        assert r2.json()["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-2"
+        buf_after_displace = client.get("/api/tree").json()["buffer"]
+        assert [n["url"] for n in buf_after_displace] == ["t3-thread://v2/env-local-1/agent-1"]
+
+        # 4. Moving Agent Two to Issue B via MCP clears Issue A automatically
+        mcp_res = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "triage_assign_issue",
+                    "arguments": {
+                        "item_id": b["id"],
+                        "assignee": "t3-thread://v2/env-local-1/agent-2",
+                        "assignee_title": "Agent Two",
+                    },
+                },
+            },
+        )
+        assert mcp_res.status_code == 200
+        assert mcp_res.json()["result"]["isError"] is False
+        items = {it["id"]: it for it in client.get("/api/items").json()}
+        assert "assignee" not in items[a["id"]]["metadata"]
+        assert items[b["id"]]["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-2"
+
+        # 5. Unassigning Issue B with return_to_buffer=True restores Agent Two to Buffer
+        r3 = client.post(
+            f"/api/items/{b['id']}/assign",
+            json={"assignee": "", "return_to_buffer": True},
+        )
+        assert r3.status_code == 200
+        assert "assignee" not in r3.json()["metadata"]
+        buf_urls = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
+        assert buf_urls == {
+            "t3-thread://v2/env-local-1/agent-1",
+            "t3-thread://v2/env-local-1/agent-2",
+        }
+
+        # 6. Human assignee ("user:me") may be assigned to multiple issues and is never returned to Buffer
+        client.post(f"/api/items/{a['id']}/assign", json={"assignee": "user:me", "assignee_title": "Me"})
+        client.post(f"/api/items/{b['id']}/assign", json={"assignee": "user:me", "assignee_title": "Me"})
+        items_human = {it["id"]: it for it in client.get("/api/items").json()}
+        assert items_human[a["id"]]["metadata"]["assignee"] == "user:me"
+        assert items_human[b["id"]]["metadata"]["assignee"] == "user:me"
+        client.post(f"/api/items/{b['id']}/assign", json={"assignee": "", "return_to_buffer": True})
+        buf_after_human = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
+        assert "user:me" not in buf_after_human
+
+        # 7. Archived issues keep their historical assignee and do not block reassigning that agent
+        c = client.post(
+            "/api/items",
+            json={
+                "title": "Archived Issue C",
+                "metadata": {
+                    "status": "done",
+                    "archived": "true",
+                    "assignee": "t3-thread://v2/env-local-1/agent-1",
+                    "assignee-title": "Agent One",
+                },
+            },
+        ).json()
+        r_reassign = client.post(
+            f"/api/items/{a['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-local-1/agent-1", "assignee_title": "Agent One"},
+        )
+        assert r_reassign.status_code == 200
+        items_after_arch = {it["id"]: it for it in client.get("/api/items").json()}
+        assert items_after_arch[a["id"]]["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-1"
+        assert items_after_arch[c["id"]]["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-1"
+
+        # 8. Opening a T3 thread invokes the desktop deep link via CLI/scheme handler
+        opened_links: list[str] = []
+
+        def _fake_open(url: str) -> str:
+            opened_links.append(url)
+            return "t3code"
+
+        import triage_tree_server.endpoints as endpoints_mod
+
+        monkeypatch.setattr(endpoints_mod, "_open_t3_desktop_link", _fake_open)
+        open_res = client.post("/api/t3/threads/agent-1/open", json={})
+        assert open_res.status_code == 200
+        assert open_res.json() == {
+            "ok": True,
+            "url": "t3code://threads/env-local-1/agent-1",
+            "launcher": "t3code",
+        }
+        assert opened_links == ["t3code://threads/env-local-1/agent-1"]

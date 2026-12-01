@@ -20,17 +20,59 @@ export const SnowflakeIcon: React.FC = () => (
   </svg>
 );
 
-export const ActiveIcon: React.FC = () => (
+export const PeriodicIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2.5"
+    strokeWidth="2.3"
     strokeLinecap="round"
     strokeLinejoin="round"
   >
-    <circle cx="12" cy="12" r="9" />
-    <polyline points="9 12.5 11.2 14.7 15.5 9.8" />
+    <polyline points="17 2 21 6 17 10" />
+    <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+    <polyline points="7 22 3 18 7 14" />
+    <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+  </svg>
+);
+
+export const ReadyIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <circle cx="12" cy="12" r="8.5" />
+  </svg>
+);
+
+export const InProgressIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const DoneIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <polyline points="5 12.5 10 17.5 19.5 7" />
   </svg>
 );
 
@@ -48,6 +90,20 @@ export const BlockedIcon: React.FC = () => (
   </svg>
 );
 
+export const RejectIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <line x1="6" y1="6" x2="18" y2="18" />
+    <line x1="18" y1="6" x2="6" y2="18" />
+  </svg>
+);
+
 export const UserIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
@@ -59,5 +115,171 @@ export const UserIcon: React.FC = () => (
   >
     <circle cx="12" cy="8" r="4" />
     <path d="M4 20c0-3.6 3.6-6 8-6s8 2.4 8 6" />
+  </svg>
+);
+
+export const ChatNoteIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M21 12a8 8 0 0 1-8 8H6l-3 2 1-4a8 8 0 1 1 17-6Z" />
+  </svg>
+);
+
+export const LinkNoteIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93" />
+    <path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07" />
+  </svg>
+);
+
+export const CheckCircleIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <circle cx="12" cy="12" r="9" />
+    <polyline points="8.5 12.5 11 15 15.8 9.6" />
+  </svg>
+);
+
+export const ExternalLinkIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M14 4h6v6" />
+    <path d="M10 14 20 4" />
+    <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </svg>
+);
+
+export const CheckMarkIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <polyline points="5.5 12.5 10 17 18.5 7.5" />
+  </svg>
+);
+
+export const SpinnerIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.6"
+    strokeLinecap="round"
+  >
+    <circle cx="12" cy="12" r="8.5" strokeOpacity="0.22" />
+    <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" />
+  </svg>
+);
+
+export const WaitingQuestionIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M9.2 9.2a3.1 3.1 0 0 1 5.9 1c0 2-3 2.5-3 4.3" />
+    <circle cx="12" cy="18" r="1.1" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const UnreadBellIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.3"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M18 15H6c1.1-1.1 1.7-2.4 1.7-4.4a4.3 4.3 0 0 1 8.6 0c0 2 .6 3.3 1.7 4.4Z" />
+    <path d="M10.2 18.5a2 2 0 0 0 3.6 0" />
+  </svg>
+);
+
+export const ErrorAlertIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <line x1="12" y1="6.5" x2="12" y2="13.5" />
+    <circle cx="12" cy="17.5" r="1.2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const ArchiveBoxIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <rect x="2.5" y="4" width="19" height="4.5" rx="1.2" />
+    <path d="M4.5 8.5v10a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-10" />
+    <line x1="9.5" y1="13" x2="14.5" y2="13" />
+  </svg>
+);
+
+export const SparklesIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+    <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+  </svg>
+);
+
+export const ProjectIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M3 7.5A2 2 0 0 1 5 5.5h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-10Z" />
   </svg>
 );

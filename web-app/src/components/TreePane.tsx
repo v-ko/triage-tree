@@ -2,13 +2,26 @@ import React, { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { DropPosition, treeActions } from "../actions/tree";
+import { noteActions } from "../actions/notes";
+import { tandemActions } from "../actions/tandem";
 import { triage } from "../facade";
-import { ActiveIcon, BlockedIcon, SnowflakeIcon } from "./Icons";
+import { PHASE_SCALE_OPTIONS, PhaseScale, TREE_ROOT_ID } from "../model/TaskItem";
+import {
+  classifyVerticalVisibility,
+  domRectToSimple,
+  observeDomViewport,
+} from "../services/LinkOverlayService";
+import { ArchiveSection } from "./ArchiveSection";
+import { AssignNewAgentMenu, type ItemContextMenuState } from "./AssignNewAgentMenu";
 import { DependencyArrowsOverlay } from "./DependencyArrowsOverlay";
+import { ResourceNoteRow } from "./ResourceNoteRow";
+import { TreeRow } from "./TreeRow";
 
 export interface DragPayload {
-  source: "tree" | "buffer";
+  source: "tree" | "buffer" | "note" | "buffer-note" | "assignee";
   ids: string[];
+  uri?: string;
+  title?: string;
 }
 
 interface TreePaneProps {
@@ -16,17 +29,28 @@ interface TreePaneProps {
   dragRef: React.MutableRefObject<DragPayload | null>;
 }
 
+interface TreeSlotInfo {
+  suggestionId: string;
+  titles: string[];
+  depth: number;
+  kind: "insert" | "move";
+}
+
 export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
+  const archiveRef = useRef<HTMLElement>(null);
+  const prevShowArchiveRef = useRef<boolean>(state.showArchive);
   const rangeSelectingRef = useRef(false);
   const gutterDeselectIdRef = useRef<string | null>(null);
   const [dropState, setDropState] = useState<{
     id: string | null;
     position: DropPosition;
+    fork?: boolean;
   } | null>(null);
   const [newRootTitle, setNewRootTitle] = useState("");
   const [inlineDraft, setInlineDraft] = useState("");
+  const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
 
   useEffect(() => {
     const onUp = () => {
@@ -44,6 +68,15 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   }, [state.editingId]);
 
   useEffect(() => {
+    if (state.showArchive && !prevShowArchiveRef.current) {
+      requestAnimationFrame(() => {
+        archiveRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
+    prevShowArchiveRef.current = state.showArchive;
+  }, [state.showArchive]);
+
+  useEffect(() => {
     if (state.reviewMode && state.reviewId) {
       requestAnimationFrame(() => {
         const el = paneRef.current?.querySelector(".row.review-current");
@@ -53,6 +86,8 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   }, [state.reviewMode, state.reviewId]);
 
   const rows = state.visibleTreeRows;
+  const resolvedSuggestions = state.resolvedSuggestions;
+  const activeSuggestionId = state.hoveredSuggestionId ?? state.selectedSuggestionId;
   const singleSelectedItem =
     state.selectedIds.size === 1
       ? rows.find((r) => state.selectedIds.has(r.item.id))?.item ?? null
@@ -62,6 +97,141 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const focalDependantSet = new Set(focalId ? state.getDependantIds(focalId) : []);
   const linking = state.linkingDep;
 
+  // Map each Suggestion's tree insertion/move targets to visual preview slots
+  const slotsAfterRowIdx = new Map<number, TreeSlotInfo[]>();
+  const rootSlots: TreeSlotInfo[] = [];
+  const collapsedTargetRowBySuggestion = new Map<string, string>();
+  const rowIndexById = new Map<string, number>();
+  rows.forEach((r, i) => rowIndexById.set(r.item.id, i));
+
+  const findVisibleAncestorRowId = (startId: string): string | null => {
+    let curId: string | undefined = startId;
+    const seen = new Set<string>();
+    while (curId && !seen.has(curId)) {
+      seen.add(curId);
+      if (rowIndexById.has(curId)) return curId;
+      curId = state.itemsById.get(curId)?.parentId ?? state.notesById.get(curId)?.parentId;
+    }
+    return null;
+  };
+
+  for (const r of resolvedSuggestions) {
+    const firstTarget = r.treeInspection.targets[0];
+    if (!firstTarget) continue;
+    if (firstTarget.kind !== "insert" && firstTarget.kind !== "move") {
+      const anchorId = findVisibleAncestorRowId(firstTarget.itemIds[0]);
+      if (anchorId) collapsedTargetRowBySuggestion.set(r.suggestion.id, anchorId);
+      continue;
+    }
+    const slotTitles =
+      firstTarget.kind === "move"
+        ? firstTarget.titles
+        : [...r.treeInspection.createdTitles, ...r.treeInspection.movedTitles];
+    if (firstTarget.parentId === TREE_ROOT_ID) {
+      rootSlots.push({
+        suggestionId: r.suggestion.id,
+        titles: slotTitles,
+        depth: 0,
+        kind: firstTarget.kind,
+      });
+      continue;
+    }
+    const parentIdx = rowIndexById.get(firstTarget.parentId);
+    if (parentIdx !== undefined) {
+      const parentRow = rows[parentIdx];
+      if (parentRow.isCollapsed) {
+        collapsedTargetRowBySuggestion.set(r.suggestion.id, parentRow.item.id);
+      } else {
+        let endIdx = parentIdx;
+        while (endIdx + 1 < rows.length && rows[endIdx + 1].depth > parentRow.depth) {
+          endIdx++;
+        }
+        const list = slotsAfterRowIdx.get(endIdx) ?? [];
+        list.push({
+          suggestionId: r.suggestion.id,
+          titles: slotTitles,
+          depth: parentRow.depth + 1,
+          kind: firstTarget.kind,
+        });
+        slotsAfterRowIdx.set(endIdx, list);
+      }
+    } else {
+      const visibleAnc = findVisibleAncestorRowId(firstTarget.parentId);
+      if (visibleAnc) collapsedTargetRowBySuggestion.set(r.suggestion.id, visibleAnc);
+    }
+  }
+
+  const collapsedTargetRef = useRef(collapsedTargetRowBySuggestion);
+  collapsedTargetRef.current = collapsedTargetRowBySuggestion;
+
+  // Register TreePane as "left" AnchorProvider in LinkOverlayService
+  useEffect(() => {
+    return triage.linkOverlay.registerProvider("left", {
+      getViewportRect: () => {
+        const pane = paneRef.current;
+        return pane ? domRectToSimple(pane.getBoundingClientRect()) : null;
+      },
+      measureAnchor: (targetKey: string) => {
+        const pane = paneRef.current;
+        if (!pane) return null;
+        const vp = domRectToSimple(pane.getBoundingClientRect());
+        const slot = pane.querySelector<HTMLElement>(
+          `.tree-tandem-slot[data-suggestion-id="${CSS.escape(targetKey)}"]`
+        );
+        if (slot) {
+          const rect = domRectToSimple(slot.getBoundingClientRect());
+          return {
+            rect,
+            visibility: classifyVerticalVisibility(rect, vp),
+            attachSide: "center",
+          };
+        }
+        const fallbackRowId = collapsedTargetRef.current.get(targetKey);
+        if (fallbackRowId) {
+          const row = pane.querySelector<HTMLElement>(
+            `.row[data-id="${CSS.escape(fallbackRowId)}"]`
+          );
+          if (row) {
+            const rect = domRectToSimple(row.getBoundingClientRect());
+            const vis = classifyVerticalVisibility(rect, vp);
+            return {
+              rect,
+              visibility: vis === "visible" ? "collapsed" : vis,
+              attachSide: "center",
+            };
+          }
+        }
+        return null;
+      },
+      onLayoutInvalidated: (cb) => observeDomViewport(paneRef.current, cb),
+      revealAnchor: (targetKey: string) => {
+        const pane = paneRef.current;
+        if (!pane) return;
+        const slot = pane.querySelector<HTMLElement>(
+          `.tree-tandem-slot[data-suggestion-id="${CSS.escape(targetKey)}"]`
+        );
+        const target =
+          slot ??
+          (() => {
+            const id = collapsedTargetRef.current.get(targetKey);
+            return id
+              ? pane.querySelector<HTMLElement>(`.row[data-id="${CSS.escape(id)}"]`)
+              : null;
+          })();
+        if (!target) return;
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.animate(
+          [{ outline: "2px solid #3d9970" }, { outline: "2px solid transparent" }],
+          { duration: 1100, easing: "ease-out" }
+        );
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    triage.linkOverlay.notifyLayoutChanged();
+  }, [rows.length, resolvedSuggestions.length, state.notesById.size, state.activeChatThreadId]);
+
   const rootMostSelection = (clickedId: string): string[] => {
     if (!state.selectedIds.has(clickedId)) return [clickedId];
     const ordered = rows.map((r) => r.item.id).filter((id) => state.selectedIds.has(id));
@@ -70,8 +240,82 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
     );
   };
 
+  const focusedImpCount = rows.filter(
+    (r) =>
+      (r.item.isReady || r.item.isInProgress || r.item.isPeriodicSelf) &&
+      !r.item.isDone &&
+      !r.item.isRejected &&
+      r.item.importance > 0
+  ).length;
+  const fallbackImpCount = rows.filter(
+    (r) => !r.effFrozen && !r.item.isDone && !r.item.isRejected && r.item.importance > 0
+  ).length;
+  const rescaleCount = focusedImpCount > 0 ? focusedImpCount : fallbackImpCount;
+  const rescaleLabel = focusedImpCount > 0 ? "focused" : "non-frozen";
+
+  const renderSlot = (slot: TreeSlotInfo, key: string) => (
+    <div
+      key={key}
+      data-suggestion-id={slot.suggestionId}
+      className={`tree-tandem-slot ${slot.kind === "move" ? "move" : ""} ${
+        activeSuggestionId === slot.suggestionId ? "active" : ""
+      }`}
+      style={{ paddingLeft: `${46 + 12 + slot.depth * 30}px` }}
+      onMouseEnter={() => tandemActions.setHoveredSuggestion(state, slot.suggestionId)}
+      onMouseLeave={() => {
+        if (state.hoveredSuggestionId === slot.suggestionId) {
+          tandemActions.setHoveredSuggestion(state, null);
+        }
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        tandemActions.setSelectedSuggestion(state, slot.suggestionId);
+      }}
+    >
+      <span className="tree-tandem-slot-plus">{slot.kind === "move" ? "→" : "+"}</span>
+      <span className="tree-tandem-slot-label">{slot.titles.join(" · ")}</span>
+    </div>
+  );
+
   return (
     <div ref={stageRef} className="tree-stage">
+      <div className="tree-col-header">
+        <div className="tree-col-hdr-gutter" />
+        <div className="tree-col-hdr-main">Item</div>
+        <div className="tree-col-hdr-phase">
+          <span>Phase</span>
+          <select
+            className="col-scale-select"
+            aria-label="Phase scale"
+            title="Phase bar scale"
+            value={state.phaseScale}
+            onChange={(e) => treeActions.setPhaseScale(state, e.target.value as PhaseScale)}
+          >
+            {PHASE_SCALE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="tree-col-hdr-importance">
+          <span>Importance</span>
+          <button
+            type="button"
+            className="col-norm-btn"
+            disabled={rescaleCount === 0}
+            title={
+              rescaleCount > 0
+                ? `Softmax-rescale ${rescaleCount} ${rescaleLabel} item${rescaleCount === 1 ? "" : "s"} to sum 10.0`
+                : "Set importance on open items to rescale"
+            }
+            onClick={() => treeActions.rescaleImportances(state, 10.0)}
+          >
+            Σ10
+          </button>
+        </div>
+      </div>
+
       <div
         ref={paneRef}
         id="treePane"
@@ -80,7 +324,8 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           linking ? `linking-mode linking-${linking.mode}` : ""
         } ${dropState && dropState.id === null ? "drop-empty" : ""}`}
         onDragOver={(e) => {
-          if (!dragRef.current) return;
+          const drag = dragRef.current;
+          if (!drag || drag.source === "assignee") return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "move";
           setDropState({ id: null, position: "after" });
@@ -91,7 +336,19 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         onDrop={(e) => {
           e.preventDefault();
           if (dragRef.current) {
-            treeActions.moveItemsToTree(state, dragRef.current.ids, null, "after");
+            if (dragRef.current.source === "assignee") {
+              // Assignees must be dropped onto a specific issue (or Buffer to unassign)
+            } else if (dragRef.current.source === "note") {
+              for (const nid of dragRef.current.ids) {
+                noteActions.reparentNote(state, nid, TREE_ROOT_ID);
+              }
+            } else if (dragRef.current.source === "buffer-note") {
+              for (const nid of dragRef.current.ids) {
+                noteActions.promoteNoteToTree(state, nid, null, "after");
+              }
+            } else {
+              treeActions.moveItemsToTree(state, dragRef.current.ids, null, "after");
+            }
           }
           dragRef.current = null;
           setDropState(null);
@@ -109,334 +366,52 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           }
         }}
       >
-        {rows.map((r, idx) => {
-          const {
-            item,
-            depth,
-            effFrozen,
-            effPrivate,
-            isBlocked,
-            blockerCount,
-            hasChildren,
-            isCollapsed,
-          } = r;
-          const isSel = state.selectedIds.has(item.id);
-          const isReviewCurrent = state.reviewMode && state.reviewId === item.id;
-          const isEditing = state.editingId === item.id;
-          const isFocalBlocker = focalBlockerSet.has(item.id);
-          const isFocalNext = focalDependantSet.has(item.id);
-          const isLinkingSource = linking?.itemId === item.id;
-          const isLinkingCandidate = Boolean(linking && linking.itemId !== item.id);
-          const dropClass =
-            dropState && dropState.id === item.id ? `drop-${dropState.position}` : "";
+        {rows.map((r, idx) => (
+          <React.Fragment key={r.item.id}>
+            <TreeRow
+              state={state}
+              row={r}
+              rowIndex={idx}
+              dragRef={dragRef}
+              dropState={dropState}
+              setDropState={setDropState}
+              inlineDraft={inlineDraft}
+              setInlineDraft={setInlineDraft}
+              paneRef={paneRef}
+              rangeSelectingRef={rangeSelectingRef}
+              gutterDeselectIdRef={gutterDeselectIdRef}
+              isFocalBlocker={focalBlockerSet.has(r.item.id)}
+              isFocalNext={focalDependantSet.has(r.item.id)}
+              rootMostSelection={rootMostSelection}
+              onOpenContextMenu={setCtxMenu}
+            />
+            {!r.isCollapsed &&
+              (state.notesByParentId.get(r.item.id) || []).map((note) => (
+                <ResourceNoteRow
+                  key={`note-${note.id}`}
+                  state={state}
+                  note={note}
+                  depth={r.depth + 1}
+                  dragRef={dragRef}
+                />
+              ))}
+            {slotsAfterRowIdx
+              .get(idx)
+              ?.map((slot) => renderSlot(slot, `slot-${slot.suggestionId}`))}
+          </React.Fragment>
+        ))}
 
-          const activeUntil = item.metadata["active-until"];
-          const frozenUntil = item.metadata["frozen-until"];
-          const allBlockers = state
-            .getDependsOnIds(item.id)
-            .filter((id) => !(state.hidePrivate && state.isEffectivelyPrivate(id)));
+        {(state.notesByParentId.get(TREE_ROOT_ID) || []).map((note) => (
+          <ResourceNoteRow
+            key={`root-note-${note.id}`}
+            state={state}
+            note={note}
+            depth={0}
+            dragRef={dragRef}
+          />
+        ))}
 
-          const depTooltip =
-            allBlockers.length > 0
-              ? `Blocked by: ${allBlockers
-                  .map((id) => state.itemsById.get(id)?.title || id)
-                  .join(", ")}\nClick to pick another blocker`
-              : blockerCount > 0
-                ? "Blocked by hidden private item\nClick to pick another blocker"
-                : "Add blocker (click, then pick an item in the tree)";
-
-          return (
-            <div
-              key={item.id}
-              data-id={item.id}
-              className={[
-                `row depth-${depth}`,
-                isSel && !isReviewCurrent ? "selected" : "",
-                isReviewCurrent ? "review-current" : "",
-                effFrozen && !item.isFrozenRipened ? "is-frozen" : "",
-                effPrivate ? "is-private" : "",
-                isBlocked ? "is-blocked" : "",
-                item.isDone ? "is-done" : "",
-                isFocalBlocker ? "is-dep-blocker" : "",
-                isFocalNext ? "is-dep-next" : "",
-                isLinkingSource ? "is-linking-source" : "",
-                isLinkingCandidate ? "is-linking-candidate" : "",
-                dropClass,
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              onMouseEnter={() => {
-                if (isLinkingCandidate || isFocalBlocker || isFocalNext) {
-                  treeActions.setHoveredDepId(state, item.id);
-                }
-              }}
-              onMouseLeave={() => {
-                if (state.hoveredDepId === item.id) {
-                  treeActions.setHoveredDepId(state, null);
-                }
-              }}
-              onDragOver={(e) => {
-                const drag = dragRef.current;
-                if (!drag) return;
-                if (drag.source === "tree") {
-                  if (
-                    drag.ids.includes(item.id) ||
-                    drag.ids.some((id) => triage.storage.store.isDescendant(id, item.id))
-                  ) {
-                    return;
-                  }
-                }
-                e.preventDefault();
-                e.stopPropagation();
-                e.dataTransfer.dropEffect = "move";
-                const rect = e.currentTarget.getBoundingClientRect();
-                const relY = (e.clientY - rect.top) / rect.height;
-                const pos: DropPosition = relY < 0.25 ? "before" : relY > 0.75 ? "after" : "into";
-                setDropState((prev) =>
-                  prev && prev.id === item.id && prev.position === pos
-                    ? prev
-                    : { id: item.id, position: pos }
-                );
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (dragRef.current && dropState && dropState.id === item.id) {
-                  treeActions.moveItemsToTree(
-                    state,
-                    dragRef.current.ids,
-                    item.id,
-                    dropState.position
-                  );
-                }
-                dragRef.current = null;
-                setDropState(null);
-              }}
-            >
-              {/* Left Excel-like selection gutter */}
-              <div
-                className="row-select-col"
-                title="Click or drag to select rows"
-                onMouseDown={(e) => {
-                  if (linking) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (e.shiftKey && state.rangeAnchorId) {
-                    gutterDeselectIdRef.current = null;
-                    treeActions.selectRange(state, state.rangeAnchorId, item.id);
-                  } else if (e.ctrlKey || e.metaKey) {
-                    gutterDeselectIdRef.current = null;
-                    treeActions.toggleSelect(state, item.id);
-                  } else {
-                    const alreadyOnlySelected =
-                      !state.reviewMode &&
-                      state.selectedId === item.id &&
-                      state.selectedIds.size === 1;
-                    gutterDeselectIdRef.current = alreadyOnlySelected ? item.id : null;
-                    rangeSelectingRef.current = true;
-                    if (!alreadyOnlySelected) {
-                      treeActions.selectSingle(state, item.id, false);
-                    }
-                  }
-                }}
-                onMouseEnter={() => {
-                  if (rangeSelectingRef.current && state.rangeAnchorId) {
-                    if (gutterDeselectIdRef.current && gutterDeselectIdRef.current !== item.id) {
-                      gutterDeselectIdRef.current = null;
-                    }
-                    treeActions.selectRange(state, state.rangeAnchorId, item.id);
-                  }
-                }}
-                onClick={(e) => {
-                  if (linking) return;
-                  e.stopPropagation();
-                  if (gutterDeselectIdRef.current === item.id) {
-                    gutterDeselectIdRef.current = null;
-                    treeActions.clearSelection(state);
-                  }
-                }}
-              >
-                {isSel ? "✓" : String(idx + 1)}
-              </div>
-
-              {/* Draggable item main area */}
-              <div
-                className="row-main"
-                style={{ paddingLeft: `${12 + depth * 30}px` }}
-                draggable={!isEditing && !linking}
-                onDragStart={(e) => {
-                  if (isEditing || linking) {
-                    e.preventDefault();
-                    return;
-                  }
-                  const moving = rootMostSelection(item.id);
-                  dragRef.current = { source: "tree", ids: moving };
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", moving.join(","));
-                }}
-                onDragEnd={() => {
-                  dragRef.current = null;
-                  setDropState(null);
-                }}
-                onClick={(e) => {
-                  if (isEditing) return;
-                  if (linking) {
-                    e.stopPropagation();
-                    treeActions.applyLinkingDep(state, item.id, e.shiftKey);
-                    return;
-                  }
-                  if (e.shiftKey && state.rangeAnchorId && !state.reviewMode) {
-                    treeActions.selectRange(state, state.rangeAnchorId, item.id);
-                  } else if ((e.ctrlKey || e.metaKey) && !state.reviewMode) {
-                    treeActions.toggleSelect(state, item.id);
-                  } else if (
-                    !state.reviewMode &&
-                    state.selectedId === item.id &&
-                    state.selectedIds.size === 1
-                  ) {
-                    treeActions.clearSelection(state);
-                  } else {
-                    treeActions.selectSingle(state, item.id, true);
-                  }
-                }}
-              >
-                <div className={isReviewCurrent ? "review-title-line" : "normal-title-line"}>
-                  <span
-                    className={`chevron ${hasChildren ? "" : "leaf"}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      treeActions.toggleCollapsed(state, item.id);
-                    }}
-                  >
-                    {isCollapsed ? "▸" : "▾"}
-                  </span>
-
-                  {isEditing ? (
-                    <input
-                      className="inline-input"
-                      autoFocus
-                      value={inlineDraft}
-                      placeholder="Item title…"
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setInlineDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          treeActions.finishInlineEdit(state, item.id, inlineDraft, false);
-                          paneRef.current?.focus();
-                        } else if (e.key === "Escape") {
-                          e.preventDefault();
-                          treeActions.finishInlineEdit(state, item.id, inlineDraft, true);
-                          paneRef.current?.focus();
-                        }
-                      }}
-                      onBlur={() => {
-                        treeActions.finishInlineEdit(state, item.id, inlineDraft, false);
-                      }}
-                    />
-                  ) : (
-                    <span
-                      className="row-title"
-                      onClick={(e) => {
-                        if (linking || e.shiftKey || e.ctrlKey || e.metaKey) return;
-                        if (state.selectedId === item.id && state.selectedIds.size === 1) {
-                          e.stopPropagation();
-                          treeActions.startInlineEdit(state, item.id);
-                        }
-                      }}
-                      onDoubleClick={(e) => {
-                        if (linking) return;
-                        e.stopPropagation();
-                        treeActions.startInlineEdit(state, item.id);
-                      }}
-                    >
-                      {item.title}
-                    </span>
-                  )}
-
-                  {!isReviewCurrent && item.notes.trim() && (
-                    <span className="note-hint" title={item.notes}>
-                      ≡
-                    </span>
-                  )}
-
-                  <button
-                    type="button"
-                    data-dep-badge="true"
-                    className={[
-                      "dep-toggle",
-                      blockerCount > 0 ? "has-blockers" : "",
-                      isLinkingSource ? "linking-active" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    title={depTooltip}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (linking && linking.itemId === item.id) {
-                        treeActions.cancelLinkingDep(state);
-                        return;
-                      }
-                      if (linking) {
-                        treeActions.applyLinkingDep(state, item.id, e.shiftKey);
-                        return;
-                      }
-                      treeActions.startLinkingDep(state, item.id, "depends-on");
-                    }}
-                  >
-                    <BlockedIcon />
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`active-toggle ${item.isActiveSelf ? "active" : ""} ${
-                      item.isActiveRipened ? "ripened" : ""
-                    }`}
-                    title={
-                      item.isActiveSelf
-                        ? item.isActiveRipened
-                          ? `Active period ripened (${activeUntil}) — click to renew 14d`
-                          : `Active until ${activeUntil} (click to clear)`
-                        : "Mark active (14 days)"
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      treeActions.toggleActiveItem(state, item.id);
-                    }}
-                  >
-                    <ActiveIcon />
-                    {item.isActiveSelf && activeUntil && <span>{activeUntil}</span>}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""} ${
-                      item.isFrozenRipened ? "ripened" : ""
-                    }`}
-                    title={
-                      item.isFrozenSelf
-                        ? frozenUntil
-                          ? `Frozen until ${frozenUntil} (click to unfreeze)`
-                          : "Frozen (click to unfreeze)"
-                        : "Freeze branch"
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      treeActions.toggleFreezeItem(state, item.id);
-                    }}
-                  >
-                    <SnowflakeIcon />
-                    {item.isFrozenSelf && frozenUntil && <span>{frozenUntil}</span>}
-                  </button>
-                </div>
-
-                {isReviewCurrent && item.notes.trim() && (
-                  <div className="review-notes">{item.notes}</div>
-                )}
-              </div>
-            </div>
-          );
-        })}
+        {rootSlots.map((slot) => renderSlot(slot, `root-slot-${slot.suggestionId}`))}
 
         {/* Quiet inline add row */}
         <div className="tree-add-row">
@@ -467,6 +442,8 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               }
             }}
           />
+          <div className="row-phase-col" />
+          <div className="row-importance-col" />
         </div>
 
         {rows.length === 0 && (
@@ -475,9 +452,12 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
             right.
           </div>
         )}
+
+        {state.showArchive && <ArchiveSection state={state} sectionRef={archiveRef} />}
       </div>
 
       <DependencyArrowsOverlay state={state} stageRef={stageRef} paneRef={paneRef} />
+      <AssignNewAgentMenu state={state} menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
 });

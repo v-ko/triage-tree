@@ -1,10 +1,15 @@
 # Triage Tree (SivKit App)
 
-A standalone **SivKit** application for tree-based multi-project backlog organization, incoming buffer triage, and focused Review Mode.
+A standalone **SivKit** application for tree-based multi-project triage, periodic tasks, incoming Buffer processing, delta Suggestions, and live T3 Code agent orchestration.
 
 ## Architecture
-- **Backend (`server/triage_tree_server`):** FastAPI + SivKit `InMemoryStore` + `WebSocketSyncService` (`/store/ws`) + write-behind SQLite WAL persistence (`~/triage_tree_data/triage_tree.db` or `TRIAGE_TREE_DATA_DIR`), plus REST endpoints (`POST /api/buffer`, `POST /api/items`, `POST /api/import-prototype`, `GET /api/items`).
-- **Frontend (`web-app/`):** React + TypeScript + MobX + SivKit `WebSocketSyncedStore`, `ProjectedViewState`, `registerProjection`, and `@action` mutations.
+- **Backend (`server/triage_tree_server`):**
+  - FastAPI + SivKit `InMemoryStore` + `StarletteSyncEndpoint` (`/store/ws`) + write-behind SQLite WAL persistence (`~/triage_tree_data/triage_tree.db` or `TRIAGE_TREE_DATA_DIR`).
+  - Domain entities: `TaskItem` (issues/folders with `status`, `period`/`next-due`/`last-done`, `frozen`, `depends-on`, single `assignee`), `Note` (Pamet-compatible `content`/`style`/`metadata` for Buffer jottings and URI/T3 notes), `Suggestion` (minimal SivKit delta wrapper), and `KanbanColumn`/`KanbanCard`.
+  - Live T3 Code bridge (`T3BridgeService`): streams thread states, catalogs, and `@misli/chat-ui` projections, supports thread state transitions, thread creation with Bulgarian names, renaming, and assignment prompts.
+  - REST endpoints: `/api/tree`, `/api/items`, `/api/items/{id}/assign`, `/api/items/{id}/assign-new-agent`, `/api/buffer`, `/api/notes`, `/api/suggestions`, `/api/t3/*`.
+- **Frontend (`web-app/`):** React + TypeScript + MobX + SivKit `WebSocketSyncedStore`, `TreePane`/`TreeRow`, `BufferPane`/`SuggestionViews`, `DetailPane`/`PeriodicControl`, `AgentChatPill`, `AssignNewAgentMenu`, split `ChatPane` (`@misli/chat-ui`), and cross-pane `LinkOverlay`.
+- **MCP Server:** Built-in Streamable HTTP endpoint at `http://127.0.0.1:4180/mcp` plus optional stdio CLI `triage-tree-mcp`. Tools: `triage_get_tree`, `triage_list_suggestions`, `triage_add_suggestions`, `triage_edit_suggestion`, `triage_remove_suggestions`, `triage_attach_note`, `triage_list_notes`, `triage_assign_issue`.
 
 ## Running
 ```bash
@@ -19,4 +24,7 @@ npm run build
 triage-tree
 # or with options:
 triage-tree --port 4180 --data-dir ~/triage_tree_data
+
+# 4. Run backend tests
+/sync/projects/misli/dev_venv/bin/pytest server/tests -v
 ```

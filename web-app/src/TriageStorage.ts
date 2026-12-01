@@ -6,6 +6,9 @@ import { action, registerRootActionChangesHandler } from "sivkit/registries/Acti
 import { Projector, registerProjection } from "sivkit/registries/Projection";
 import { getLogger } from "sivkit/logging";
 import { formatDependsOn, parseDependsOn, TaskItem } from "./model/TaskItem";
+import { KANBAN_ROOT_ID, KanbanCard, KanbanColumn } from "./model/Kanban";
+import { Note } from "./model/Note";
+import { Suggestion } from "./model/Suggestion";
 
 const log = getLogger("TriageStorage");
 
@@ -20,6 +23,47 @@ export class TriageStore extends InMemoryStore {
   getItem(id: string): TaskItem | undefined {
     const found = this.findOne({ id });
     return found instanceof TaskItem ? found : undefined;
+  }
+
+  getSuggestion(id: string): Suggestion | undefined {
+    const found = this.findOne({ id });
+    return found instanceof Suggestion ? found : undefined;
+  }
+
+  getNote(id: string): Note | undefined {
+    const found = this.findOne({ id });
+    return found instanceof Note ? found : undefined;
+  }
+
+  notesOf(parentId: string): Note[] {
+    const raw = Array.from(this.find({ parentId })).filter(
+      (e): e is Note => e instanceof Note
+    );
+    return TaskItem.sortByRank(raw);
+  }
+
+  getKanbanColumn(id: string): KanbanColumn | undefined {
+    const found = this.findOne({ id });
+    return found instanceof KanbanColumn ? found : undefined;
+  }
+
+  getKanbanCard(id: string): KanbanCard | undefined {
+    const found = this.findOne({ id });
+    return found instanceof KanbanCard ? found : undefined;
+  }
+
+  kanbanColumns(): KanbanColumn[] {
+    const raw = Array.from(this.find({ parentId: KANBAN_ROOT_ID })).filter(
+      (e): e is KanbanColumn => e instanceof KanbanColumn
+    );
+    return TaskItem.sortByRank(raw);
+  }
+
+  kanbanCardsOf(columnId: string): KanbanCard[] {
+    const raw = Array.from(this.find({ parentId: columnId })).filter(
+      (e): e is KanbanCard => e instanceof KanbanCard
+    );
+    return TaskItem.sortByRank(raw);
   }
 
   isDescendant(ancestorId: string, candidateId: string): boolean {
@@ -69,6 +113,9 @@ export class TriageStore extends InMemoryStore {
       for (const child of this.childrenOf(nodeId)) {
         collect(child.id);
       }
+      for (const note of this.notesOf(nodeId)) {
+        this.removeOne(note);
+      }
       removedIds.add(item.id);
       this.removeOne(item);
     };
@@ -98,8 +145,16 @@ export class TriageStorage {
   private _syncService: WebSocketSyncedStore;
   private readonly _revertOrigin = new Origin("revert");
 
-  constructor(wsUrl: string, project: Projector<TriageStore>) {
-    this._syncService = new WebSocketSyncedStore({ role: "receiver", url: wsUrl });
+  constructor(
+    wsUrl: string,
+    project: Projector<TriageStore>,
+    onConnectionStateChanged?: (connected: boolean) => void
+  ) {
+    this._syncService = new WebSocketSyncedStore({
+      role: "receiver",
+      url: wsUrl,
+      onConnectionStateChanged,
+    });
     this._syncService.setStore(this.store);
     registerProjection(this.store, project);
     registerRootActionChangesHandler(this.store, (_rootAction, changes) => {
@@ -109,7 +164,7 @@ export class TriageStorage {
           local.mergeWithPriority(change.delta.copy());
         }
       }
-      if (!local.isEmpty()) this._push(local);
+      if (Object.keys(local.data).length > 0) this._push(local);
     });
   }
 

@@ -3,6 +3,21 @@
     "paths": {
       "sivkit/*": [
         "../sivkit/typescript/src/*"
+      ],
+      "@misli/chat-ui": [
+        "../chat-ui/src/index.ts"
+      ],
+      "@misli/chat-ui/*": [
+        "../chat-ui/src/*"
+      ],
+      "marked": [
+        "./node_modules/marked"
+      ],
+      "react": [
+        "./node_modules/@types/react"
+      ],
+      "react/*": [
+        "./node_modules/@types/react/*"
       ]
     }
   }

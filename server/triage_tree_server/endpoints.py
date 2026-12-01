@@ -1,23 +1,59 @@
-"""FastAPI router for WebSocket store sync and external agent/script REST push."""
+"""FastAPI router for WebSocket store sync, URI file endpoint, MCP, and REST API."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+from contextlib import suppress
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sivkit.libs.model import dump_to_dict
-from sivkit.storage.starlette_sync import StarletteSyncEndpoint
 
-from triage_tree_server.model.task_item import (
+from triage_tree_server.mcp_server import handle_rpc
+from triage_tree_server.model import (
     BUFFER_ROOT_ID,
     TREE_ROOT_ID,
+    Note,
+    Suggestion,
     TaskItem,
 )
 from triage_tree_server.storage_service import StorageService
+from triage_tree_server.t3_bridge import T3BridgeService, T3RpcError
+from triage_tree_server.t3_uri import (
+    T3ThreadRef,
+    parse_t3_thread_uri,
+    read_local_t3_environment_id,
+)
 
 log = logging.getLogger(__name__)
+_LOCAL_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\]|testserver)(?::\d+)?$", re.IGNORECASE)
+_LOCAL_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$", re.IGNORECASE)
+
+
+def _is_allowed_local_headers(headers: Any) -> bool:
+    host = headers.get("host")
+    if host is not None and not _LOCAL_HOST_RE.match(host):
+        return False
+    origin = headers.get("origin")
+    if origin is not None and not _LOCAL_ORIGIN_RE.match(origin):
+        return False
+    return True
+
+
+def _require_local_http(request: Request) -> None:
+    if not _is_allowed_local_headers(request.headers):
+        raise HTTPException(
+            status_code=403,
+            detail="Only loopback Host and Origin headers are allowed.",
+        )
 
 
 class CreateItemRequest(BaseModel):
@@ -28,39 +64,191 @@ class CreateItemRequest(BaseModel):
     prepend: bool = True
 
 
+class AssignItemRequest(BaseModel):
+    assignee: str | None = None
+    assignee_title: str = ""
+    return_to_buffer: bool = False
+    notify: bool = False
+
+
+class AssignNewAgentRequest(BaseModel):
+    project_id: str | None = None
+    title: str | None = None
+    model_selection: dict[str, Any] | None = None
+    notify: bool = True
+
+
+class CreateBufferNoteRequest(BaseModel):
+    text: str = ""
+    title: str = ""
+    notes: str = ""
+    url: str = ""
+    uri: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    style: dict[str, Any] = Field(default_factory=dict)
+    prepend: bool = True
+
+
+class CreateSuggestionRequest(BaseModel):
+    id: str | None = None
+    note: str = ""
+    delta: dict[str, Any] | None = None
+    tree_items: list[dict[str, Any]] | None = None
+    tree_ops: list[dict[str, Any]] | None = None
+    prepend: bool = False
+
+
+class UpdateSuggestionRequest(BaseModel):
+    note: str | None = None
+    rank: float | None = None
+    delta: dict[str, Any] | None = None
+    tree_items: list[dict[str, Any]] | None = None
+    tree_ops: list[dict[str, Any]] | None = None
+
+
 class ImportPrototypeRequest(BaseModel):
     nodes: list[dict[str, Any]] = Field(default_factory=list)
     buffer: list[dict[str, Any]] = Field(default_factory=list)
     replace: bool = False
 
 
-def build_router(storage: StorageService) -> APIRouter:
+class CreateNoteRequest(BaseModel):
+    parent_id: str | None = None
+    text: str = ""
+    title: str = ""
+    notes: str = ""
+    url: str = ""
+    uri: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    style: dict[str, Any] = Field(default_factory=dict)
+    prepend: bool = False
+
+
+class UpdateNoteRequest(BaseModel):
+    parent_id: str | None = None
+    text: str | None = None
+    title: str | None = None
+    url: str | None = None
+    uri: str | None = None
+    metadata: dict[str, Any] | None = None
+    style: dict[str, Any] | None = None
+    rank: float | None = None
+
+
+class T3ThreadStateActionRequest(BaseModel):
+    action: str
+    snoozed_until: str | None = None
+
+
+class T3ThreadRenameRequest(BaseModel):
+    title: str = ""
+    random_name: bool = False
+
+
+class T3ForkThreadRequest(BaseModel):
+    title: str | None = None
+    target_item_id: str | None = None
+    add_to_buffer: bool = False
+    notify: bool = False
+
+
+class T3PromptRequest(BaseModel):
+    text: str
+
+
+class T3PermissionRequest(BaseModel):
+    request_id: str
+    approved: bool
+    note: str = ""
+
+
+class T3OpenThreadRequest(BaseModel):
+    environment_id: str | None = None
+
+
+def _open_t3_desktop_link(deep_link: str) -> str:
+    """Switch the running T3 Code desktop app to `deep_link` via CLI/scheme handler."""
+    candidates: list[str] = ["t3code"]
+    if sys.platform == "darwin":
+        candidates.append("open")
+    else:
+        candidates.append("xdg-open")
+
+    for name in candidates:
+        exe = shutil.which(name)
+        if exe:
+            subprocess.Popen(
+                [exe, deep_link],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return os.path.basename(exe)
+
+    raise RuntimeError("Neither 't3code' nor 'xdg-open' was found on PATH")
+
+
+def _serialize_suggestion(s: Suggestion) -> dict[str, Any]:
+    return s.to_api_dict()
+
+
+def _format_assignment_prompt(storage: StorageService, item: TaskItem) -> str:
+    chain = [*storage.get_ancestor_chain(item.parent_id), item.title]
+    lines = [f"You have been assigned to TriageTree issue `{item.id}`: **{item.title}**"]
+    if len(chain) > 1:
+        lines.append(f"Path: {' › '.join(chain)}")
+    if item.notes.strip():
+        lines.extend(["", "Description:", item.notes.strip()])
+    return "\n".join(lines)
+
+
+def build_router(
+    storage: StorageService,
+    t3_bridge: T3BridgeService | None = None,
+) -> APIRouter:
     router = APIRouter()
 
     @router.get("/api/health")
     async def health() -> dict[str, Any]:
-        count = sum(1 for _ in storage.store.find(type=TaskItem))
-        return {"ok": True, "items": count}
+        items = sum(1 for _ in storage.store.find(type=TaskItem))
+        notes = sum(1 for _ in storage.store.find(type=Note))
+        return {"ok": True, "items": items, "notes": notes}
+
+    @router.get("/api/tree")
+    async def get_tree() -> dict[str, Any]:
+        return storage.get_tree_summary()
 
     @router.get("/api/items")
     async def list_items() -> list[dict[str, Any]]:
-        items = [
+        return [
             dump_to_dict(e)
             for e in storage.store.find(type=TaskItem)
             if isinstance(e, TaskItem)
         ]
-        return items
 
     @router.post("/api/buffer")
-    async def push_to_buffer(req: CreateItemRequest) -> dict[str, Any]:
-        item = storage.add_item(
-            title=req.title,
-            parent_id=BUFFER_ROOT_ID,
-            notes=req.notes,
-            metadata=req.metadata,
-            prepend=req.prepend,
-        )
-        return dump_to_dict(item)
+    async def push_to_buffer(req: CreateBufferNoteRequest) -> dict[str, Any]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        raw_text = req.text or req.title
+        if raw_text and req.notes:
+            raw_text = f"{raw_text}\n\n{req.notes}"
+        elif not raw_text and req.notes:
+            raw_text = req.notes
+        raw_url = req.url or req.uri
+        try:
+            note = storage.add_note(
+                text=raw_text,
+                url=raw_url,
+                parent_id=BUFFER_ROOT_ID,
+                metadata=req.metadata,
+                style=req.style,
+                prepend=req.prepend,
+                local_environment_id=local_env,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return storage.serialize_note(note)
 
     @router.post("/api/items")
     async def push_item(req: CreateItemRequest) -> dict[str, Any]:
@@ -77,6 +265,142 @@ def build_router(storage: StorageService) -> APIRouter:
         )
         return dump_to_dict(item)
 
+    @router.post("/api/items/{item_id}/assign")
+    async def assign_item(item_id: str, req: AssignItemRequest) -> dict[str, Any]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        raw_assignee = (req.assignee or "").strip()
+        title = req.assignee_title.strip()
+        ref = parse_t3_thread_uri(raw_assignee) if raw_assignee else None
+        if not title and ref is not None and t3_bridge is not None:
+            live = t3_bridge.get_thread_state(ref.thread_id)
+            if live and live.get("title"):
+                title = str(live["title"])
+        try:
+            item = storage.assign_item(
+                item_id,
+                raw_assignee or None,
+                assignee_title=title,
+                return_to_buffer=req.return_to_buffer,
+                local_environment_id=local_env,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+        if (
+            req.notify
+            and ref is not None
+            and t3_bridge is not None
+            and t3_bridge.connected
+            and (ref.environment_id is None or ref.environment_id == local_env)
+        ):
+            with suppress(Exception):
+                await t3_bridge.send_prompt(
+                    ref.thread_id, _format_assignment_prompt(storage, item)
+                )
+
+        return dump_to_dict(item)
+
+    @router.post(
+        "/api/items/{item_id}/assign-new-agent",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def assign_new_agent(item_id: str, req: AssignNewAgentRequest) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        existing = storage.store.find_one(id=item_id)
+        if not isinstance(existing, TaskItem):
+            raise HTTPException(status_code=404, detail=f"TaskItem {item_id!r} not found")
+        try:
+            created = await bridge.create_thread(
+                project_id=req.project_id,
+                title=req.title,
+                model_selection=req.model_selection,
+            )
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+        item = storage.assign_item(
+            item_id,
+            created["uri"],
+            assignee_title=created["title"],
+            local_environment_id=bridge.environment_id,
+        )
+
+        if req.notify:
+            with suppress(Exception):
+                await bridge.send_prompt(
+                    created["thread_id"], _format_assignment_prompt(storage, item)
+                )
+
+        return {
+            "item": dump_to_dict(item),
+            "thread_id": created["thread_id"],
+            "uri": created["uri"],
+            "title": created["title"],
+            "project_id": created["project_id"],
+            "model_selection": created["model_selection"],
+        }
+
+    @router.get("/api/suggestions")
+    async def list_suggestions() -> list[dict[str, Any]]:
+        suggs = [
+            e
+            for e in storage.store.find(type=Suggestion)
+            if isinstance(e, Suggestion)
+        ]
+        suggs.sort(key=lambda s: (s.rank, s.id))
+        return [_serialize_suggestion(s) for s in suggs]
+
+    @router.post("/api/suggestions")
+    async def create_suggestion(req: CreateSuggestionRequest) -> dict[str, Any]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        try:
+            sugg = storage.add_suggestion(
+                note=req.note,
+                delta=req.delta,
+                tree_items=req.tree_items,
+                tree_ops=req.tree_ops,
+                prepend=req.prepend,
+                suggestion_id=req.id,
+                local_environment_id=local_env,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return _serialize_suggestion(sugg)
+
+    @router.patch("/api/suggestions/{suggestion_id}")
+    async def update_suggestion(
+        suggestion_id: str, req: UpdateSuggestionRequest
+    ) -> dict[str, Any]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        try:
+            sugg = storage.update_suggestion(
+                suggestion_id,
+                note=req.note,
+                rank=req.rank,
+                delta=req.delta,
+                tree_items=req.tree_items,
+                tree_ops=req.tree_ops,
+                local_environment_id=local_env,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return _serialize_suggestion(sugg)
+
+    @router.delete("/api/suggestions/{suggestion_id}")
+    async def delete_suggestion(suggestion_id: str) -> dict[str, Any]:
+        removed = storage.remove_suggestion(suggestion_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Suggestion {suggestion_id} not found")
+        return {"ok": True, "id": suggestion_id}
+
     @router.post("/api/import-prototype")
     async def import_prototype(req: ImportPrototypeRequest) -> dict[str, Any]:
         imported = storage.import_prototype_json(
@@ -85,11 +409,429 @@ def build_router(storage: StorageService) -> APIRouter:
         )
         return {"ok": True, "imported": imported}
 
+    # --- Note (Pamet-compatible buffer notes & URI/T3 attachments) -------
+
+    @router.get("/api/notes")
+    async def list_notes(
+        parent_id: str | None = Query(default=None),
+        url: str | None = Query(default=None),
+        uri: str | None = Query(default=None),
+    ) -> list[dict[str, Any]]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        notes = storage.list_notes(
+            parent_id=parent_id,
+            url=url if url is not None else uri,
+            local_environment_id=local_env,
+        )
+        return [storage.serialize_note(n) for n in notes]
+
+    @router.post("/api/notes")
+    async def create_note(req: CreateNoteRequest) -> dict[str, Any]:
+        raw_url = req.url or req.uri
+        raw_text = req.text or req.title
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        if not raw_text and raw_url and t3_bridge is not None:
+            ref = parse_t3_thread_uri(raw_url)
+            if ref is not None:
+                live = t3_bridge.get_thread_state(ref.thread_id)
+                if live and live.get("title"):
+                    raw_text = str(live["title"])
+        meta = dict(req.metadata)
+        if req.notes:
+            if not raw_text:
+                raw_text = req.notes
+            else:
+                meta.setdefault("notes", req.notes)
+        try:
+            note = storage.add_note(
+                text=raw_text,
+                url=raw_url,
+                parent_id=req.parent_id or TREE_ROOT_ID,
+                metadata=meta,
+                style=req.style,
+                prepend=req.prepend,
+                local_environment_id=local_env,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return storage.serialize_note(note)
+
+    @router.patch("/api/notes/{note_id}")
+    async def update_note(note_id: str, req: UpdateNoteRequest) -> dict[str, Any]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        next_text = req.text if req.text is not None else req.title
+        next_url = req.url if req.url is not None else req.uri
+        try:
+            note = storage.update_note(
+                note_id,
+                parent_id=req.parent_id,
+                text=next_text,
+                url=next_url,
+                metadata=req.metadata,
+                style=req.style,
+                rank=req.rank,
+                local_environment_id=local_env,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return storage.serialize_note(note)
+
+    @router.delete("/api/notes/{note_id}")
+    async def delete_note(note_id: str) -> dict[str, Any]:
+        removed = storage.remove_note(note_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Note {note_id} not found")
+        return {"ok": True, "id": note_id}
+
+    # --- Live T3 Code bridge endpoints -----------------------------------
+
+    def _require_t3_bridge() -> T3BridgeService:
+        if t3_bridge is None:
+            raise HTTPException(status_code=503, detail="T3 bridge is disabled")
+        return t3_bridge
+
+    @router.get("/api/t3/status", dependencies=[Depends(_require_local_http)])
+    async def t3_status() -> dict[str, Any]:
+        if t3_bridge is None:
+            return {
+                "connected": False,
+                "environment_id": None,
+                "threads": {},
+                "catalog": {
+                    "projects": [],
+                    "providers": [],
+                    "default_project_id": None,
+                    "default_model_selection": None,
+                },
+            }
+        return t3_bridge.get_snapshot()
+
+    @router.get("/api/t3/catalog", dependencies=[Depends(_require_local_http)])
+    async def t3_catalog() -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        return bridge.get_catalog()
+
+    @router.post("/api/t3/threads/{thread_id}/state", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_state(
+        thread_id: str, req: T3ThreadStateActionRequest
+    ) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        try:
+            return await bridge.update_thread_state(
+                thread_id, req.action, snoozed_until=req.snoozed_until
+            )
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+    @router.post("/api/t3/threads/{thread_id}/rename", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_rename(
+        thread_id: str, req: T3ThreadRenameRequest
+    ) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        try:
+            res = await bridge.rename_thread(
+                thread_id, req.title, random_name=req.random_name
+            )
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+        new_title = str(res["title"])
+        local_env = bridge.environment_id
+        # Keep cached assignee titles & note text in sync with the renamed thread
+        for item in list(storage.store.find(type=TaskItem)):
+            if not isinstance(item, TaskItem):
+                continue
+            assignee_uri = str(item.metadata.get("assignee") or "")
+            ref = parse_t3_thread_uri(assignee_uri) if assignee_uri else None
+            if ref is not None and ref.thread_id == thread_id and (
+                ref.environment_id is None or ref.environment_id == local_env
+            ):
+                storage.assign_item(
+                    item.id,
+                    assignee_uri,
+                    assignee_title=new_title,
+                    local_environment_id=local_env,
+                )
+        for note in storage.list_notes(
+            url=f"t3-thread://{thread_id}", local_environment_id=local_env
+        ):
+            storage.update_note(note.id, text=new_title, local_environment_id=local_env)
+
+        return res
+
+    @router.post("/api/t3/threads/{thread_id}/fork", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_fork(
+        thread_id: str, req: T3ForkThreadRequest | None = None
+    ) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        body = req or T3ForkThreadRequest()
+        target_item_id = (body.target_item_id or "").strip() or None
+        if target_item_id is not None:
+            existing = storage.store.find_one(id=target_item_id)
+            if not isinstance(existing, TaskItem):
+                raise HTTPException(
+                    status_code=404, detail=f"TaskItem {target_item_id!r} not found"
+                )
+        try:
+            forked = await bridge.fork_thread(thread_id, title=body.title)
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+        result: dict[str, Any] = dict(forked)
+        if target_item_id is not None:
+            item = storage.assign_item(
+                target_item_id,
+                forked["uri"],
+                assignee_title=forked["title"],
+                pending=not body.notify,
+                local_environment_id=bridge.environment_id,
+            )
+            if body.notify:
+                with suppress(Exception):
+                    await bridge.send_prompt(
+                        forked["thread_id"], _format_assignment_prompt(storage, item)
+                    )
+            result["item"] = dump_to_dict(item)
+        elif body.add_to_buffer:
+            note = storage.add_note(
+                text=forked["title"],
+                url=forked["uri"],
+                parent_id=BUFFER_ROOT_ID,
+                prepend=True,
+                local_environment_id=bridge.environment_id,
+            )
+            result["note"] = storage.serialize_note(note)
+
+        return result
+
+    @router.post("/api/t3/threads/{thread_id}/prompt", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_prompt(thread_id: str, req: T3PromptRequest) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        try:
+            cmd_id = await bridge.send_prompt(thread_id, req.text)
+            return {"ok": True, "command_id": cmd_id}
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+    @router.post("/api/t3/threads/{thread_id}/cancel", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_cancel(thread_id: str) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        try:
+            await bridge.cancel_turn(thread_id)
+            return {"ok": True}
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+    @router.post("/api/t3/threads/{thread_id}/permission", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_permission(
+        thread_id: str, req: T3PermissionRequest
+    ) -> dict[str, Any]:
+        bridge = _require_t3_bridge()
+        try:
+            await bridge.resolve_permission(
+                thread_id, req.request_id, req.approved, req.note
+            )
+            return {"ok": True}
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+    @router.post("/api/t3/threads/{thread_id}/open", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_open(
+        thread_id: str, req: T3OpenThreadRequest | None = None
+    ) -> dict[str, Any]:
+        tid = (thread_id or "").strip()
+        if not tid:
+            raise HTTPException(status_code=400, detail="thread_id is required")
+        env_id = (
+            ((req.environment_id or "").strip() if req is not None else "")
+            or (t3_bridge.environment_id if t3_bridge is not None else None)
+            or read_local_t3_environment_id()
+        )
+        if not env_id:
+            raise HTTPException(status_code=400, detail="Unknown T3 environment ID")
+        deep_link = T3ThreadRef(thread_id=tid, environment_id=env_id).desktop_url
+        assert deep_link is not None
+        try:
+            launcher = _open_t3_desktop_link(deep_link)
+        except Exception as err:
+            raise HTTPException(status_code=500, detail=str(err))
+        return {"ok": True, "url": deep_link, "launcher": launcher}
+
+    @router.websocket("/ws/t3/state")
+    async def t3_state_ws(websocket: WebSocket) -> None:
+        if not _is_allowed_local_headers(websocket.headers):
+            await websocket.close(code=1008, reason="Forbidden origin or host")
+            return
+        await websocket.accept()
+        if t3_bridge is None:
+            await websocket.send_json(
+                {"type": "snapshot", "connected": False, "environment_id": None, "threads": {}}
+            )
+            with suppress(WebSocketDisconnect):
+                while True:
+                    await websocket.receive_text()
+            return
+
+        async with t3_bridge.subscribe_state() as queue:
+            await websocket.send_json({"type": "snapshot", **t3_bridge.get_snapshot()})
+
+            async def _sender() -> None:
+                while True:
+                    event = await queue.get()
+                    await websocket.send_json(event)
+
+            async def _receiver() -> None:
+                with suppress(WebSocketDisconnect):
+                    while True:
+                        await websocket.receive_text()
+
+            send_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                done, pending = await asyncio.wait(
+                    {send_task, recv_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for t in pending:
+                    t.cancel()
+                    with suppress(asyncio.CancelledError, Exception):
+                        await t
+                for t in done:
+                    with suppress(WebSocketDisconnect, asyncio.CancelledError, Exception):
+                        t.result()
+            except WebSocketDisconnect:
+                pass
+            finally:
+                for t in (send_task, recv_task):
+                    if not t.done():
+                        t.cancel()
+
+    @router.websocket("/ws/t3/chat/{thread_id}")
+    async def t3_chat_ws(websocket: WebSocket, thread_id: str) -> None:
+        if not _is_allowed_local_headers(websocket.headers):
+            await websocket.close(code=1008, reason="Forbidden origin or host")
+            return
+        await websocket.accept()
+        if t3_bridge is None or not t3_bridge.connected:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "thread_id": thread_id,
+                    "message": "Not connected to local T3 Code server",
+                }
+            )
+            await websocket.close(code=4453, reason="T3 bridge unavailable")
+            return
+
+        try:
+            async with t3_bridge.open_chat_stream(thread_id) as queue:
+                async def _sender() -> None:
+                    while True:
+                        frame = await queue.get()
+                        await websocket.send_json(frame)
+                        if frame.get("type") == "closed":
+                            return
+
+                async def _receiver() -> None:
+                    with suppress(WebSocketDisconnect):
+                        while True:
+                            await websocket.receive_text()
+
+                send_task = asyncio.create_task(_sender())
+                recv_task = asyncio.create_task(_receiver())
+                try:
+                    done, pending = await asyncio.wait(
+                        {send_task, recv_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    for t in pending:
+                        t.cancel()
+                        with suppress(asyncio.CancelledError, Exception):
+                            await t
+                    for t in done:
+                        with suppress(WebSocketDisconnect, asyncio.CancelledError, Exception):
+                            t.result()
+                finally:
+                    for t in (send_task, recv_task):
+                        if not t.done():
+                            t.cancel()
+        except WebSocketDisconnect:
+            pass
+        except Exception as err:  # noqa: BLE001
+            log.debug("T3 chat WS ended for %s: %s", thread_id, err)
+            with suppress(Exception):
+                await websocket.send_json(
+                    {"type": "error", "thread_id": thread_id, "message": str(err)}
+                )
+                await websocket.close(code=4500, reason="T3 chat stream failed")
+
+    @router.api_route("/mcp", methods=["POST", "GET", "DELETE"])
+    @router.api_route("/mcp/", methods=["POST", "GET", "DELETE"])
+    async def mcp_endpoint(request: Request) -> Response:
+        # Reject browser origins and non-loopback Host headers (matches Guided Review MCP security)
+        if "origin" in request.headers:
+            return Response("Browser origins are not allowed.", status_code=403, media_type="text/plain")
+        host = request.headers.get("host")
+        if host is not None and not _LOCAL_HOST_RE.match(host):
+            return Response("Only loopback Host headers are allowed.", status_code=403, media_type="text/plain")
+
+        if request.method == "GET":
+            return Response(status_code=405, headers={"Allow": "POST, DELETE"})
+        if request.method == "DELETE":
+            return Response(status_code=200)
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON."}},
+                status_code=400,
+            )
+        if not isinstance(body, dict) or body.get("jsonrpc") != "2.0" or not isinstance(body.get("method"), str):
+            req_id = body.get("id") if isinstance(body, dict) and isinstance(body.get("id"), (str, int)) else None
+            return JSONResponse(
+                {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid JSON-RPC request."}},
+                status_code=400,
+            )
+
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        resp = handle_rpc(body, storage=storage, local_environment_id=local_env)
+        if resp is None:
+            return Response(status_code=202)
+        return JSONResponse(resp, status_code=200, headers={"Cache-Control": "no-store"})
+
     @router.websocket("/store/ws")
     async def store_ws(websocket: WebSocket) -> None:
-        endpoint = StarletteSyncEndpoint(sync_service=storage.ws_sync_service)
         try:
-            await endpoint.serve(websocket)
+            await storage.ws_sync_endpoint.serve(websocket)
         finally:
             log.info("WebSocket connection closed")
 

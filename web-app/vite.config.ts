@@ -5,6 +5,8 @@ import fs from "fs";
 
 const sivkitLocalPath = path.resolve(__dirname, "../../sivkit/typescript/src");
 const sivkitDev = fs.existsSync(sivkitLocalPath);
+const chatUiLocalPath = path.resolve(__dirname, "../../chat-ui/src");
+const chatUiDev = fs.existsSync(chatUiLocalPath);
 
 export default defineConfig({
   root: "src",
@@ -16,11 +18,19 @@ export default defineConfig({
   },
   server: {
     port: 5174,
-    ...(sivkitDev ? { fs: { allow: [path.resolve(__dirname, "../..")] } } : {}),
+    ...(sivkitDev || chatUiDev ? { fs: { allow: [path.resolve(__dirname, "../..")] } } : {}),
   },
   resolve: {
     alias: {
       ...(sivkitDev ? { sivkit: sivkitLocalPath } : {}),
+      ...(chatUiDev
+        ? {
+            "@misli/chat-ui/styles.css": `${chatUiLocalPath}/styles.css`,
+            "@misli/chat-ui": `${chatUiLocalPath}/index.ts`,
+            marked: path.resolve(__dirname, "../node_modules/marked"),
+          }
+        : {}),
     },
+    dedupe: ["react", "react-dom"],
   },
 });

@@ -1,0 +1,123 @@
+import { reaction } from "mobx";
+import type { AppViewState } from "../AppViewState";
+import { PHASE_SCALE_OPTIONS, PhaseScale } from "../model/TaskItem";
+
+const STORAGE_KEY = "triage-tree:ui-state:v1";
+const LEGACY_HIDE_PRIVATE_KEY = "triage-tree:hidePrivate";
+const LEGACY_PHASE_SCALE_KEY = "triage-tree:phaseScale";
+
+export interface PersistedUiState {
+  hidePrivate: boolean;
+  showArchive: boolean;
+  phaseScale: PhaseScale;
+  kanbanCollapsed: boolean;
+  kanbanHeight: number;
+  bufferCollapsed: boolean;
+  bufferWidth: number;
+  chatWidth: number;
+  selfName: string;
+  collapsedIds: string[];
+}
+
+export interface LoadedUiState {
+  values: Partial<PersistedUiState>;
+  hasCollapsedIds: boolean;
+}
+
+function clampNumber(val: unknown, min: number, max: number): number | undefined {
+  if (typeof val !== "number" || !Number.isFinite(val)) return undefined;
+  return Math.round(Math.max(min, Math.min(max, val)));
+}
+
+function parsePhaseScale(val: unknown): PhaseScale | undefined {
+  if (typeof val === "string" && PHASE_SCALE_OPTIONS.some((o) => o.value === val)) {
+    return val as PhaseScale;
+  }
+  return undefined;
+}
+
+/**
+ * Load persisted local UI/layout & tree-folding state from localStorage,
+ * migrating legacy per-key preferences seamlessly if present.
+ */
+export function loadUiState(): LoadedUiState {
+  const values: Partial<PersistedUiState> = {};
+  let hasCollapsedIds = false;
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof parsed.hidePrivate === "boolean") values.hidePrivate = parsed.hidePrivate;
+      if (typeof parsed.showArchive === "boolean") values.showArchive = parsed.showArchive;
+      const scale = parsePhaseScale(parsed.phaseScale);
+      if (scale) values.phaseScale = scale;
+      if (typeof parsed.kanbanCollapsed === "boolean") values.kanbanCollapsed = parsed.kanbanCollapsed;
+      const kh = clampNumber(parsed.kanbanHeight, 120, 900);
+      if (kh !== undefined) values.kanbanHeight = kh;
+      if (typeof parsed.bufferCollapsed === "boolean") values.bufferCollapsed = parsed.bufferCollapsed;
+      const bw = clampNumber(parsed.bufferWidth, 240, 1000);
+      if (bw !== undefined) values.bufferWidth = bw;
+      const cw = clampNumber(parsed.chatWidth, 320, 1200);
+      if (cw !== undefined) values.chatWidth = cw;
+      if (typeof parsed.selfName === "string" && parsed.selfName.trim()) {
+        values.selfName = parsed.selfName.trim();
+      }
+      if (Array.isArray(parsed.collapsedIds)) {
+        values.collapsedIds = parsed.collapsedIds.filter((x): x is string => typeof x === "string");
+        hasCollapsedIds = true;
+      }
+      return { values, hasCollapsedIds };
+    }
+
+    // One-time migration from earlier standalone keys
+    const legacyHidePrivate = window.localStorage.getItem(LEGACY_HIDE_PRIVATE_KEY);
+    if (legacyHidePrivate === "true" || legacyHidePrivate === "false") {
+      values.hidePrivate = legacyHidePrivate === "true";
+    }
+    const legacyScale = parsePhaseScale(window.localStorage.getItem(LEGACY_PHASE_SCALE_KEY));
+    if (legacyScale) {
+      values.phaseScale = legacyScale;
+    }
+  } catch {
+    // Ignore storage / parse errors (e.g. private browsing)
+  }
+
+  return { values, hasCollapsedIds };
+}
+
+function serializeUiState(state: AppViewState): PersistedUiState {
+  return {
+    hidePrivate: state.hidePrivate,
+    showArchive: state.showArchive,
+    phaseScale: state.phaseScale,
+    kanbanCollapsed: state.kanbanCollapsed,
+    kanbanHeight: state.kanbanHeight,
+    bufferCollapsed: state.bufferCollapsed,
+    bufferWidth: state.bufferWidth,
+    chatWidth: state.chatWidth,
+    selfName: state.selfName,
+    collapsedIds: Array.from(state.collapsedIds).sort(),
+  };
+}
+
+/**
+ * Subscribe a single debounced MobX reaction to persist layout, preferences,
+ * and tree folding state into localStorage without polluting entity deltas or actions.
+ */
+export function bindUiStatePersistence(state: AppViewState): () => void {
+  return reaction(
+    () => serializeUiState(state),
+    (snapshot) => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore quota / private-browsing errors
+      }
+    },
+    {
+      delay: 150,
+      equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    }
+  );
+}

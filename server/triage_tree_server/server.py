@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import sivkit
@@ -21,6 +22,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from triage_tree_server.endpoints import build_router
 from triage_tree_server.model.task_item import TaskItem
 from triage_tree_server.storage_service import StorageService
+from triage_tree_server.t3_bridge import T3BridgeService
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +43,13 @@ class NoCacheMiddleware(BaseHTTPMiddleware):
         return response
 
 
-def create_app(data_dir: Path | None = None, seed_json: Path | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | None = None,
+    seed_json: Path | None = None,
+    *,
+    enable_t3_bridge: bool = True,
+    t3_bridge: T3BridgeService | None = None,
+) -> FastAPI:
     resolved_dir = data_dir or Path(
         os.environ.get("TRIAGE_TREE_DATA_DIR", str(Path.home() / "triage_tree_data"))
     )
@@ -51,6 +59,11 @@ def create_app(data_dir: Path | None = None, seed_json: Path | None = None) -> F
         else None
     )
     storage = StorageService(resolved_dir)
+    bridge = (
+        t3_bridge
+        if t3_bridge is not None
+        else (T3BridgeService() if enable_t3_bridge else None)
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -64,11 +77,19 @@ def create_app(data_dir: Path | None = None, seed_json: Path | None = None) -> F
             payload = json.loads(resolved_seed.read_text(encoding="utf-8"))
             count = storage.import_prototype_json(payload, replace=False)
             log.info("Seeded %d items from %s", count, resolved_seed)
-        yield
-        storage.stop()
+        if bridge is not None:
+            bridge.start()
+
+        try:
+            yield
+        finally:
+            if bridge is not None:
+                await bridge.stop()
+            storage.stop()
 
     app = FastAPI(title="Triage Tree", lifespan=lifespan)
     app.state.storage = storage
+    app.state.t3_bridge = bridge
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_CORS_ORIGINS,
@@ -77,7 +98,7 @@ def create_app(data_dir: Path | None = None, seed_json: Path | None = None) -> F
         allow_headers=["*"],
     )
     app.add_middleware(NoCacheMiddleware)
-    app.include_router(build_router(storage))
+    app.include_router(build_router(storage, t3_bridge=bridge))
 
     if not os.environ.get("TRIAGE_TREE_FRONTEND_DEV") and (_WEB_APP_DIST / "index.html").exists():
         assets_dir = _WEB_APP_DIST / "assets"

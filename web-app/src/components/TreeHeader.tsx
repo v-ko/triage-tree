@@ -1,14 +1,20 @@
-import React from "react";
+import React, { useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
-import { UserIcon } from "./Icons";
+import { noteActions } from "../actions/notes";
+import { kanbanActions } from "../actions/kanban";
+import { ArchiveSettledModal } from "./ArchiveSettledModal";
+import { ArchiveBoxIcon, SparklesIcon, UserIcon } from "./Icons";
 
 export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }) => {
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const rev = state.reviewableRows;
   const pos = state.reviewMode ? rev.findIndex((r) => r.item.id === state.reviewId) : -1;
   const linking = state.linkingDep;
   const linkingItem = linking ? state.itemsById.get(linking.itemId) : null;
+  const settledCount = state.archivableSettledItems.length;
+  const archivedCount = state.archivedTreeRows.filter((r) => r.isRootArchived).length;
 
   return (
     <div className="tree-header">
@@ -31,6 +37,22 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
           >
             Done (Esc)
           </button>
+        </div>
+      )}
+      {!linking && state.statusBanner && (
+        <div className={`status-banner ${state.statusBanner.kind}`}>
+          <span className="linking-banner-text" title={state.statusBanner.message}>
+            {state.statusBanner.message}
+          </span>
+          {state.statusBanner.kind === "error" && (
+            <button
+              type="button"
+              className="linking-banner-btn"
+              onClick={() => noteActions.setStatusBanner(state, null)}
+            >
+              ×
+            </button>
+          )}
         </div>
       )}
       <div className="spacer" />
@@ -58,6 +80,30 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         </div>
       )}
       <button
+        className={`hdr-btn archive-settled-btn ${settledCount > 0 ? "has-settled" : ""}`}
+        type="button"
+        disabled={settledCount === 0}
+        title={
+          settledCount > 0
+            ? `Archive ${settledCount} settled (done/rejected) item${settledCount === 1 ? "" : "s"}`
+            : "No done or rejected items to archive"
+        }
+        onClick={() => setArchiveModalOpen(true)}
+      >
+        <SparklesIcon />
+        <span>Archive Settled{settledCount > 0 ? ` (${settledCount})` : ""}</span>
+      </button>
+      <button
+        className={`hdr-btn archive-toggle-btn ${state.showArchive ? "active" : ""}`}
+        type="button"
+        title={state.showArchive ? "Hide archive below tree" : "Show archive below tree"}
+        aria-pressed={state.showArchive}
+        onClick={() => treeActions.toggleShowArchive(state)}
+      >
+        <ArchiveBoxIcon />
+        <span>Archive{archivedCount > 0 ? ` (${archivedCount})` : ""}</span>
+      </button>
+      <button
         className={`hdr-btn icon-btn ${!state.hidePrivate ? "active" : ""}`}
         type="button"
         title={state.hidePrivate ? "Show private trees" : "Hide private trees"}
@@ -76,13 +122,26 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         {state.reviewMode ? "Exit Review" : "Review"}
       </button>
       <button
+        className={`hdr-btn ${!state.kanbanCollapsed ? "active" : ""}`}
+        type="button"
+        title="Toggle Kanban board"
+        onClick={() => kanbanActions.toggleKanbanCollapsed(state)}
+      >
+        Kanban
+      </button>
+      <button
         className={`hdr-btn ${!state.bufferCollapsed ? "active" : ""}`}
         type="button"
         title="Toggle Buffer panel"
         onClick={() => treeActions.toggleBufferCollapsed(state)}
       >
-        Buffer ({state.bufferItems.length})
+        Buffer ({state.suggestions.length + state.bufferNotes.length + state.bufferItems.length})
       </button>
+      <ArchiveSettledModal
+        state={state}
+        open={archiveModalOpen}
+        onClose={() => setArchiveModalOpen(false)}
+      />
     </div>
   );
 });

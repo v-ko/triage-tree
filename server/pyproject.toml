@@ -8,13 +8,15 @@ version = "0.1.0"
 description = "SivKit-backed task tree & triage review server"
 requires-python = ">=3.10"
 dependencies = [
-    "sivkit>=0.10.0",
+    "sivkit>=0.16.0",
     "fastapi",
     "uvicorn",
+    "httpx",
 ]
 
 [project.scripts]
 triage-tree = "triage_tree_server.server:main"
+triage-tree-mcp = "triage_tree_server.mcp_server:main"
 
 [tool.setuptools]
 include-package-data = true

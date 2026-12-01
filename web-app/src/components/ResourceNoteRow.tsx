@@ -1,0 +1,172 @@
+import React, { useState } from "react";
+import { observer } from "mobx-react-lite";
+import { AppViewState, NoteViewState } from "../AppViewState";
+import { noteActions, type T3TargetState } from "../actions/notes";
+import { isLocalT3Ref, t3ThreadWebUrl } from "../model/Note";
+import type { DragPayload } from "./TreePane";
+import { ExternalLinkIcon, LinkNoteIcon } from "./Icons";
+import { AgentChatPill } from "./AgentChatPill";
+
+interface ResourceNoteRowProps {
+  state: AppViewState;
+  note: NoteViewState;
+  depth: number;
+  dragRef: React.MutableRefObject<DragPayload | null>;
+}
+
+export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
+  ({ state, note, depth, dragRef }) => {
+    const [busy, setBusy] = useState(false);
+    const t3Ref = note.t3Ref;
+    const isLocalT3 = isLocalT3Ref(t3Ref, state.t3EnvironmentId);
+    const live = t3Ref && isLocalT3 ? state.t3ThreadsById.get(t3Ref.threadId) ?? null : null;
+    const isActiveChat = Boolean(
+      t3Ref && isLocalT3 && state.activeChatThreadId === t3Ref.threadId
+    );
+    const displayTitle =
+      (live?.title && live.title !== "New thread" ? live.title : "") ||
+      note.text ||
+      live?.title ||
+      (t3Ref ? `T3 ${t3Ref.threadId.slice(0, 8)}` : note.url || "Note");
+    const webUrl = note.url ? t3ThreadWebUrl(note.url, state.t3EnvironmentId) : null;
+    const displayState = live?.display_state ?? "regular";
+
+    const runTargetState = async (
+      target: T3TargetState,
+      opts?: { snoozedUntil?: string }
+    ) => {
+      if (!t3Ref || !isLocalT3 || busy) return;
+      setBusy(true);
+      try {
+        await noteActions.setT3ThreadTargetState(state, t3Ref.threadId, target, opts);
+      } catch {
+        // Live WS state remains authoritative if the command fails
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const handleOpen = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (t3Ref) {
+        void noteActions.openInT3(state, t3Ref, webUrl);
+        return;
+      }
+      if (/^https?:\/\//i.test(note.url)) {
+        window.open(note.url, "_blank", "noopener,noreferrer");
+      }
+    };
+
+    return (
+      <div
+        data-note-id={note.id}
+        className={[
+          "note-row",
+          t3Ref ? "is-t3" : "",
+          isActiveChat ? "is-chat-open" : "",
+          displayState === "settled" ? "is-settled" : "",
+          displayState === "done" ? "is-unread" : "",
+          displayState === "running" ? "is-running" : "",
+          displayState === "waiting" ? "is-waiting" : "",
+          live?.archived ? "is-archived" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        <div className="note-row-gutter" aria-hidden="true" />
+
+        <div
+          className="note-row-main"
+          style={{ paddingLeft: `${12 + depth * 30}px` }}
+          draggable
+          onDragStart={(e) => {
+            dragRef.current = { source: "note", ids: [note.id] };
+            e.dataTransfer.effectAllowed = t3Ref ? "copyMove" : "move";
+            e.dataTransfer.setData("text/plain", note.id);
+          }}
+          onDragEnd={() => {
+            dragRef.current = null;
+          }}
+        >
+          {t3Ref ? (
+            <AgentChatPill
+              title={displayTitle}
+              tooltip={
+                isLocalT3
+                  ? `${displayTitle}\nClick to open in T3 · right-click to open here or rename · drag onto an issue · Ctrl+drag to fork`
+                  : `${displayTitle}\nRemote T3 thread — click to open in T3 Code`
+              }
+              displayState={displayState}
+              isLocalT3={isLocalT3}
+              isActiveChat={isActiveChat}
+              isArchived={Boolean(live?.archived)}
+              snoozedUntil={live?.snoozed_until ?? null}
+              hasNotes={Boolean(note.notesHint.trim())}
+              notesHint={note.notesHint}
+              connected={state.t3Connected}
+              busy={busy}
+              onOpen={handleOpen}
+              onOpenHere={
+                isLocalT3 ? () => noteActions.openT3Chat(state, t3Ref.threadId) : undefined
+              }
+              onSelectState={(target, opts) => void runTargetState(target, opts)}
+              onRename={async (opts) => {
+                await noteActions.renameT3Agent(t3Ref.threadId, opts);
+              }}
+            />
+          ) : (
+            <>
+              <span className="note-row-icon" title={note.url || "Note"}>
+                <LinkNoteIcon />
+              </span>
+
+              <button
+                type="button"
+                className="note-row-title-btn"
+                title={note.url ? `${displayTitle}\n${note.url}` : displayTitle}
+                onClick={handleOpen}
+              >
+                <span className="note-row-title">{displayTitle}</span>
+              </button>
+
+              {note.notesHint.trim() && (
+                <span className="note-hint" title={note.notesHint}>
+                  ≡
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Trailing hover controls */}
+        <div className="note-row-actions">
+          {t3Ref && (
+            <button
+              type="button"
+              className="note-action-btn ext-btn"
+              title="Open thread in T3 Code"
+              onClick={(e) => {
+                e.stopPropagation();
+                void noteActions.openInT3(state, t3Ref, webUrl);
+              }}
+            >
+              <ExternalLinkIcon />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="note-action-btn del-btn"
+            title="Detach from ticket"
+            onClick={(e) => {
+              e.stopPropagation();
+              noteActions.deleteNote(state, note.id);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
+);

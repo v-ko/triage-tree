@@ -4,15 +4,23 @@ import { AppViewState } from "./AppViewState";
 import { TriageStorage } from "./TriageStorage";
 import { mainProjection } from "./actions/projector";
 import { storeWsUrl } from "./config";
+import { LinkOverlayService } from "./services/LinkOverlayService";
+import { T3Service } from "./services/T3Service";
+import { bindUiStatePersistence } from "./services/UiStatePersistence";
 
 const log = getLogger("TriageFacade");
 
 class TriageFacade {
-  storage = new TriageStorage(storeWsUrl(), (delta, store) =>
-    mainProjection(this.appViewState, delta, store)
+  t3 = new T3Service();
+  storage = new TriageStorage(
+    storeWsUrl(),
+    (delta, store) => mainProjection(this.appViewState, delta, store),
+    (connected) => this._setConnected(connected)
   );
+  linkOverlay = new LinkOverlayService();
 
   private _appViewState: AppViewState | null = null;
+  private _disposeUiPersistence: (() => void) | null = null;
 
   get appViewState(): AppViewState {
     if (!this._appViewState) {
@@ -22,19 +30,24 @@ class TriageFacade {
   }
 
   setAppViewState(viewState: AppViewState): void {
+    this._disposeUiPersistence?.();
     this._appViewState = viewState;
+    this._disposeUiPersistence = bindUiStatePersistence(viewState);
   }
 
   async initialize(): Promise<void> {
     await this.storage.initialize();
-    this._markConnected();
+    if (this._appViewState) {
+      this.t3.start(this._appViewState);
+    }
     log.info("Triage Tree WebSocket sync connected");
   }
 
   @action
-  private _markConnected(): void {
-    // Root action completion triggers mainProjection to hydrate initial store items
-    this.appViewState.connected = true;
+  private _setConnected(connected: boolean): void {
+    if (this._appViewState) {
+      this._appViewState.connected = connected;
+    }
   }
 }
 

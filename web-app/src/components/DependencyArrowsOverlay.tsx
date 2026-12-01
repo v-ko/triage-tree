@@ -353,8 +353,7 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
           const target = findTargetRowY(depId);
           if (!target) continue;
           drawnBlockerCount += 1;
-          const depItem = state.itemsById.get(depId);
-          const isResolved = Boolean(depItem?.isDone);
+          const isResolved = state.isEffectivelyDone(depId);
           if (!isResolved) allBlockersResolved = false;
           const showStartDot = !target.offscreen && !target.viaCollapsed;
           appendGutterArc({

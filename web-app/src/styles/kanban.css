@@ -1,0 +1,189 @@
+/* --- Minimalistic Classic Kanban Board Above Tree ------------------------- */
+
+.kanban-pane {
+  min-height: 120px;
+  max-height: 65vh;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-light);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.kanban-columns {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.kanban-col {
+  width: 224px;
+  min-width: 224px;
+  max-width: 224px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex-shrink: 0;
+  transition: border-color 0.1s ease, box-shadow 0.1s ease;
+}
+.kanban-col.col-drop-before { box-shadow: -3px 0 0 var(--drop); }
+.kanban-col.col-drop-after { box-shadow: 3px 0 0 var(--drop); }
+.kanban-col.card-drop-col { border-color: var(--drop); background: #f8fbff; }
+
+.kanban-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 6px 10px;
+  border-bottom: 1px solid var(--border-light);
+  cursor: grab;
+  flex-shrink: 0;
+}
+.kanban-col-head:active { cursor: grabbing; }
+.kanban-col-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.kanban-col-count {
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--text-faded);
+  padding: 0 4px;
+}
+
+.kanban-col-cards {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kanban-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: 5px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text);
+  cursor: grab;
+  user-select: none;
+  transition: border-color 0.08s ease, background 0.08s ease;
+}
+.kanban-card:hover { border-color: #c8cfd8; background: #ffffff; }
+.kanban-card:active { cursor: grabbing; }
+.kanban-card.card-drop-before { box-shadow: 0 -2px 0 var(--drop); }
+.kanban-card.card-drop-after { box-shadow: 0 2px 0 var(--drop); }
+.kanban-card-title {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  cursor: text;
+}
+
+.kanban-icon-del {
+  border: none;
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.kanban-col-head:hover .kanban-icon-del,
+.kanban-card:hover .kanban-icon-del { color: var(--text-faded); }
+.kanban-icon-del:hover { color: #c95b3c !important; background: #fdf0ec; }
+
+.kanban-inline-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font);
+  font-size: 12.5px;
+  padding: 1px 5px;
+  border: 1px solid var(--drop);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--text);
+  outline: none;
+}
+
+.kanban-col-add {
+  padding: 4px 6px 6px 6px;
+  border-top: 1px solid var(--border-light);
+  flex-shrink: 0;
+}
+.kanban-col-add input {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--text);
+  outline: none;
+}
+.kanban-col-add input::placeholder { color: var(--text-faded); }
+.kanban-col-add input:focus { background: #fff; border-color: var(--drop); }
+
+.kanban-add-col { display: flex; align-items: flex-start; flex-shrink: 0; }
+.kanban-add-col-actions { display: flex; flex-direction: column; gap: 6px; }
+.kanban-add-col-btn,
+.kanban-starter-btn {
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  padding: 7px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+.kanban-add-col-btn:hover,
+.kanban-starter-btn:hover {
+  border-color: #b8c2d0;
+  background: var(--bg);
+  color: var(--text);
+}
+.kanban-starter-btn { font-size: 11.5px; color: var(--text-faded); }
+.kanban-add-col-form {
+  width: 200px;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--drop);
+  border-radius: 6px;
+}
+.kanban-add-col-form input {
+  width: 100%;
+  border: none;
+  outline: none;
+  font-family: var(--font);
+  font-size: 12.5px;
+  color: var(--text);
+  background: transparent;
+}
