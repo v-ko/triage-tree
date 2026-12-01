@@ -1,5 +1,6 @@
-import { Entity, EntityData, entityType } from "sivkit/model/Entity";
+import { entityType } from "sivkit/model/Entity";
 import { createId } from "sivkit/util/base";
+import { TreeNode, TreeNodeData } from "./TreeNode";
 
 export interface NoteContent {
   text?: string;
@@ -13,15 +14,13 @@ export interface NoteStyle {
   [key: string]: unknown;
 }
 
-export interface NoteData extends EntityData {
-  id: string;
-  parent_id: string;
+export interface NoteData extends TreeNodeData {
   content: NoteContent;
   style: NoteStyle;
   metadata: Record<string, unknown>;
-  rank: number;
-  created: string;
-  modified: string;
+  modified_at: string;
+  private: boolean;
+  archived_at: string | null;
 }
 
 export interface T3ThreadRef {
@@ -129,29 +128,52 @@ export function sameT3AgentUri(
   return false;
 }
 
+export function splitNoteTitleAndBody(text: string): { title: string; body: string } {
+  const raw = text || "";
+  const nl = raw.indexOf("\n");
+  if (nl < 0) return { title: raw, body: "" };
+  return {
+    title: raw.slice(0, nl),
+    body: raw.slice(nl + 1).replace(/^\n+/, ""),
+  };
+}
+
+export function joinNoteTitleAndBody(title: string, body: string): string {
+  const cleanBody = body.trim();
+  if (!cleanBody) return title;
+  if (!title.trim()) return cleanBody;
+  return `${title}\n\n${cleanBody}`;
+}
+
 @entityType("Note")
-export class Note extends Entity<NoteData> {
+export class Note extends TreeNode<NoteData> {
   static create(opts: {
+    id?: string;
     parentId: string;
     rank: number;
     text?: string;
     url?: string;
     metadata?: Record<string, unknown>;
     style?: NoteStyle;
+    private?: boolean;
+    archived_at?: string | null;
+    created_at?: string;
   }): Note {
     const content: NoteContent = {};
-    if (opts.text && opts.text.trim()) content.text = opts.text.trim();
+    if (opts.text !== undefined && opts.text.trim()) content.text = opts.text;
     if (opts.url && opts.url.trim()) content.url = opts.url.trim();
-    const now = new Date().toISOString();
+    const now = opts.created_at ?? new Date().toISOString();
     return new Note({
-      id: createId(),
+      id: opts.id ?? createId(),
       parent_id: opts.parentId,
+      rank: opts.rank,
+      created_at: now,
       content,
       style: opts.style ? { ...opts.style } : {},
       metadata: opts.metadata ? { ...opts.metadata } : {},
-      rank: opts.rank,
-      created: now,
-      modified: now,
+      modified_at: now,
+      private: opts.private ?? false,
+      archived_at: opts.archived_at ?? null,
     });
   }
 
@@ -166,20 +188,26 @@ export class Note extends Entity<NoteData> {
     const u = this._data.content?.url;
     return typeof u === "string" ? u : "";
   }
+  get titleLine(): string {
+    return splitNoteTitleAndBody(this.text).title || this.url || "";
+  }
+  get bodyText(): string {
+    return splitNoteTitleAndBody(this.text).body;
+  }
   get style(): NoteStyle {
     return this._data.style || {};
   }
   get metadata(): Record<string, unknown> {
     return this._data.metadata || {};
   }
-  get rank(): number {
-    return this._data.rank;
+  get modifiedAt(): string {
+    return this._data.modified_at;
   }
-  get created(): string {
-    return this._data.created;
+  get isPrivate(): boolean {
+    return this._data.private;
   }
-  get modified(): string {
-    return this._data.modified;
+  get archivedAt(): string | null {
+    return this._data.archived_at;
   }
   get t3Ref(): T3ThreadRef | null {
     return this.url ? parseT3ThreadUri(this.url) : null;

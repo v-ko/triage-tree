@@ -2,29 +2,14 @@ import { computed, makeObservable, observable, ObservableMap, ObservableSet } fr
 import { DeltaData } from "sivkit/model/Delta";
 import { ProjectedViewState } from "sivkit/registries/Projection";
 import {
-  BUFFER_ROOT_ID,
-  computeDerivedNodeStates,
-  computePeriodPhase,
-  DerivedNodeState,
-  isArchivedMeta,
-  isFrozenMeta,
-  isFrozenRipenedMeta,
-  isPeriodicDueMeta,
-  isPeriodicMeta,
-  isPrivateMeta,
-  isProjectMeta,
-  isReviewableItem,
-  isSelfAssigneeUri,
-  ItemMetadata,
-  normalizePeriodSpec,
-  parseDependsOn,
-  parseImportance,
-  PeriodPhaseInfo,
-  PhaseScale,
-  TaskItem,
-  TaskItemData,
-  TREE_ROOT_ID,
-} from "./model/TaskItem";
+  Agent,
+  AgentData,
+  AgentDisplayState,
+  T3PendingRequest,
+  T3Thread,
+  T3ThreadData,
+  UNPLACED_AGENTS_ROOT_ID,
+} from "./model/Agent";
 import {
   KanbanCard,
   KanbanCardData,
@@ -32,12 +17,13 @@ import {
   KanbanColumnData,
 } from "./model/Kanban";
 import {
-  isLocalT3Ref,
   Note,
   NoteData,
   parseT3ThreadUri,
+  splitNoteTitleAndBody,
   T3ThreadRef,
 } from "./model/Note";
+import { Project, ProjectData } from "./model/Project";
 import {
   inspectSuggestionDelta,
   parseDeltaData,
@@ -46,14 +32,36 @@ import {
   TreeDeltaInspection,
 } from "./model/Suggestion";
 import {
-  EMPTY_T3_CATALOG,
-  type T3Catalog,
-  type T3ThreadLiveState,
-} from "./services/T3Service";
+  BUFFER_ROOT_ID,
+  clampImportance,
+  computeDerivedNodeStates,
+  computePeriodPhase,
+  DerivedNodeState,
+  isFrozenRipenedTask,
+  isFrozenTask,
+  isPeriodicDueTask,
+  isPeriodicTask,
+  isReviewableNode,
+  isSelfAssigneeUri,
+  IssueStatus,
+  ItemKind,
+  ItemMetadata,
+  normalizePeriodSpec,
+  PeriodPhaseInfo,
+  PhaseScale,
+  RollupNodeInput,
+  TaskItem,
+  TaskItemData,
+  TREE_ROOT_ID,
+} from "./model/TaskItem";
+import { TreeNode } from "./model/TreeNode";
+import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
 import { loadUiState } from "./services/UiStatePersistence";
 
+export type TreeNodeViewState = ProjectViewState | TaskItemViewState | NoteViewState;
+
 export interface VisibleTreeRow {
-  item: TaskItemViewState;
+  item: TreeNodeViewState;
   depth: number;
   effFrozen: boolean;
   effSettled: boolean;
@@ -75,7 +83,7 @@ export interface ArchivableSettledItem {
 }
 
 export interface ArchivedTreeRow {
-  item: TaskItemViewState;
+  item: TreeNodeViewState;
   depth: number;
   chain: string[];
   isRootArchived: boolean;
@@ -98,7 +106,130 @@ export interface ResolvedSuggestion {
   problems: string[];
 }
 
+export class ProjectViewState extends ProjectedViewState {
+  readonly nodeKind: "project" = "project";
+  _data: ProjectData;
+
+  constructor(entity: Project) {
+    super();
+    this._data = entity.data();
+    makeObservable(this, {
+      _data: observable,
+    });
+  }
+
+  update(entity: Project): void {
+    this._data = entity.data();
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get parentId(): string {
+    return this._data.parent_id;
+  }
+  get title(): string {
+    return this._data.title;
+  }
+  get description(): string {
+    return this._data.description;
+  }
+  get t3ProjectId(): string {
+    return this._data.t3_project_id || "";
+  }
+  get rank(): number {
+    return this._data.rank;
+  }
+  get metadata(): ItemMetadata {
+    return this._data.metadata || {};
+  }
+  get isPrivateSelf(): boolean {
+    return Boolean(this._data.private);
+  }
+  get isArchivedSelf(): boolean {
+    return Boolean(this._data.archived_at);
+  }
+  get archivedAt(): string {
+    return this._data.archived_at || "";
+  }
+  get createdAt(): string {
+    return this._data.created_at;
+  }
+
+  // Uniform TreeNodeViewState defaults for issue-only attributes
+  get status(): IssueStatus {
+    return "";
+  }
+  get isProjectSelf(): boolean {
+    return true;
+  }
+  get isNoteSelf(): boolean {
+    return false;
+  }
+  get isDone(): boolean {
+    return false;
+  }
+  get isRejected(): boolean {
+    return false;
+  }
+  get isReady(): boolean {
+    return false;
+  }
+  get isInProgressExplicit(): boolean {
+    return false;
+  }
+  get isFrozenSelf(): boolean {
+    return false;
+  }
+  get frozenUntil(): string {
+    return "";
+  }
+  get frozenSince(): string {
+    return "";
+  }
+  get isFrozenRipened(): boolean {
+    return false;
+  }
+  get isPeriodicSelf(): boolean {
+    return false;
+  }
+  get isPeriodicDue(): boolean {
+    return false;
+  }
+  get periodSpec(): string {
+    return "";
+  }
+  get periodDays(): string {
+    return "";
+  }
+  get nextDue(): string {
+    return "";
+  }
+  get lastDone(): string {
+    return "";
+  }
+  get importance(): number {
+    return 0;
+  }
+  get dependsOnIds(): string[] {
+    return [];
+  }
+  get humanAssignee(): string | null {
+    return null;
+  }
+  get isAssigneeSelf(): boolean {
+    return false;
+  }
+  get lastAssigneeName(): string {
+    return "";
+  }
+  getPeriodPhase(_scale: PhaseScale): PeriodPhaseInfo | null {
+    return null;
+  }
+}
+
 export class TaskItemViewState extends ProjectedViewState {
+  readonly nodeKind: "issue" = "issue";
   _data: TaskItemData;
 
   constructor(entity: TaskItem) {
@@ -122,98 +253,377 @@ export class TaskItemViewState extends ProjectedViewState {
   get title(): string {
     return this._data.title;
   }
-  get notes(): string {
-    return this._data.notes;
+  get description(): string {
+    return this._data.description;
   }
   get rank(): number {
     return this._data.rank;
   }
-  get collapsed(): boolean {
-    return this._data.collapsed;
-  }
   get metadata(): ItemMetadata {
     return this._data.metadata || {};
   }
-  get isFrozenSelf(): boolean {
-    return isFrozenMeta(this._data.metadata);
-  }
-  get isFrozenRipened(): boolean {
-    return isFrozenRipenedMeta(this._data.metadata);
-  }
-  get isPeriodicSelf(): boolean {
-    return isPeriodicMeta(this._data.metadata);
-  }
-  get isPeriodicDue(): boolean {
-    return isPeriodicDueMeta(this._data.metadata);
-  }
-  get periodSpec(): string {
-    return normalizePeriodSpec(this._data.metadata?.period);
-  }
-  get periodDays(): string {
-    return this._data.metadata?.["period-days"] || "";
-  }
-  get nextDue(): string {
-    return this._data.metadata?.["next-due"] || "";
-  }
-  get lastDone(): string {
-    return this._data.metadata?.["last-done"] || "";
-  }
-  get isDone(): boolean {
-    return this._data.metadata?.status === "done";
-  }
-  get isRejected(): boolean {
-    return this._data.metadata?.status === "rejected";
-  }
-  get isReady(): boolean {
-    return this._data.metadata?.status === "ready";
-  }
-  get isInProgressExplicit(): boolean {
-    return this._data.metadata?.status === "in-progress";
-  }
-  get isInProgress(): boolean {
-    return !this.isDone && !this.isRejected && (this.isInProgressExplicit || Boolean(this.assignee));
-  }
-  get isPrivateSelf(): boolean {
-    return isPrivateMeta(this._data.metadata);
+  get status(): IssueStatus {
+    return this._data.status || "";
   }
   get isProjectSelf(): boolean {
-    return isProjectMeta(this._data.metadata);
+    return false;
+  }
+  get isNoteSelf(): boolean {
+    return false;
   }
   get t3ProjectId(): string {
-    return this._data.metadata?.["t3-project-id"] || "";
+    return "";
+  }
+  get isFrozenSelf(): boolean {
+    return isFrozenTask({ frozen: this._data.frozen, frozenUntil: this._data.frozen_until });
+  }
+  get frozenUntil(): string {
+    return this._data.frozen_until || "";
+  }
+  get frozenSince(): string {
+    return this._data.frozen_since || "";
+  }
+  get isFrozenRipened(): boolean {
+    return isFrozenRipenedTask({
+      status: this.status,
+      frozenUntil: this._data.frozen_until,
+    });
+  }
+  get isPeriodicSelf(): boolean {
+    return isPeriodicTask({ period: this._data.period });
+  }
+  get isPeriodicDue(): boolean {
+    return isPeriodicDueTask({
+      status: this.status,
+      period: this._data.period,
+      nextDue: this._data.next_due,
+    });
+  }
+  get periodSpec(): string {
+    return normalizePeriodSpec(this._data.period);
+  }
+  get periodDays(): string {
+    return this._data.period_days || "";
+  }
+  get nextDue(): string {
+    return this._data.next_due || "";
+  }
+  get lastDone(): string {
+    return this._data.last_done || "";
+  }
+  get isDone(): boolean {
+    return this.status === "done";
+  }
+  get isRejected(): boolean {
+    return this.status === "rejected";
+  }
+  get isReady(): boolean {
+    return this.status === "ready";
+  }
+  get isInProgressExplicit(): boolean {
+    return this.status === "in-progress";
+  }
+  get isPrivateSelf(): boolean {
+    return Boolean(this._data.private);
   }
   get isArchivedSelf(): boolean {
-    return isArchivedMeta(this._data.metadata);
+    return Boolean(this._data.archived_at);
   }
   get archivedAt(): string {
-    return this._data.metadata?.["archived-at"] || "";
+    return this._data.archived_at || "";
   }
   get createdAt(): string {
     return this._data.created_at;
   }
   get dependsOnIds(): string[] {
-    return parseDependsOn(this._data.metadata);
+    return this._data.depends_on || [];
   }
   get importance(): number {
-    return parseImportance(this._data.metadata);
+    return clampImportance(this._data.importance);
   }
-  get assignee(): string {
-    return this._data.metadata?.assignee || "";
-  }
-  get assigneeTitle(): string {
-    return this._data.metadata?.["assignee-title"] || "";
-  }
-  get isAssigneePending(): boolean {
-    return this._data.metadata?.["assignee-pending"] === "true";
-  }
-  get assigneeT3Ref(): T3ThreadRef | null {
-    return this.assignee ? parseT3ThreadUri(this.assignee) : null;
+  get humanAssignee(): string | null {
+    return this._data.human_assignee;
   }
   get isAssigneeSelf(): boolean {
-    return isSelfAssigneeUri(this.assignee);
+    return isSelfAssigneeUri(this._data.human_assignee);
+  }
+  get lastAssigneeName(): string {
+    return this._data.last_assignee_name || "";
   }
   getPeriodPhase(scale: PhaseScale): PeriodPhaseInfo | null {
-    return computePeriodPhase(this._data.metadata, scale, this._data.created_at);
+    return computePeriodPhase(
+      {
+        status: this.status,
+        frozen: this._data.frozen,
+        frozenUntil: this._data.frozen_until,
+        frozenSince: this._data.frozen_since,
+        period: this._data.period,
+        periodDays: this._data.period_days,
+        nextDue: this._data.next_due,
+        lastDone: this._data.last_done,
+        metadata: this._data.metadata,
+      },
+      scale,
+      this._data.created_at
+    );
+  }
+}
+
+export class NoteViewState extends ProjectedViewState {
+  readonly nodeKind: "note" = "note";
+  _data: NoteData;
+
+  constructor(entity: Note) {
+    super();
+    this._data = entity.data();
+    makeObservable(this, {
+      _data: observable,
+    });
+  }
+
+  update(entity: Note): void {
+    this._data = entity.data();
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get parentId(): string {
+    return this._data.parent_id;
+  }
+  get text(): string {
+    const t = this._data.content?.text;
+    return typeof t === "string" ? t : "";
+  }
+  get url(): string {
+    const u = this._data.content?.url;
+    return typeof u === "string" ? u : "";
+  }
+  get title(): string {
+    return splitNoteTitleAndBody(this.text).title || this.url || "";
+  }
+  get description(): string {
+    return splitNoteTitleAndBody(this.text).body;
+  }
+  get metadata(): ItemMetadata {
+    const out: ItemMetadata = {};
+    for (const [k, v] of Object.entries(this._data.metadata || {})) {
+      if (v !== undefined && v !== null) out[k] = String(v);
+    }
+    return out;
+  }
+  get rawMetadata(): Record<string, unknown> {
+    return this._data.metadata || {};
+  }
+  get notesHint(): string {
+    const n = this._data.metadata?.notes;
+    return typeof n === "string" ? n : "";
+  }
+  get rank(): number {
+    return this._data.rank;
+  }
+  get createdAt(): string {
+    return this._data.created_at;
+  }
+  get modifiedAt(): string {
+    return this._data.modified_at;
+  }
+  get isPrivateSelf(): boolean {
+    return Boolean(this._data.private);
+  }
+  get isArchivedSelf(): boolean {
+    return Boolean(this._data.archived_at);
+  }
+  get archivedAt(): string {
+    return this._data.archived_at || "";
+  }
+  get t3Ref(): T3ThreadRef | null {
+    return this.url ? parseT3ThreadUri(this.url) : null;
+  }
+
+  // Uniform TreeNodeViewState defaults for issue-only attributes
+  get status(): IssueStatus {
+    return "";
+  }
+  get isProjectSelf(): boolean {
+    return false;
+  }
+  get isNoteSelf(): boolean {
+    return true;
+  }
+  get t3ProjectId(): string {
+    return "";
+  }
+  get isDone(): boolean {
+    return false;
+  }
+  get isRejected(): boolean {
+    return false;
+  }
+  get isReady(): boolean {
+    return false;
+  }
+  get isInProgressExplicit(): boolean {
+    return false;
+  }
+  get isFrozenSelf(): boolean {
+    return false;
+  }
+  get frozenUntil(): string {
+    return "";
+  }
+  get frozenSince(): string {
+    return "";
+  }
+  get isFrozenRipened(): boolean {
+    return false;
+  }
+  get isPeriodicSelf(): boolean {
+    return false;
+  }
+  get isPeriodicDue(): boolean {
+    return false;
+  }
+  get periodSpec(): string {
+    return "";
+  }
+  get periodDays(): string {
+    return "";
+  }
+  get nextDue(): string {
+    return "";
+  }
+  get lastDone(): string {
+    return "";
+  }
+  get importance(): number {
+    return 0;
+  }
+  get dependsOnIds(): string[] {
+    return [];
+  }
+  get humanAssignee(): string | null {
+    return null;
+  }
+  get isAssigneeSelf(): boolean {
+    return false;
+  }
+  get lastAssigneeName(): string {
+    return "";
+  }
+  getPeriodPhase(_scale: PhaseScale): PeriodPhaseInfo | null {
+    return null;
+  }
+}
+
+export class AgentViewState extends ProjectedViewState {
+  _data: AgentData | T3ThreadData;
+  isT3: boolean;
+
+  constructor(entity: Agent) {
+    super();
+    this._data = entity.data();
+    this.isT3 = entity instanceof T3Thread;
+    makeObservable(this, {
+      _data: observable,
+      isT3: observable,
+    });
+  }
+
+  update(entity: Agent): void {
+    this._data = entity.data();
+    this.isT3 = entity instanceof T3Thread;
+  }
+
+  private get _t3(): T3ThreadData | null {
+    return this.isT3 ? (this._data as T3ThreadData) : null;
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get parentId(): string {
+    return this._data.parent_id;
+  }
+  get name(): string {
+    return this._data.name || `T3 ${this._data.id.slice(0, 8)}`;
+  }
+  get rawName(): string {
+    return this._data.name;
+  }
+  get displayState(): AgentDisplayState {
+    return this._data.display_state;
+  }
+  get pendingDispatch(): boolean {
+    return Boolean(this._data.pending_dispatch);
+  }
+  get rank(): number {
+    return this._data.rank;
+  }
+  get metadata(): Record<string, unknown> {
+    return this._data.metadata || {};
+  }
+  get createdAt(): string {
+    return this._data.created_at;
+  }
+  get environmentId(): string | null {
+    return this._t3?.environment_id ?? null;
+  }
+  get t3ProjectId(): string | null {
+    return this._t3?.t3_project_id ?? null;
+  }
+  get rawStatus(): string {
+    return this._t3?.raw_status ?? "idle";
+  }
+  get settled(): boolean {
+    return Boolean(this._t3?.settled);
+  }
+  get unread(): boolean {
+    return Boolean(this._t3?.unread);
+  }
+  get archived(): boolean {
+    return Boolean(this._t3?.archived);
+  }
+  get pinned(): boolean {
+    return Boolean(this._t3?.pinned);
+  }
+  get isSubagent(): boolean {
+    return Boolean(this._t3?.is_subagent);
+  }
+  get isRunning(): boolean {
+    return Boolean(this._t3?.is_running);
+  }
+  get snoozedUntil(): string | null {
+    return this._t3?.snoozed_until ?? null;
+  }
+  get snoozed(): boolean {
+    return Boolean(this._t3?.snoozed_until);
+  }
+  get pendingRequest(): T3PendingRequest | null {
+    return this._t3?.pending_request ?? null;
+  }
+  get updatedAt(): string {
+    return this._t3?.updated_at ?? "";
+  }
+  get uri(): string {
+    const encTid = encodeURIComponent(this.id);
+    if (this.environmentId) {
+      return `t3-thread://v2/${encodeURIComponent(this.environmentId)}/${encTid}`;
+    }
+    return `t3-thread://${encTid}`;
+  }
+  get t3Ref(): T3ThreadRef {
+    return { threadId: this.id, environmentId: this.environmentId };
+  }
+  webUrl(fallbackEnvId: string | null = null): string | null {
+    const envId = this.environmentId || fallbackEnvId;
+    if (!envId) return null;
+    return `https://app.t3.codes/threads/${encodeURIComponent(envId)}/${encodeURIComponent(this.id)}`;
+  }
+  isLocalT3(localEnvId: string | null): boolean {
+    if (!this.isT3) return false;
+    if (!this.environmentId || !localEnvId) return true;
+    return this.environmentId === localEnvId;
   }
 }
 
@@ -307,67 +717,18 @@ export class SuggestionViewState extends ProjectedViewState {
   }
 }
 
-export class NoteViewState extends ProjectedViewState {
-  _data: NoteData;
-
-  constructor(entity: Note) {
-    super();
-    this._data = entity.data();
-    makeObservable(this, {
-      _data: observable,
-    });
-  }
-
-  update(entity: Note): void {
-    this._data = entity.data();
-  }
-
-  get id(): string {
-    return this._data.id;
-  }
-  get parentId(): string {
-    return this._data.parent_id;
-  }
-  get text(): string {
-    const t = this._data.content?.text;
-    return typeof t === "string" ? t : "";
-  }
-  get url(): string {
-    const u = this._data.content?.url;
-    return typeof u === "string" ? u : "";
-  }
-  get metadata(): Record<string, unknown> {
-    return this._data.metadata || {};
-  }
-  get notesHint(): string {
-    const n = this._data.metadata?.notes;
-    return typeof n === "string" ? n : "";
-  }
-  get rank(): number {
-    return this._data.rank;
-  }
-  get created(): string {
-    return this._data.created;
-  }
-  get modified(): string {
-    return this._data.modified;
-  }
-  get t3Ref(): T3ThreadRef | null {
-    return this.url ? parseT3ThreadUri(this.url) : null;
-  }
-}
-
 export class AppViewState {
   connected: boolean = false;
+  projectsById: ObservableMap<string, ProjectViewState> = observable.map();
   itemsById: ObservableMap<string, TaskItemViewState> = observable.map();
   notesById: ObservableMap<string, NoteViewState> = observable.map();
+  agentsById: ObservableMap<string, AgentViewState> = observable.map();
   suggestionsById: ObservableMap<string, SuggestionViewState> = observable.map();
   kanbanColumnsById: ObservableMap<string, KanbanColumnViewState> = observable.map();
   kanbanCardsById: ObservableMap<string, KanbanCardViewState> = observable.map();
 
   t3Connected: boolean = false;
   t3EnvironmentId: string | null = null;
-  t3ThreadsById: ObservableMap<string, T3ThreadLiveState> = observable.map();
   t3Catalog: T3Catalog = EMPTY_T3_CATALOG;
   activeChatThreadId: string | null = null;
   chatWidth: number = 480;
@@ -423,14 +784,15 @@ export class AppViewState {
 
     makeObservable(this, {
       connected: observable,
+      projectsById: observable,
       itemsById: observable,
       notesById: observable,
+      agentsById: observable,
       suggestionsById: observable,
       kanbanColumnsById: observable,
       kanbanCardsById: observable,
       t3Connected: observable,
       t3EnvironmentId: observable,
-      t3ThreadsById: observable,
       t3Catalog: observable.ref,
       activeChatThreadId: observable,
       chatWidth: observable,
@@ -458,8 +820,10 @@ export class AppViewState {
       suggestionErrors: observable,
       tandemUndoStack: observable,
       tandemRedoStack: observable,
+      treeNodesById: computed,
       childrenByParentId: computed,
-      notesByParentId: computed,
+      attachmentNotesByParentId: computed,
+      agentsByParentId: computed,
       derivedNodeStates: computed,
       dependantsById: computed,
       visibleTreeRows: computed,
@@ -467,7 +831,8 @@ export class AppViewState {
       archivedTreeRows: computed,
       bufferItems: computed,
       bufferNotes: computed,
-      unattachedT3Threads: computed,
+      bufferAgents: computed,
+      unplacedAgents: computed,
       reviewableRows: computed,
       detailItem: computed,
       activeChatContext: computed,
@@ -479,25 +844,43 @@ export class AppViewState {
     });
   }
 
-  get childrenByParentId(): Map<string, TaskItemViewState[]> {
-    const map = new Map<string, TaskItemViewState[]>();
-    for (const item of this.itemsById.values()) {
-      let bucket = map.get(item.parentId);
-      if (!bucket) {
-        bucket = [];
-        map.set(item.parentId, bucket);
-      }
-      bucket.push(item);
-    }
-    for (const [k, list] of map.entries()) {
-      map.set(k, TaskItem.sortByRank(list));
+  getTreeNode(id: string): TreeNodeViewState | undefined {
+    return this.projectsById.get(id) ?? this.itemsById.get(id) ?? this.notesById.get(id);
+  }
+
+  get treeNodesById(): Map<string, TreeNodeViewState> {
+    const map = new Map<string, TreeNodeViewState>();
+    for (const [id, p] of this.projectsById.entries()) map.set(id, p);
+    for (const [id, i] of this.itemsById.entries()) map.set(id, i);
+    for (const [id, n] of this.notesById.entries()) {
+      // Plain notes (without external URL attachment) live as first-class tree nodes
+      if (!n.url) map.set(id, n);
     }
     return map;
   }
 
-  get notesByParentId(): Map<string, NoteViewState[]> {
+  /** Ordered TreeNode children (`Project`, `TaskItem`, and plain tree `Note`s) grouped by parentId. */
+  get childrenByParentId(): Map<string, TreeNodeViewState[]> {
+    const map = new Map<string, TreeNodeViewState[]>();
+    for (const node of this.treeNodesById.values()) {
+      let bucket = map.get(node.parentId);
+      if (!bucket) {
+        bucket = [];
+        map.set(node.parentId, bucket);
+      }
+      bucket.push(node);
+    }
+    for (const [k, list] of map.entries()) {
+      map.set(k, TreeNode.sortByRank(list));
+    }
+    return map;
+  }
+
+  /** URL/bookmark attachment Notes grouped by parentId. */
+  get attachmentNotesByParentId(): Map<string, NoteViewState[]> {
     const map = new Map<string, NoteViewState[]>();
     for (const note of this.notesById.values()) {
+      if (!note.url) continue;
       let bucket = map.get(note.parentId);
       if (!bucket) {
         bucket = [];
@@ -506,41 +889,100 @@ export class AppViewState {
       bucket.push(note);
     }
     for (const [k, list] of map.entries()) {
-      map.set(k, TaskItem.sortByRank(list));
+      map.set(k, TreeNode.sortByRank(list));
     }
     return map;
+  }
+
+  get agentsByParentId(): Map<string, AgentViewState[]> {
+    const map = new Map<string, AgentViewState[]>();
+    for (const agent of this.agentsById.values()) {
+      let bucket = map.get(agent.parentId);
+      if (!bucket) {
+        bucket = [];
+        map.set(agent.parentId, bucket);
+      }
+      bucket.push(agent);
+    }
+    for (const [k, list] of map.entries()) {
+      map.set(k, TreeNode.sortByRank(list));
+    }
+    return map;
+  }
+
+  getAgentsForNode(nodeId: string): AgentViewState[] {
+    return this.agentsByParentId.get(nodeId) || [];
+  }
+
+  getAssignedAgent(itemId: string): AgentViewState | null {
+    return this.getAgentsForNode(itemId)[0] ?? null;
+  }
+
+  isNodeInProgress(node: TreeNodeViewState): boolean {
+    if (node.nodeKind !== "issue") return false;
+    if (node.isDone || node.isRejected) return false;
+    return (
+      node.isInProgressExplicit ||
+      Boolean(node.humanAssignee) ||
+      this.getAgentsForNode(node.id).length > 0
+    );
   }
 
   getAncestorChain(parentId: string): string[] {
     const chain: string[] = [];
     const seen = new Set<string>();
     let curId = parentId;
-    while (curId && curId !== TREE_ROOT_ID && curId !== BUFFER_ROOT_ID && !seen.has(curId)) {
+    while (
+      curId &&
+      curId !== TREE_ROOT_ID &&
+      curId !== BUFFER_ROOT_ID &&
+      curId !== UNPLACED_AGENTS_ROOT_ID &&
+      !seen.has(curId)
+    ) {
       seen.add(curId);
-      const item = this.itemsById.get(curId);
-      if (!item) break;
-      chain.push(item.title);
-      curId = item.parentId;
+      const node = this.getTreeNode(curId);
+      if (!node) break;
+      chain.push(node.title);
+      curId = node.parentId;
     }
     chain.reverse();
     return chain;
   }
 
-  getT3StateForNote(note: NoteViewState): T3ThreadLiveState | null {
-    const ref = note.t3Ref;
-    if (!ref || !isLocalT3Ref(ref, this.t3EnvironmentId)) return null;
-    return this.t3ThreadsById.get(ref.threadId) ?? null;
-  }
-
   get derivedNodeStates(): Map<string, DerivedNodeState> {
-    const filteredChildren = new Map<string, TaskItemViewState[]>();
+    const inputsById = new Map<string, RollupNodeInput>();
+    for (const node of this.treeNodesById.values()) {
+      const hasAssignee =
+        node.nodeKind === "issue" &&
+        (Boolean(node.humanAssignee) || this.getAgentsForNode(node.id).length > 0);
+      inputsById.set(node.id, {
+        id: node.id,
+        nodeKind: node.nodeKind as ItemKind,
+        status: node.status,
+        frozen: node.isFrozenSelf,
+        frozenUntil: node.frozenUntil || null,
+        frozenSince: node.frozenSince || null,
+        period: node.periodSpec || null,
+        periodDays: node.periodDays || null,
+        nextDue: node.nextDue || null,
+        lastDone: node.lastDone || null,
+        archivedAt: node.archivedAt || null,
+        hasAssignee,
+        metadata: node.metadata,
+      });
+    }
+
+    const filteredChildren = new Map<string, RollupNodeInput[]>();
     for (const [parentId, kids] of this.childrenByParentId.entries()) {
+      const visibleKids = this.hidePrivate ? kids.filter((k) => !k.isPrivateSelf) : kids;
       filteredChildren.set(
         parentId,
-        this.hidePrivate ? kids.filter((k) => !k.isPrivateSelf) : kids
+        visibleKids
+          .map((k) => inputsById.get(k.id))
+          .filter((x): x is RollupNodeInput => Boolean(x))
       );
     }
-    return computeDerivedNodeStates(this.itemsById, filteredChildren);
+    return computeDerivedNodeStates(inputsById, filteredChildren);
   }
 
   isEffectivelyDone(itemId: string): boolean {
@@ -580,75 +1022,71 @@ export class AppViewState {
     return this.dependantsById.get(itemId) || [];
   }
 
-  isEffectivelyPrivate(itemId: string): boolean {
-    let cur = this.itemsById.get(itemId);
+  isEffectivelyPrivate(nodeId: string): boolean {
+    let cur = this.getTreeNode(nodeId);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       if (cur.isPrivateSelf) return true;
-      cur = this.itemsById.get(cur.parentId);
+      cur = this.getTreeNode(cur.parentId);
     }
     return false;
   }
 
-  isEffectivelyArchived(itemId: string): boolean {
-    let cur = this.itemsById.get(itemId);
+  isEffectivelyArchived(nodeId: string): boolean {
+    let cur = this.getTreeNode(nodeId);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       if (cur.isArchivedSelf) return true;
-      cur = this.itemsById.get(cur.parentId);
+      cur = this.getTreeNode(cur.parentId);
     }
     return false;
   }
 
   /** Nearest enclosing Project's bound T3 workspace/project ID, if any. */
-  getBoundT3ProjectId(itemId: string): string | null {
-    let cur = this.itemsById.get(itemId);
+  getBoundT3ProjectId(nodeId: string): string | null {
+    let cur = this.getTreeNode(nodeId);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
-      if (cur.isProjectSelf && cur.t3ProjectId) return cur.t3ProjectId;
-      cur = this.itemsById.get(cur.parentId);
+      if (cur.nodeKind === "project" && cur.t3ProjectId) return cur.t3ProjectId;
+      cur = this.getTreeNode(cur.parentId);
     }
     return null;
   }
 
-  get bufferItems(): TaskItemViewState[] {
-    const items = (this.childrenByParentId.get(BUFFER_ROOT_ID) || []).filter(
-      (item) => !item.isArchivedSelf
+  /** Active TaskItem/Project cards explicitly parked in Buffer (if any). */
+  get bufferItems(): Array<ProjectViewState | TaskItemViewState> {
+    const nodes = (this.childrenByParentId.get(BUFFER_ROOT_ID) || []).filter(
+      (n): n is ProjectViewState | TaskItemViewState =>
+        (n.nodeKind === "issue" || n.nodeKind === "project") && !n.isArchivedSelf
     );
-    return this.hidePrivate ? items.filter((item) => !item.isPrivateSelf) : items;
+    return this.hidePrivate ? nodes.filter((n) => !n.isPrivateSelf) : nodes;
   }
 
+  /** All Buffer Notes (plain jottings + URL bookmarks). */
   get bufferNotes(): NoteViewState[] {
-    return this.notesByParentId.get(BUFFER_ROOT_ID) || [];
+    const notes: NoteViewState[] = [];
+    for (const note of this.notesById.values()) {
+      if (note.parentId === BUFFER_ROOT_ID && !note.isArchivedSelf) {
+        notes.push(note);
+      }
+    }
+    return TreeNode.sortByRank(notes);
   }
 
-  /** Unsettled, non-archived, non-subagent local T3 threads not yet attached in tree, assigned, or in buffer. */
-  get unattachedT3Threads(): T3ThreadLiveState[] {
-    const presentThreadIds = new Set<string>();
-    for (const note of this.notesById.values()) {
-      const ref = note.t3Ref;
-      if (ref && isLocalT3Ref(ref, this.t3EnvironmentId)) {
-        presentThreadIds.add(ref.threadId);
-      }
-    }
-    for (const item of this.itemsById.values()) {
-      if (this.isEffectivelyArchived(item.id)) continue;
-      const ref = item.assigneeT3Ref;
-      if (ref && isLocalT3Ref(ref, this.t3EnvironmentId)) {
-        presentThreadIds.add(ref.threadId);
-      }
-    }
-    const candidates: T3ThreadLiveState[] = [];
-    for (const thread of this.t3ThreadsById.values()) {
-      if (thread.settled || thread.archived || thread.is_subagent) continue;
-      if (presentThreadIds.has(thread.thread_id)) continue;
-      candidates.push(thread);
-    }
-    candidates.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
-    return candidates;
+  /** All Agents currently parked in Buffer. */
+  get bufferAgents(): AgentViewState[] {
+    return this.agentsByParentId.get(BUFFER_ROOT_ID) || [];
+  }
+
+  /** Active unsettled, non-archived, non-subagent Agents waiting in the unplaced pool. */
+  get unplacedAgents(): AgentViewState[] {
+    const raw = (this.agentsByParentId.get(UNPLACED_AGENTS_ROOT_ID) || []).filter(
+      (a) => !a.settled && !a.archived && !a.isSubagent
+    );
+    return [...raw].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
   }
 
   get suggestions(): SuggestionViewState[] {
@@ -658,7 +1096,7 @@ export class AppViewState {
   }
 
   get kanbanColumns(): KanbanColumnViewState[] {
-    return TaskItem.sortByRank(Array.from(this.kanbanColumnsById.values()));
+    return TreeNode.sortByRank(Array.from(this.kanbanColumnsById.values()));
   }
 
   get kanbanCardsByColumnId(): Map<string, KanbanCardViewState[]> {
@@ -672,13 +1110,22 @@ export class AppViewState {
       bucket.push(card);
     }
     for (const [k, list] of map.entries()) {
-      map.set(k, TaskItem.sortByRank(list));
+      map.set(k, TreeNode.sortByRank(list));
     }
     return map;
   }
 
   get resolvedSuggestions(): ResolvedSuggestion[] {
     const existingMeta = (id: string) => {
+      const proj = this.projectsById.get(id);
+      if (proj) {
+        return {
+          parentId: proj.parentId,
+          title: proj.title || "Untitled project",
+          isNote: false,
+          entityKind: "issue" as const,
+        };
+      }
       const item = this.itemsById.get(id);
       if (item) {
         return {
@@ -688,21 +1135,23 @@ export class AppViewState {
           entityKind: "issue" as const,
         };
       }
+      const agent = this.agentsById.get(id);
+      if (agent) {
+        return {
+          parentId: agent.parentId,
+          title: agent.name,
+          isNote: false,
+          entityKind: "chat" as const,
+        };
+      }
       const note = this.notesById.get(id);
       if (note) {
-        const t3Ref = note.t3Ref;
-        const live = t3Ref ? this.t3ThreadsById.get(t3Ref.threadId) : undefined;
-        const title =
-          (live?.title && live.title !== "New thread" ? live.title : "") ||
-          note.text ||
-          live?.title ||
-          note.url ||
-          "Untitled note";
+        const title = note.title || note.url || "Untitled note";
         return {
           parentId: note.parentId,
           title,
           isNote: true,
-          entityKind: t3Ref ? ("chat" as const) : ("note" as const),
+          entityKind: note.t3Ref ? ("chat" as const) : ("note" as const),
         };
       }
       return undefined;
@@ -755,10 +1204,33 @@ export class AppViewState {
         const dependantCount = (dependants.get(item.id) || []).length;
         const kids = (byParent.get(item.id) || []).filter((k) => !k.isArchivedSelf);
         const visibleKids = this.hidePrivate ? kids.filter((k) => !k.isPrivateSelf) : kids;
-        const attachedNotes = this.notesByParentId.get(item.id) || [];
+        const attachedNotes = this.attachmentNotesByParentId.get(item.id) || [];
         const hasChildren = visibleKids.length > 0 || attachedNotes.length > 0;
         const isCollapsed = this.collapsedIds.has(item.id);
-        const reviewable = !effSettled && isReviewableItem(item.metadata, effFrozen, isBlocked);
+        const hasAssignee =
+          item.nodeKind === "issue" &&
+          (Boolean(item.humanAssignee) || this.getAgentsForNode(item.id).length > 0);
+        const reviewable =
+          !effSettled &&
+          isReviewableNode(
+            {
+              id: item.id,
+              nodeKind: item.nodeKind,
+              status: item.status,
+              frozen: item.isFrozenSelf,
+              frozenUntil: item.frozenUntil || null,
+              frozenSince: item.frozenSince || null,
+              period: item.periodSpec || null,
+              periodDays: item.periodDays || null,
+              nextDue: item.nextDue || null,
+              lastDone: item.lastDone || null,
+              archivedAt: item.archivedAt || null,
+              hasAssignee,
+              metadata: item.metadata,
+            },
+            effFrozen,
+            isBlocked
+          );
         rows.push({
           item,
           depth,
@@ -785,7 +1257,7 @@ export class AppViewState {
   }
 
   /**
-   * Active (non-archived) done/rejected items ready to be sent to the Archive.
+   * Active (non-archived) done/rejected TaskItems ready to be sent to the Archive.
    * Respects `hidePrivate` and avoids archiving a closed parent that still has open descendants.
    */
   get archivableSettledItems(): ArchivableSettledItem[] {
@@ -794,12 +1266,12 @@ export class AppViewState {
     const visited = new Set<string>();
 
     const inspectSubtree = (
-      itemId: string,
+      nodeId: string,
       ancPrivate: boolean
     ): { hasOpen: boolean; count: number } => {
       let hasOpen = false;
       let count = 0;
-      const kids = byParent.get(itemId) || [];
+      const kids = byParent.get(nodeId) || [];
       for (const kid of kids) {
         if (kid.isArchivedSelf) continue;
         const effPrivate = ancPrivate || kid.isPrivateSelf;
@@ -816,21 +1288,21 @@ export class AppViewState {
     };
 
     const walk = (parentId: string, chain: string[], ancPrivate: boolean) => {
-      for (const item of byParent.get(parentId) || []) {
-        if (visited.has(item.id)) continue;
-        visited.add(item.id);
-        if (item.isArchivedSelf) continue;
-        const effPrivate = ancPrivate || item.isPrivateSelf;
+      for (const node of byParent.get(parentId) || []) {
+        if (visited.has(node.id)) continue;
+        visited.add(node.id);
+        if (node.isArchivedSelf) continue;
+        const effPrivate = ancPrivate || node.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
 
-        if (item.isDone || item.isRejected) {
-          const sub = inspectSubtree(item.id, effPrivate);
+        if (node.nodeKind === "issue" && (node.isDone || node.isRejected)) {
+          const sub = inspectSubtree(node.id, effPrivate);
           if (!sub.hasOpen) {
-            results.push({ item, chain, nestedCount: sub.count });
+            results.push({ item: node, chain, nestedCount: sub.count });
             continue;
           }
         }
-        walk(item.id, [...chain, item.title], effPrivate);
+        walk(node.id, [...chain, node.title], effPrivate);
       }
     };
 
@@ -839,36 +1311,34 @@ export class AppViewState {
   }
 
   /**
-   * Archived items rendered under the tree when `showArchive` is enabled.
-   * Root-most archived items are sorted newest-archived first, with nested descendants beneath them.
+   * Archived nodes rendered under the tree when `showArchive` is enabled.
    */
   get archivedTreeRows(): ArchivedTreeRow[] {
     const byParent = this.childrenByParentId;
-    const roots: Array<{ item: TaskItemViewState; chain: string[]; effPrivate: boolean }> = [];
+    const roots: Array<{ item: TreeNodeViewState; chain: string[]; effPrivate: boolean }> = [];
     const visited = new Set<string>();
 
     const findRoots = (parentId: string, chain: string[], ancPrivate: boolean) => {
-      for (const item of byParent.get(parentId) || []) {
-        if (visited.has(item.id)) continue;
-        visited.add(item.id);
-        const effPrivate = ancPrivate || item.isPrivateSelf;
+      for (const node of byParent.get(parentId) || []) {
+        if (visited.has(node.id)) continue;
+        visited.add(node.id);
+        const effPrivate = ancPrivate || node.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
-        if (item.isArchivedSelf) {
-          roots.push({ item, chain, effPrivate });
+        if (node.isArchivedSelf) {
+          roots.push({ item: node, chain, effPrivate });
           continue;
         }
-        findRoots(item.id, [...chain, item.title], effPrivate);
+        findRoots(node.id, [...chain, node.title], effPrivate);
       }
     };
 
     findRoots(TREE_ROOT_ID, [], false);
-    // Also pick up archived items that lived directly in buffer
-    for (const item of byParent.get(BUFFER_ROOT_ID) || []) {
-      if (visited.has(item.id)) continue;
-      visited.add(item.id);
-      if (this.hidePrivate && item.isPrivateSelf) continue;
-      if (item.isArchivedSelf) {
-        roots.push({ item, chain: ["Buffer"], effPrivate: item.isPrivateSelf });
+    for (const node of byParent.get(BUFFER_ROOT_ID) || []) {
+      if (visited.has(node.id)) continue;
+      visited.add(node.id);
+      if (this.hidePrivate && node.isPrivateSelf) continue;
+      if (node.isArchivedSelf) {
+        roots.push({ item: node, chain: ["Buffer"], effPrivate: node.isPrivateSelf });
       }
     }
 
@@ -880,23 +1350,23 @@ export class AppViewState {
 
     const rows: ArchivedTreeRow[] = [];
     const emitSubtree = (
-      item: TaskItemViewState,
+      node: TreeNodeViewState,
       depth: number,
       chain: string[],
       ancPrivate: boolean
     ) => {
       rows.push({
-        item,
+        item: node,
         depth,
         chain,
         isRootArchived: depth === 0,
       });
-      for (const kid of byParent.get(item.id) || []) {
+      for (const kid of byParent.get(node.id) || []) {
         if (visited.has(kid.id)) continue;
         visited.add(kid.id);
         const effPrivate = ancPrivate || kid.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
-        emitSubtree(kid, depth + 1, [...chain, item.title], effPrivate);
+        emitSubtree(kid, depth + 1, [...chain, node.title], effPrivate);
       }
     };
 
@@ -910,10 +1380,10 @@ export class AppViewState {
     return this.visibleTreeRows.filter((r) => r.reviewable);
   }
 
-  get detailItem(): TaskItemViewState | null {
+  get detailItem(): TreeNodeViewState | null {
     if (!this.detailId) return null;
     if (this.hidePrivate && this.isEffectivelyPrivate(this.detailId)) return null;
-    return this.itemsById.get(this.detailId) || null;
+    return this.getTreeNode(this.detailId) || null;
   }
 
   get activeChatContext(): {
@@ -924,37 +1394,23 @@ export class AppViewState {
   } | null {
     const tid = this.activeChatThreadId;
     if (!tid) return null;
-    for (const item of this.itemsById.values()) {
-      if (this.isEffectivelyArchived(item.id)) continue;
-      const ref = item.assigneeT3Ref;
-      if (ref && ref.threadId === tid && isLocalT3Ref(ref, this.t3EnvironmentId)) {
-        return {
-          threadId: tid,
-          fallbackTitle: item.assigneeTitle,
-          url: item.assignee,
-          chain: [...this.getAncestorChain(item.parentId), item.title].filter(Boolean),
-        };
-      }
+    const agent = this.agentsById.get(tid);
+    if (agent) {
+      return {
+        threadId: tid,
+        fallbackTitle: agent.name,
+        url: agent.uri,
+        chain: this.getAncestorChain(agent.parentId),
+      };
     }
     for (const note of this.notesById.values()) {
       const ref = note.t3Ref;
-      if (ref && ref.threadId === tid && isLocalT3Ref(ref, this.t3EnvironmentId)) {
+      if (ref && ref.threadId === tid) {
         return {
           threadId: tid,
           fallbackTitle: note.text,
           url: note.url,
           chain: this.getAncestorChain(note.parentId),
-        };
-      }
-    }
-    for (const item of this.itemsById.values()) {
-      const ref = item.assigneeT3Ref;
-      if (ref && ref.threadId === tid && isLocalT3Ref(ref, this.t3EnvironmentId)) {
-        return {
-          threadId: tid,
-          fallbackTitle: item.assigneeTitle,
-          url: item.assignee,
-          chain: [...this.getAncestorChain(item.parentId), item.title].filter(Boolean),
         };
       }
     }
@@ -970,13 +1426,13 @@ export class AppViewState {
     if (this.linkingDep && this.itemsById.has(this.linkingDep.itemId)) {
       return this.linkingDep.itemId;
     }
-    if (this.reviewMode && this.reviewId && this.itemsById.has(this.reviewId)) {
+    if (this.reviewMode && this.reviewId && this.getTreeNode(this.reviewId)) {
       return this.reviewId;
     }
-    if (this.selectedId && this.itemsById.has(this.selectedId)) {
+    if (this.selectedId && this.getTreeNode(this.selectedId)) {
       return this.selectedId;
     }
-    if (this.detailId && this.itemsById.has(this.detailId)) {
+    if (this.detailId && this.getTreeNode(this.detailId)) {
       return this.detailId;
     }
     return null;

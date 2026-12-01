@@ -18,8 +18,9 @@ import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 
 export interface DragPayload {
-  source: "tree" | "buffer" | "note" | "buffer-note" | "assignee";
+  source: "tree" | "buffer" | "note" | "buffer-note" | "agent" | "human";
   ids: string[];
+  sourceParentId?: string;
   uri?: string;
   title?: string;
 }
@@ -62,8 +63,8 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
   useEffect(() => {
     if (state.editingId) {
-      const item = state.itemsById.get(state.editingId);
-      setInlineDraft(item ? item.title : "");
+      const node = state.getTreeNode(state.editingId);
+      setInlineDraft(node ? node.title : "");
     }
   }, [state.editingId]);
 
@@ -110,7 +111,8 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
     while (curId && !seen.has(curId)) {
       seen.add(curId);
       if (rowIndexById.has(curId)) return curId;
-      curId = state.itemsById.get(curId)?.parentId ?? state.notesById.get(curId)?.parentId;
+      curId =
+        state.getTreeNode(curId)?.parentId ?? state.agentsById.get(curId)?.parentId;
     }
     return null;
   };
@@ -230,7 +232,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
   useEffect(() => {
     triage.linkOverlay.notifyLayoutChanged();
-  }, [rows.length, resolvedSuggestions.length, state.notesById.size, state.activeChatThreadId]);
+  }, [rows.length, resolvedSuggestions.length, state.notesById.size, state.agentsById.size, state.activeChatThreadId]);
 
   const rootMostSelection = (clickedId: string): string[] => {
     if (!state.selectedIds.has(clickedId)) return [clickedId];
@@ -242,13 +244,19 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
   const focusedImpCount = rows.filter(
     (r) =>
-      (r.item.isReady || r.item.isInProgress || r.item.isPeriodicSelf) &&
+      r.item.nodeKind === "issue" &&
+      (r.item.isReady || state.isNodeInProgress(r.item) || r.item.isPeriodicSelf) &&
       !r.item.isDone &&
       !r.item.isRejected &&
       r.item.importance > 0
   ).length;
   const fallbackImpCount = rows.filter(
-    (r) => !r.effFrozen && !r.item.isDone && !r.item.isRejected && r.item.importance > 0
+    (r) =>
+      r.item.nodeKind === "issue" &&
+      !r.effFrozen &&
+      !r.item.isDone &&
+      !r.item.isRejected &&
+      r.item.importance > 0
   ).length;
   const rescaleCount = focusedImpCount > 0 ? focusedImpCount : fallbackImpCount;
   const rescaleLabel = focusedImpCount > 0 ? "focused" : "non-frozen";
@@ -325,7 +333,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         } ${dropState && dropState.id === null ? "drop-empty" : ""}`}
         onDragOver={(e) => {
           const drag = dragRef.current;
-          if (!drag || drag.source === "assignee") return;
+          if (!drag || drag.source === "agent" || drag.source === "human") return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "move";
           setDropState({ id: null, position: "after" });
@@ -336,15 +344,15 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         onDrop={(e) => {
           e.preventDefault();
           if (dragRef.current) {
-            if (dragRef.current.source === "assignee") {
-              // Assignees must be dropped onto a specific issue (or Buffer to unassign)
+            if (dragRef.current.source === "agent" || dragRef.current.source === "human") {
+              // Agents must be dropped onto a Project, Issue, or Buffer
             } else if (dragRef.current.source === "note") {
               for (const nid of dragRef.current.ids) {
                 noteActions.reparentNote(state, nid, TREE_ROOT_ID);
               }
             } else if (dragRef.current.source === "buffer-note") {
               for (const nid of dragRef.current.ids) {
-                noteActions.promoteNoteToTree(state, nid, null, "after");
+                noteActions.moveBufferNoteToTree(state, nid, null, "after");
               }
             } else {
               treeActions.moveItemsToTree(state, dragRef.current.ids, null, "after");
@@ -386,7 +394,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               onOpenContextMenu={setCtxMenu}
             />
             {!r.isCollapsed &&
-              (state.notesByParentId.get(r.item.id) || []).map((note) => (
+              (state.attachmentNotesByParentId.get(r.item.id) || []).map((note) => (
                 <ResourceNoteRow
                   key={`note-${note.id}`}
                   state={state}
@@ -401,7 +409,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           </React.Fragment>
         ))}
 
-        {(state.notesByParentId.get(TREE_ROOT_ID) || []).map((note) => (
+        {(state.attachmentNotesByParentId.get(TREE_ROOT_ID) || []).map((note) => (
           <ResourceNoteRow
             key={`root-note-${note.id}`}
             state={state}
@@ -448,8 +456,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
         {rows.length === 0 && (
           <div className="empty-drop-hint">
-            Tree is empty. Type above to add an item, or drag cards in from the Buffer panel on the
-            right.
+            Tree is empty. Type above or drag items from Buffer.
           </div>
         )}
 

@@ -49,7 +49,8 @@ const DISPATCH_OPTIONS: ReadonlyArray<{
 export const AgentDispatchButton: React.FC<{
   state: AppViewState;
   item: TaskItemViewState;
-}> = observer(({ state, item }) => {
+  agentId: string;
+}> = observer(({ state, item, agentId }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
@@ -158,7 +159,7 @@ export const AgentDispatchButton: React.FC<{
               title="Hide this button without sending a message"
               onClick={() => {
                 setMenuOpen(false);
-                noteActions.dismissAssigneePending(state, item.id);
+                noteActions.dismissAgentPending(state, agentId);
               }}
             >
               <span className="agent-dispatch-menu-title">Dismiss (don't notify)</span>

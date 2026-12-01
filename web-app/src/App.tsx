@@ -151,7 +151,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         if (current.hasChildren && !current.isCollapsed) {
           treeActions.toggleCollapsed(state, current.item.id, true);
         } else {
-          const parent = triage.storage.store.getItem(current.item.parentId);
+          const parent = triage.storage.store.getNode(current.item.parentId);
           if (parent) {
             treeActions.selectSingle(state, parent.id, Boolean(state.detailId));
           }

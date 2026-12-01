@@ -1,9 +1,11 @@
 /**
- * Pure domain helpers for TaskItem metadata, durations, phase scales,
- * float importance + softmax rescaling, container rollup, and reviewability.
+ * Pure domain helpers for TaskItem / Project / Note state, durations,
+ * phase scales, float importance + softmax rescaling, project rollup, and reviewability.
  */
 
 export type ItemMetadata = Record<string, string>;
+export type IssueStatus = "" | "ready" | "in-progress" | "done" | "rejected";
+export type ItemKind = "issue" | "project" | "note";
 
 export interface DurationStep {
   label: string;
@@ -72,44 +74,9 @@ export function dateIsoToClosestStep(dateStr: string, baseIso: string = todayIso
   return bestIdx;
 }
 
-export function isFrozenMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  return meta.frozen === "true" || Boolean(meta["frozen-until"]);
-}
-
-export type IssueStatus = "" | "ready" | "in-progress" | "done" | "rejected";
-
-export function getIssueStatus(meta: ItemMetadata | undefined): IssueStatus {
-  const s = meta?.status;
-  if (s === "ready" || s === "in-progress" || s === "done" || s === "rejected") {
-    return s;
-  }
-  return "";
-}
-
-export function isReadyMeta(meta: ItemMetadata | undefined): boolean {
-  return meta?.status === "ready";
-}
-
-export function isInProgressMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  if (isClosedMeta(meta)) return false;
-  return meta.status === "in-progress" || Boolean(meta.assignee);
-}
-
-export function isRejectedMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  return meta.status === "rejected";
-}
-
-export function isClosedMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  return meta.status === "done" || meta.status === "rejected";
-}
-
 export const SELF_ASSIGNEE_URI = "user:me";
 
-export function isSelfAssigneeUri(uri: string | undefined): boolean {
+export function isSelfAssigneeUri(uri: string | null | undefined): boolean {
   return (uri || "").trim().toLowerCase() === SELF_ASSIGNEE_URI;
 }
 
@@ -128,7 +95,7 @@ export const PERIOD_PRESETS: readonly { value: string; label: string }[] = [
   { value: "1y", label: "Yearly" },
 ];
 
-export function parsePeriodSpec(raw: string | undefined): PeriodSpec | null {
+export function parsePeriodSpec(raw: string | null | undefined): PeriodSpec | null {
   const clean = (raw || "").trim().toLowerCase();
   const m = clean.match(/^(\d+)\s*([dwmy])$/);
   if (!m) return null;
@@ -137,7 +104,7 @@ export function parsePeriodSpec(raw: string | undefined): PeriodSpec | null {
   return { count, unit: m[2] as PeriodSpec["unit"] };
 }
 
-export function normalizePeriodSpec(raw: string | undefined): string {
+export function normalizePeriodSpec(raw: string | null | undefined): string {
   const parsed = parsePeriodSpec(raw);
   return parsed ? `${parsed.count}${parsed.unit}` : "";
 }
@@ -175,11 +142,11 @@ const MONTH_SHORT = [
 export function isoWeekday(dateIso: string): number {
   const d = new Date(dateIso + "T00:00:00Z");
   if (Number.isNaN(d.getTime())) return 1;
-  const js = d.getUTCDay(); // 0=Sun..6=Sat
+  const js = d.getUTCDay();
   return js === 0 ? 7 : js;
 }
 
-export function parsePeriodDays(raw: string | undefined): number[] {
+export function parsePeriodDays(raw: string | null | undefined): number[] {
   if (!raw) return [];
   const set = new Set<number>();
   for (const part of raw.split(",")) {
@@ -206,9 +173,9 @@ export function formatShortHumanDate(dateIso: string): string {
 }
 
 export function formatPeriodSummary(
-  spec: string | undefined,
-  nextDue?: string,
-  periodDaysRaw?: string
+  spec: string | null | undefined,
+  nextDue?: string | null,
+  periodDaysRaw?: string | null
 ): string {
   const parsed = parsePeriodSpec(spec);
   if (!parsed) return "Does not repeat";
@@ -247,9 +214,9 @@ export function formatPeriodSummary(
 
 export function nextPeriodicDueDate(
   period: string,
-  currentNextDue: string | undefined,
+  currentNextDue: string | null | undefined,
   today: string = todayIso(),
-  periodDaysRaw?: string
+  periodDaysRaw?: string | null
 ): string {
   const parsed = parsePeriodSpec(period);
   const cur = (currentNextDue || "").trim();
@@ -263,7 +230,6 @@ export function nextPeriodicDueDate(
       if (laterSameWeek !== undefined) {
         return addDaysIso(laterSameWeek - baseWd, base);
       }
-      // Jump `count` weeks to the first selected weekday of that cycle
       const mondayOfBaseWeek = addDaysIso(-(baseWd - 1), base);
       const targetMonday = addDaysIso(parsed.count * 7, mondayOfBaseWeek);
       return addDaysIso(days[0] - 1, targetMonday);
@@ -272,44 +238,44 @@ export function nextPeriodicDueDate(
   return addPeriodIso(period, base, 1);
 }
 
-export function isPeriodicMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  return Boolean(parsePeriodSpec(meta.period));
+export interface TaskFieldsInput {
+  status: IssueStatus;
+  frozen: boolean;
+  frozenUntil: string | null;
+  frozenSince: string | null;
+  period: string | null;
+  periodDays: string | null;
+  nextDue: string | null;
+  lastDone: string | null;
+  hasAssignee?: boolean;
+  metadata?: ItemMetadata;
 }
 
-export function isPeriodicDueMeta(
-  meta: ItemMetadata | undefined,
+export function isClosedStatus(status: IssueStatus): boolean {
+  return status === "done" || status === "rejected";
+}
+
+export function isFrozenTask(task: Pick<TaskFieldsInput, "frozen" | "frozenUntil">): boolean {
+  return Boolean(task.frozen || task.frozenUntil);
+}
+
+export function isFrozenRipenedTask(
+  task: Pick<TaskFieldsInput, "status" | "frozenUntil">,
   today: string = todayIso()
 ): boolean {
-  if (!meta || !isPeriodicMeta(meta) || isClosedMeta(meta)) return false;
-  const due = meta["next-due"];
-  return Boolean(!due || due <= today);
+  return Boolean(task.frozenUntil && task.frozenUntil <= today && !isClosedStatus(task.status));
 }
 
-export function isFrozenRipenedMeta(meta: ItemMetadata | undefined, today: string = todayIso()): boolean {
-  if (!meta) return false;
-  const until = meta["frozen-until"];
-  return Boolean(until && until <= today && !isClosedMeta(meta));
+export function isPeriodicTask(task: Pick<TaskFieldsInput, "period">): boolean {
+  return Boolean(parsePeriodSpec(task.period));
 }
 
-export function isPrivateMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  return meta.private === "true";
-}
-
-export type ItemKind = "issue" | "project";
-
-export function getItemKind(meta: ItemMetadata | undefined): ItemKind {
-  return meta?.kind === "project" ? "project" : "issue";
-}
-
-export function isProjectMeta(meta: ItemMetadata | undefined): boolean {
-  return meta?.kind === "project";
-}
-
-export function isArchivedMeta(meta: ItemMetadata | undefined): boolean {
-  if (!meta) return false;
-  return meta.archived === "true";
+export function isPeriodicDueTask(
+  task: Pick<TaskFieldsInput, "status" | "period" | "nextDue">,
+  today: string = todayIso()
+): boolean {
+  if (!isPeriodicTask(task) || isClosedStatus(task.status)) return false;
+  return Boolean(!task.nextDue || task.nextDue <= today);
 }
 
 export interface DerivedNodeState {
@@ -319,24 +285,24 @@ export interface DerivedNodeState {
   inProgress: boolean;
   periodic: boolean;
   frozen: boolean;
-  /** Container with >=1 child, zero pending items, and not all frozen (e.g. done/periodic/ready + frozen). */
+  /** Project with >=1 child, zero pending items, and not all frozen. */
   settled: boolean;
-  /** Defined only when a container derives frozen from children (string = earliest until, null = indefinite). */
+  /** Defined only when a Project derives frozen from children (string = earliest until, null = indefinite). */
   derivedFrozenUntil?: string | null;
   derivedFrozenSince?: string;
 }
 
-export interface RollupNodeInput {
+export interface RollupNodeInput extends TaskFieldsInput {
   id: string;
-  metadata: ItemMetadata;
+  nodeKind: ItemKind;
+  archivedAt: string | null;
 }
 
 /**
- * Bottom-up container state derivation:
- * - A container with >=1 child where every child is non-pending (done, active, frozen, or settled):
- *   - if all children are frozen -> container appears frozen
- *   - otherwise (at least one done/active/settled, zero pending) -> container appears settled (light green)
- * Works recursively for nested containers.
+ * Bottom-up Project state derivation:
+ * - A Project with >=1 non-archived child where every child is non-pending:
+ *   - if all children are frozen -> Project appears frozen
+ *   - otherwise (at least one done/ready/in-progress/periodic/settled, zero pending) -> Project appears settled
  */
 export function computeDerivedNodeStates(
   nodesById: ReadonlyMap<string, RollupNodeInput>,
@@ -363,14 +329,16 @@ export function computeDerivedNodeStates(
     }
     visiting.add(id);
 
-    const meta = node.metadata;
-    const ownDone = meta.status === "done";
-    const ownRejected = meta.status === "rejected";
+    const ownDone = node.status === "done";
+    const ownRejected = node.status === "rejected";
     const ownClosed = ownDone || ownRejected;
-    const ownInProgress = !ownClosed && isInProgressMeta(meta);
-    const ownReady = !ownClosed && !ownInProgress && isReadyMeta(meta);
-    const ownPeriodic = !ownClosed && isPeriodicMeta(meta) && !isPeriodicDueMeta(meta, today);
-    const ownFrozen = !ownClosed && isFrozenMeta(meta) && !isFrozenRipenedMeta(meta, today);
+    const ownInProgress =
+      !ownClosed && (node.status === "in-progress" || Boolean(node.hasAssignee));
+    const ownReady = !ownClosed && !ownInProgress && node.status === "ready";
+    const ownPeriodic =
+      !ownClosed && isPeriodicTask(node) && !isPeriodicDueTask(node, today);
+    const ownFrozen =
+      !ownClosed && isFrozenTask(node) && !isFrozenRipenedTask(node, today);
 
     let result: DerivedNodeState = {
       done: ownDone,
@@ -382,10 +350,8 @@ export function computeDerivedNodeStates(
       settled: false,
     };
 
-    if (isProjectMeta(meta)) {
-      const kids = (childrenByParentId.get(id) || []).filter(
-        (k) => !isArchivedMeta(k.metadata)
-      );
+    if (node.nodeKind === "project") {
+      const kids = (childrenByParentId.get(id) || []).filter((k) => !k.archivedAt);
       if (kids.length > 0) {
         const kidResults = kids.map((k) => ({ node: k, state: evalNode(k.id) }));
         const allHandled = kidResults.every(
@@ -409,18 +375,18 @@ export function computeDerivedNodeStates(
             !kr.state.settled
         );
 
-        const frozen = !ownClosed && !ownPeriodic && !ownInProgress && !ownReady && (ownFrozen || allFrozen);
-        const settled = !ownClosed && !frozen && allHandled && !allFrozen;
+        const frozen = allFrozen;
+        const settled = !frozen && allHandled && !allFrozen;
 
-        if (frozen && !ownFrozen) {
+        if (frozen) {
           let earliestUntil: string | null = null;
           let earliestSince: string | undefined;
           for (const kr of kidResults) {
             const childUntil =
-              kr.node.metadata["frozen-until"] ??
+              kr.node.frozenUntil ??
               (kr.state.derivedFrozenUntil !== undefined ? kr.state.derivedFrozenUntil : null);
             const childSince =
-              kr.node.metadata["frozen-since"] ?? kr.state.derivedFrozenSince;
+              kr.node.frozenSince ?? kr.state.derivedFrozenSince;
             if (childUntil) {
               if (earliestUntil === null || childUntil < earliestUntil) {
                 earliestUntil = childUntil;
@@ -441,12 +407,12 @@ export function computeDerivedNodeStates(
           };
         } else {
           result = {
-            done: ownDone,
-            rejected: ownRejected,
-            ready: ownReady,
-            inProgress: ownInProgress,
-            periodic: ownPeriodic,
-            frozen,
+            done: false,
+            rejected: false,
+            ready: false,
+            inProgress: false,
+            periodic: false,
+            frozen: false,
             settled,
           };
         }
@@ -464,17 +430,13 @@ export function computeDerivedNodeStates(
   return memo;
 }
 
-export function parseImportance(meta: ItemMetadata | undefined): number {
-  const raw = meta?.importance;
-  if (!raw) return 0;
-  const n = Number.parseFloat(raw);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.min(10, Math.round(n * 10) / 10);
+export function clampImportance(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(10, Math.round(value * 10) / 10);
 }
 
 export function formatImportance(value: number): string {
-  const clamped = Math.max(0, Math.min(10, Math.round(value * 10) / 10));
-  return clamped.toFixed(1);
+  return clampImportance(value).toFixed(1);
 }
 
 /**
@@ -552,25 +514,25 @@ function formatRemainingDays(daysLeft: number): string {
 }
 
 export function computePeriodPhase(
-  meta: ItemMetadata | undefined,
+  task: TaskFieldsInput,
   scale: PhaseScale = "1m",
   createdAt?: string,
   today: string = todayIso()
 ): PeriodPhaseInfo | null {
-  if (!meta || isClosedMeta(meta)) return null;
+  if (isClosedStatus(task.status)) return null;
 
   const scaleDays = PHASE_SCALE_OPTIONS.find((o) => o.value === scale)?.days ?? null;
 
   const evalTimed = (
     kind: "periodic" | "frozen",
     until: string,
-    sinceMeta: string | undefined,
+    sinceIso: string | null | undefined,
     ripened: boolean,
     periodSpec?: string
   ): PeriodPhaseInfo => {
     const kindLabel =
       kind === "periodic"
-        ? formatPeriodSummary(periodSpec, until, meta["period-days"])
+        ? formatPeriodSummary(periodSpec, until, task.periodDays)
         : "Frozen";
     const endMs = Date.parse(until + "T00:00:00Z");
     const todayMs = Date.parse(today + "T00:00:00Z");
@@ -585,7 +547,7 @@ export function computePeriodPhase(
       };
     }
 
-    let startIso = sinceMeta && /^\d{4}-\d{2}-\d{2}$/.test(sinceMeta) ? sinceMeta : "";
+    let startIso = sinceIso && /^\d{4}-\d{2}-\d{2}$/.test(sinceIso) ? sinceIso : "";
     if (!startIso || startIso >= until) {
       if (kind === "periodic" && periodSpec) {
         startIso = addPeriodIso(periodSpec, until, -1);
@@ -629,15 +591,14 @@ export function computePeriodPhase(
     };
   };
 
-  if (isPeriodicMeta(meta)) {
-    const periodSpec = normalizePeriodSpec(meta.period);
-    const due = meta["next-due"];
-    if (due) {
+  if (isPeriodicTask(task)) {
+    const periodSpec = normalizePeriodSpec(task.period);
+    if (task.nextDue) {
       return evalTimed(
         "periodic",
-        due,
-        meta["last-done"],
-        isPeriodicDueMeta(meta, today),
+        task.nextDue,
+        task.lastDone,
+        isPeriodicDueTask(task, today),
         periodSpec
       );
     }
@@ -651,10 +612,9 @@ export function computePeriodPhase(
     };
   }
 
-  if (isFrozenMeta(meta)) {
-    const until = meta["frozen-until"];
-    if (until) {
-      return evalTimed("frozen", until, meta["frozen-since"], isFrozenRipenedMeta(meta, today));
+  if (isFrozenTask(task)) {
+    if (task.frozenUntil) {
+      return evalTimed("frozen", task.frozenUntil, task.frozenSince, isFrozenRipenedTask(task, today));
     }
     return {
       kind: "frozen",
@@ -669,47 +629,22 @@ export function computePeriodPhase(
   return null;
 }
 
-export function parseDependsOn(meta: ItemMetadata | undefined): string[] {
-  const raw = meta?.["depends-on"];
-  if (!raw) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of raw.split(",")) {
-    const id = part.trim();
-    if (id && !seen.has(id)) {
-      seen.add(id);
-      out.push(id);
-    }
-  }
-  return out;
-}
-
-export function formatDependsOn(ids: string[]): string {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of ids) {
-    const id = raw.trim();
-    if (id && !seen.has(id)) {
-      seen.add(id);
-      out.push(id);
-    }
-  }
-  return out.join(",");
-}
-
-export function isReviewableItem(
-  meta: ItemMetadata | undefined,
+export function isReviewableNode(
+  node: RollupNodeInput,
   effFrozen: boolean,
   isBlocked: boolean = false,
   today: string = todayIso()
 ): boolean {
-  const m = meta || {};
-  if (isProjectMeta(m)) return false;
-  if (isClosedMeta(m)) return false;
-  if (isReadyMeta(m) || isInProgressMeta(m)) return false;
-  if (m["skip-review"] === "true") return false;
+  if (node.nodeKind === "project") return false;
+  if (node.nodeKind === "note") {
+    if (node.metadata?.["skip-review"] === "true") return false;
+    return !effFrozen;
+  }
+  if (isClosedStatus(node.status)) return false;
+  if (node.status === "ready" || node.status === "in-progress" || node.hasAssignee) return false;
+  if (node.metadata?.["skip-review"] === "true") return false;
   if (isBlocked) return false;
-  if (effFrozen && !isFrozenRipenedMeta(m, today)) return false;
-  if (isPeriodicMeta(m) && !isPeriodicDueMeta(m, today)) return false;
+  if (effFrozen && !isFrozenRipenedTask(node, today)) return false;
+  if (isPeriodicTask(node) && !isPeriodicDueTask(node, today)) return false;
   return true;
 }

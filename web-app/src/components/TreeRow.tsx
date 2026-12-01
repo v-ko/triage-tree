@@ -1,11 +1,10 @@
 import React from "react";
 import { observer } from "mobx-react-lite";
-import { AppViewState, VisibleTreeRow } from "../AppViewState";
+import { AgentViewState, AppViewState, VisibleTreeRow } from "../AppViewState";
 import { DropPosition, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
-import { isLocalT3Ref, parseT3ThreadUri, t3ThreadWebUrl } from "../model/Note";
-import { isSelfAssigneeUri } from "../model/TaskItem";
+import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
   DoneIcon,
@@ -70,16 +69,16 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
       hasChildren,
       isCollapsed,
     } = row;
+    const isProject = item.nodeKind === "project";
+    const isNote = item.nodeKind === "note";
     const linking = state.linkingDep;
     const isSel = state.selectedIds.has(item.id);
     const isReviewCurrent = state.reviewMode && state.reviewId === item.id;
     const isEditing = state.editingId === item.id;
     const isLinkingSource = linking?.itemId === item.id;
-    const isLinkingCandidate = Boolean(linking && linking.itemId !== item.id);
+    const isLinkingCandidate = Boolean(linking && linking.itemId !== item.id && !isProject);
     const isAgentDrag =
-      dragRef.current?.source === "assignee" ||
-      (dragRef.current?.source === "note" &&
-        dragRef.current.ids.some((nid) => Boolean(state.notesById.get(nid)?.t3Ref)));
+      dragRef.current?.source === "agent" || dragRef.current?.source === "human";
     const dropClass =
       dropState && dropState.id === item.id
         ? isAgentDrag
@@ -89,29 +88,11 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           : `drop-${dropState.position}`
         : "";
 
+    const nodeAgents = state.getAgentsForNode(item.id);
+    const primaryAgent: AgentViewState | null = !isProject ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
-    const assigneeRef = assigneeIsHuman ? null : item.assigneeT3Ref;
-    const assigneeIsLocalT3 = isLocalT3Ref(assigneeRef, state.t3EnvironmentId);
-    const assigneeLive =
-      assigneeRef && assigneeIsLocalT3
-        ? state.t3ThreadsById.get(assigneeRef.threadId) ?? null
-        : null;
-    const assigneeDisplayState = assigneeLive?.display_state ?? "regular";
-    const assigneeTitle = assigneeIsHuman
-      ? state.selfName || item.assigneeTitle || "Me"
-      : (assigneeLive?.title && assigneeLive.title !== "New thread" ? assigneeLive.title : "") ||
-        item.assigneeTitle ||
-        assigneeLive?.title ||
-        (assigneeRef ? `T3 ${assigneeRef.threadId.slice(0, 8)}` : item.assignee);
-    const assigneeIsActiveChat = Boolean(
-      assigneeRef && assigneeIsLocalT3 && state.activeChatThreadId === assigneeRef.threadId
-    );
-    const assigneeWebUrl =
-      !assigneeIsHuman && item.assignee
-        ? t3ThreadWebUrl(item.assignee, state.t3EnvironmentId)
-        : null;
+    const frozenUntil = item.frozenUntil;
 
-    const frozenUntil = item.metadata["frozen-until"];
     const allBlockers = state
       .getDependsOnIds(item.id)
       .filter((id) => !(state.hidePrivate && state.isEffectivelyPrivate(id)));
@@ -119,11 +100,95 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const depTooltip =
       allBlockers.length > 0
         ? `Blocked by: ${allBlockers
-            .map((id) => state.itemsById.get(id)?.title || id)
+            .map((id) => state.getTreeNode(id)?.title || id)
             .join(", ")}\nClick to pick another blocker`
         : blockerCount > 0
           ? "Blocked by hidden private item\nClick to pick another blocker"
           : "Add blocker (click, then pick an item in the tree)";
+
+    const renderAgentChip = (ag: AgentViewState, inProjectLobby: boolean) => {
+      const isLocalT3 = ag.isLocalT3(state.t3EnvironmentId);
+      const isActiveChat = isLocalT3 && state.activeChatThreadId === ag.id;
+      const webUrl = ag.webUrl(state.t3EnvironmentId);
+
+      return (
+        <div
+          key={ag.id}
+          className="row-assignee-slot"
+          draggable
+          onClick={(e) => e.stopPropagation()}
+          onDragStart={(e) => {
+            e.stopPropagation();
+            dragRef.current = {
+              source: "agent",
+              ids: [ag.id],
+              sourceParentId: item.id,
+              title: ag.name,
+            };
+            e.dataTransfer.effectAllowed = "copyMove";
+            e.dataTransfer.setData("text/plain", ag.id);
+          }}
+          onDragEnd={(e) => {
+            e.stopPropagation();
+            dragRef.current = null;
+            setDropState(null);
+          }}
+        >
+          <AgentChatPill
+            title={ag.name}
+            tooltip={
+              isLocalT3
+                ? `${ag.name}\nClick to open in T3 · right-click to open here or rename · drag to reassign · Ctrl+drag to fork`
+                : `${ag.name}\nDrag to reassign`
+            }
+            displayState={ag.displayState}
+            isLocalT3={isLocalT3}
+            isActiveChat={isActiveChat}
+            isArchived={ag.archived}
+            snoozedUntil={ag.snoozedUntil}
+            connected={state.t3Connected}
+            compact
+            onOpen={(e) => {
+              e.stopPropagation();
+              void noteActions.openInT3(state, ag.t3Ref, webUrl);
+            }}
+            onOpenHere={isLocalT3 ? () => noteActions.openT3Chat(state, ag.id) : undefined}
+            onSelectState={
+              isLocalT3
+                ? (target, opts) =>
+                    void noteActions
+                      .setT3ThreadTargetState(state, ag.id, target, opts)
+                      .catch(() => {})
+                : undefined
+            }
+            onRename={
+              isLocalT3
+                ? async (opts) => {
+                    await noteActions.renameT3Agent(ag.id, opts);
+                  }
+                : undefined
+            }
+          />
+          {!inProjectLobby &&
+            ag.pendingDispatch &&
+            isLocalT3 &&
+            item.nodeKind === "issue" && (
+              <AgentDispatchButton state={state} item={item} agentId={ag.id} />
+            )}
+          <button
+            type="button"
+            className="row-assignee-unassign"
+            title={inProjectLobby ? "Move to Buffer" : "Unassign"}
+            onClick={(e) => {
+              e.stopPropagation();
+              noteActions.unparkAgent(state, ag.id);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      );
+    };
 
     return (
       <div
@@ -140,7 +205,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           isBlocked ? "is-blocked" : "",
           item.isDone ? "is-done" : "",
           item.isRejected ? "is-rejected" : "",
-          item.isProjectSelf ? "is-project" : "",
+          isProject ? "is-project" : "",
+          isNote ? "is-tree-note" : "",
           isFocalBlocker ? "is-dep-blocker" : "",
           isFocalNext ? "is-dep-next" : "",
           isLinkingSource ? "is-linking-source" : "",
@@ -155,6 +221,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           onOpenContextMenu({
             itemId: item.id,
             itemTitle: item.title,
+            isProject,
             x: e.clientX,
             y: e.clientY,
           });
@@ -172,7 +239,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         onDragOver={(e) => {
           const drag = dragRef.current;
           if (!drag) return;
-          if (drag.source === "assignee" && drag.ids.includes(item.id)) return;
+          if (drag.source === "agent" && drag.sourceParentId === item.id) return;
+          if (drag.source === "human" && (drag.ids.includes(item.id) || isProject)) return;
           if (drag.source === "tree") {
             if (
               drag.ids.includes(item.id) ||
@@ -187,25 +255,18 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           const ctrlHeld = Boolean(e.ctrlKey || e.metaKey);
           let wantsFork = false;
           let wantsCopyHuman = false;
-          if (ctrlHeld && drag.source === "assignee" && drag.uri) {
-            if (isSelfAssigneeUri(drag.uri)) {
-              wantsCopyHuman = true;
-            } else {
-              const ref = parseT3ThreadUri(drag.uri);
-              wantsFork = Boolean(ref && isLocalT3Ref(ref, state.t3EnvironmentId));
-            }
-          } else if (ctrlHeld && drag.source === "note" && drag.ids.length === 1) {
-            const draggedNote = state.notesById.get(drag.ids[0]);
-            wantsFork = Boolean(
-              draggedNote?.t3Ref && isLocalT3Ref(draggedNote.t3Ref, state.t3EnvironmentId)
-            );
+          if (ctrlHeld && drag.source === "agent" && drag.ids.length === 1) {
+            const ag = state.agentsById.get(drag.ids[0]);
+            wantsFork = Boolean(ag && ag.isLocalT3(state.t3EnvironmentId));
+          } else if (ctrlHeld && drag.source === "human") {
+            wantsCopyHuman = true;
           }
 
           e.dataTransfer.dropEffect = wantsFork || wantsCopyHuman ? "copy" : "move";
           const rect = e.currentTarget.getBoundingClientRect();
           const relY = (e.clientY - rect.top) / rect.height;
           const pos: DropPosition =
-            drag.source === "note" || drag.source === "assignee"
+            drag.source === "note" || drag.source === "agent" || drag.source === "human"
               ? "into"
               : relY < 0.25
                 ? "before"
@@ -227,17 +288,12 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           const drag = dragRef.current;
           const isFork = Boolean(e.ctrlKey || e.metaKey);
           if (drag && dropState && dropState.id === item.id) {
-            if (drag.source === "assignee" && drag.uri) {
-              if (isFork) {
-                if (isSelfAssigneeUri(drag.uri)) {
-                  noteActions.assignAgentToItem(state, item.id, {
-                    uri: drag.uri,
-                    title: drag.title,
-                  });
-                } else {
-                  const ref = parseT3ThreadUri(drag.uri);
-                  if (ref && isLocalT3Ref(ref, state.t3EnvironmentId)) {
-                    void noteActions.forkAgentToItem(state, ref.threadId, item.id);
+            if (drag.source === "agent") {
+              for (const agId of drag.ids) {
+                if (isFork) {
+                  const ag = state.agentsById.get(agId);
+                  if (ag && ag.isLocalT3(state.t3EnvironmentId)) {
+                    void noteActions.forkAgentToItem(state, ag.id, item.id);
                   } else {
                     noteActions.setStatusBanner(
                       state,
@@ -245,42 +301,25 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                       4000
                     );
                   }
+                } else {
+                  noteActions.moveAgent(state, agId, item.id);
                 }
-              } else {
-                noteActions.assignAgentToItem(state, item.id, {
-                  uri: drag.uri,
-                  title: drag.title,
-                  sourceItemId: drag.ids[0],
-                });
+              }
+            } else if (drag.source === "human") {
+              if (!isProject) {
+                noteActions.assignSelfToItem(
+                  state,
+                  item.id,
+                  isFork ? undefined : drag.ids[0]
+                );
               }
             } else if (drag.source === "note") {
               for (const nid of drag.ids) {
-                const draggedNote = state.notesById.get(nid);
-                if (draggedNote?.t3Ref) {
-                  if (isFork) {
-                    if (isLocalT3Ref(draggedNote.t3Ref, state.t3EnvironmentId)) {
-                      void noteActions.forkAgentToItem(state, draggedNote.t3Ref.threadId, item.id);
-                    } else {
-                      noteActions.setStatusBanner(
-                        state,
-                        { kind: "error", message: "Only local T3 threads can be forked." },
-                        4000
-                      );
-                    }
-                  } else {
-                    noteActions.assignAgentToItem(state, item.id, {
-                      uri: draggedNote.url,
-                      title: draggedNote.text,
-                      sourceNoteId: draggedNote.id,
-                    });
-                  }
-                } else {
-                  noteActions.reparentNote(state, nid, item.id);
-                }
+                noteActions.reparentNote(state, nid, item.id);
               }
             } else if (drag.source === "buffer-note") {
               for (const nid of drag.ids) {
-                noteActions.promoteNoteToTree(state, nid, item.id, dropState.position);
+                noteActions.moveBufferNoteToTree(state, nid, item.id, dropState.position);
               }
             } else {
               treeActions.moveItemsToTree(state, drag.ids, item.id, dropState.position);
@@ -358,8 +397,10 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           onClick={(e) => {
             if (isEditing) return;
             if (linking) {
-              e.stopPropagation();
-              treeActions.applyLinkingDep(state, item.id, e.shiftKey);
+              if (!isProject) {
+                e.stopPropagation();
+                treeActions.applyLinkingDep(state, item.id, e.shiftKey);
+              }
               return;
             }
             if (e.shiftKey && state.rangeAnchorId && !state.reviewMode) {
@@ -388,7 +429,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               {isCollapsed ? "▸" : "▾"}
             </span>
 
-            {item.isProjectSelf && !isEditing && (
+            {isProject && !isEditing && (
               <span className="project-icon" title="Project" aria-label="Project">
                 <ProjectIcon />
               </span>
@@ -399,7 +440,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 className="inline-input"
                 autoFocus
                 value={inlineDraft}
-                placeholder="Item title…"
+                placeholder={isProject ? "Project title…" : "Item title…"}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setInlineDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -437,121 +478,133 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               </span>
             )}
 
-            {!isReviewCurrent && item.notes.trim() && (
-              <span className="note-hint" title={item.notes}>
+            {!isReviewCurrent && item.description.trim() && (
+              <span className="note-hint" title={item.description}>
                 ≡
               </span>
             )}
 
-            <div className="row-status-controls">
-              {row.reviewable && (
-                <span
-                  className="untriaged-badge"
-                  title="Untriaged (pending review)"
-                  aria-label="Untriaged"
+            {!isProject && (
+              <div className="row-status-controls">
+                {row.reviewable && (
+                  <span
+                    className="untriaged-badge"
+                    title="Untriaged (pending review)"
+                    aria-label="Untriaged"
+                  >
+                    <span className="untriaged-dot" />
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  data-dep-badge="true"
+                  className={[
+                    "dep-toggle",
+                    blockerCount > 0 ? "has-blockers" : "",
+                    isLinkingSource ? "linking-active" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  title={depTooltip}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (linking && linking.itemId === item.id) {
+                      treeActions.cancelLinkingDep(state);
+                      return;
+                    }
+                    if (linking) {
+                      treeActions.applyLinkingDep(state, item.id, e.shiftKey);
+                      return;
+                    }
+                    treeActions.startLinkingDep(state, item.id, "depends-on");
+                  }}
                 >
-                  <span className="untriaged-dot" />
-                </span>
-              )}
+                  <BlockedIcon />
+                </button>
 
-              <button
-                type="button"
-                data-dep-badge="true"
-                className={[
-                  "dep-toggle",
-                  blockerCount > 0 ? "has-blockers" : "",
-                  isLinkingSource ? "linking-active" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                title={depTooltip}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (linking && linking.itemId === item.id) {
-                    treeActions.cancelLinkingDep(state);
-                    return;
+                <button
+                  type="button"
+                  className={`ready-toggle ${item.isReady ? "active" : ""}`}
+                  title={item.isReady ? "Ready (click to clear)" : "Mark ready"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.toggleReadyItem(state, item.id);
+                  }}
+                >
+                  <ReadyIcon />
+                </button>
+
+                {item.isInProgressExplicit && !primaryAgent && !assigneeIsHuman && (
+                  <span className="in-progress-badge" title="In progress" aria-label="In progress">
+                    <InProgressIcon />
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""} ${
+                    item.isFrozenRipened ? "ripened" : ""
+                  }`}
+                  title={
+                    item.isFrozenSelf
+                      ? frozenUntil
+                        ? `Frozen until ${frozenUntil} (click to unfreeze)`
+                        : "Frozen / Backlog (click to unfreeze)"
+                      : "Freeze / Backlog"
                   }
-                  if (linking) {
-                    treeActions.applyLinkingDep(state, item.id, e.shiftKey);
-                    return;
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.toggleFreezeItem(state, item.id);
+                  }}
+                >
+                  <SnowflakeIcon />
+                  {item.isFrozenSelf && frozenUntil && <span>{frozenUntil}</span>}
+                </button>
+
+                <button
+                  type="button"
+                  className={`done-toggle ${item.isDone ? "active" : ""}`}
+                  title={
+                    item.isPeriodicSelf
+                      ? "Complete current cycle and schedule next"
+                      : item.isDone
+                        ? "Done (click to reopen)"
+                        : "Mark done"
                   }
-                  treeActions.startLinkingDep(state, item.id, "depends-on");
-                }}
-              >
-                <BlockedIcon />
-              </button>
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.toggleDoneItem(state, item.id);
+                  }}
+                >
+                  <DoneIcon />
+                </button>
 
-              <button
-                type="button"
-                className={`ready-toggle ${item.isReady ? "active" : ""}`}
-                title={item.isReady ? "Ready (click to clear)" : "Mark ready"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  treeActions.toggleReadyItem(state, item.id);
-                }}
-              >
-                <ReadyIcon />
-              </button>
+                <button
+                  type="button"
+                  className={`reject-toggle ${item.isRejected ? "active" : ""}`}
+                  title={item.isRejected ? "Rejected (click to clear)" : "Mark rejected"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.toggleRejectItem(state, item.id);
+                  }}
+                >
+                  <RejectIcon />
+                </button>
+              </div>
+            )}
 
-              {item.isInProgressExplicit && !item.assignee && (
-                <span className="in-progress-badge" title="In progress" aria-label="In progress">
-                  <InProgressIcon />
-                </span>
-              )}
+            {/* Project lobby: 0..N agents parked directly on the Project row */}
+            {isProject && nodeAgents.length > 0 && (
+              <div className="project-lobby-agents">
+                {nodeAgents.map((ag) => renderAgentChip(ag, true))}
+              </div>
+            )}
 
-              <button
-                type="button"
-                className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""} ${
-                  item.isFrozenRipened ? "ripened" : ""
-                }`}
-                title={
-                  item.isFrozenSelf
-                    ? frozenUntil
-                      ? `Frozen until ${frozenUntil} (click to unfreeze)`
-                      : "Frozen / Backlog (click to unfreeze)"
-                    : "Freeze / Backlog"
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  treeActions.toggleFreezeItem(state, item.id);
-                }}
-              >
-                <SnowflakeIcon />
-                {item.isFrozenSelf && frozenUntil && <span>{frozenUntil}</span>}
-              </button>
+            {/* TaskItem single assignee: T3 Agent or human self */}
+            {!isProject && primaryAgent && renderAgentChip(primaryAgent, false)}
 
-              <button
-                type="button"
-                className={`done-toggle ${item.isDone ? "active" : ""}`}
-                title={
-                  item.isPeriodicSelf
-                    ? "Complete current cycle and schedule next"
-                    : item.isDone
-                      ? "Done (click to reopen)"
-                      : "Mark done"
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  treeActions.toggleDoneItem(state, item.id);
-                }}
-              >
-                <DoneIcon />
-              </button>
-
-              <button
-                type="button"
-                className={`reject-toggle ${item.isRejected ? "active" : ""}`}
-                title={item.isRejected ? "Rejected (click to clear)" : "Mark rejected"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  treeActions.toggleRejectItem(state, item.id);
-                }}
-              >
-                <RejectIcon />
-              </button>
-            </div>
-
-            {item.assignee && (
+            {!isProject && !primaryAgent && assigneeIsHuman && (
               <div
                 className="row-assignee-slot"
                 draggable
@@ -559,13 +612,13 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 onDragStart={(e) => {
                   e.stopPropagation();
                   dragRef.current = {
-                    source: "assignee",
+                    source: "human",
                     ids: [item.id],
-                    uri: item.assignee,
-                    title: assigneeTitle,
+                    uri: SELF_ASSIGNEE_URI,
+                    title: state.selfName || "Me",
                   };
                   e.dataTransfer.effectAllowed = "copyMove";
-                  e.dataTransfer.setData("text/plain", item.assignee);
+                  e.dataTransfer.setData("text/plain", SELF_ASSIGNEE_URI);
                 }}
                 onDragEnd={(e) => {
                   e.stopPropagation();
@@ -574,56 +627,19 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 }}
               >
                 <AgentChatPill
-                  title={assigneeTitle}
-                  tooltip={
-                    assigneeIsHuman
-                      ? `${assigneeTitle}\nDrag to move · Ctrl+drag to copy · right-click to rename`
-                      : assigneeRef && assigneeIsLocalT3
-                        ? `${assigneeTitle}\nClick to open in T3 · right-click to open here or rename · drag to reassign · Ctrl+drag to fork`
-                        : `${assigneeTitle}\nDrag to reassign`
-                  }
-                  displayState={assigneeDisplayState}
-                  isLocalT3={assigneeIsLocalT3}
-                  isHuman={assigneeIsHuman}
-                  isActiveChat={assigneeIsActiveChat}
-                  isArchived={Boolean(assigneeLive?.archived)}
-                  snoozedUntil={assigneeLive?.snoozed_until ?? null}
+                  title={state.selfName || "Me"}
+                  tooltip={`${state.selfName || "Me"}\nDrag to move · Ctrl+drag to copy · right-click to rename`}
+                  displayState="regular"
+                  isLocalT3={false}
+                  isHuman
+                  isActiveChat={false}
                   connected={state.t3Connected}
                   compact
-                  onOpen={(e) => {
-                    e.stopPropagation();
-                    if (assigneeRef) {
-                      void noteActions.openInT3(state, assigneeRef, assigneeWebUrl);
-                    }
+                  onOpen={(e) => e.stopPropagation()}
+                  onRename={(opts) => {
+                    if (opts.title) noteActions.setSelfName(state, opts.title);
                   }}
-                  onOpenHere={
-                    assigneeRef && assigneeIsLocalT3
-                      ? () => noteActions.openT3Chat(state, assigneeRef.threadId)
-                      : undefined
-                  }
-                  onSelectState={
-                    assigneeRef && assigneeIsLocalT3
-                      ? (target, opts) =>
-                          void noteActions
-                            .setT3ThreadTargetState(state, assigneeRef.threadId, target, opts)
-                            .catch(() => {})
-                      : undefined
-                  }
-                  onRename={
-                    assigneeIsHuman
-                      ? (opts) => {
-                          if (opts.title) noteActions.setSelfName(state, opts.title);
-                        }
-                      : assigneeRef && assigneeIsLocalT3
-                        ? async (opts) => {
-                            await noteActions.renameT3Agent(assigneeRef.threadId, opts);
-                          }
-                        : undefined
-                  }
                 />
-                {item.isAssigneePending && assigneeRef && assigneeIsLocalT3 && (
-                  <AgentDispatchButton state={state} item={item} />
-                )}
                 <button
                   type="button"
                   className="row-assignee-unassign"
@@ -639,13 +655,18 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             )}
           </div>
 
-          {isReviewCurrent && item.notes.trim() && (
-            <div className="review-notes">{item.notes}</div>
+          {isReviewCurrent && item.description.trim() && (
+            <div className="review-notes">{item.description}</div>
           )}
         </div>
 
         <PhaseCell state={state} row={row} linking={Boolean(linking)} />
-        <ImportanceCell state={state} itemId={item.id} importance={item.importance} />
+        <ImportanceCell
+          state={state}
+          itemId={item.id}
+          importance={item.importance}
+          disabled={isProject}
+        />
       </div>
     );
   }

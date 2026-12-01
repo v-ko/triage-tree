@@ -35,7 +35,7 @@ export const ArchiveSection: React.FC<{
       (r) =>
         r.item.title.toLowerCase().includes(q) ||
         r.chain.some((c) => c.toLowerCase().includes(q)) ||
-        r.item.notes.toLowerCase().includes(q)
+        r.item.description.toLowerCase().includes(q)
     );
   }, [allRows, query]);
 
@@ -138,9 +138,9 @@ export const ArchiveSection: React.FC<{
 
                   <div className="spacer" />
 
-                  {item.assigneeTitle && (
-                    <span className="archive-row-assignee" title={`Assigned to ${item.assigneeTitle}`}>
-                      {item.assigneeTitle}
+                  {item.lastAssigneeName && (
+                    <span className="archive-row-assignee" title={`Assigned to ${item.lastAssigneeName}`}>
+                      {item.lastAssigneeName}
                     </span>
                   )}
 

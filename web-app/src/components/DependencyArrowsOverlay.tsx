@@ -105,7 +105,7 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
         const hasBoth = blockerIds.length > 0 && dependantIds.length > 0;
         const focalInY = clamp(rawFocalY + (hasBoth ? -5 : 0), paneTop + 4, paneBottom - 4);
         const focalOutY = clamp(rawFocalY + (hasBoth ? 8 : 0), paneTop + 4, paneBottom - 4);
-        const focalTitle = state.itemsById.get(focalId)?.title || "";
+        const focalTitle = state.getTreeNode(focalId)?.title || "";
 
         const defs = svgEl("defs");
         const clip = svgEl("clipPath", { id: "dep-gutter-clip" });

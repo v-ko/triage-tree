@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { observer } from "mobx-react-lite";
-import { AppViewState } from "../AppViewState";
+import { AgentViewState, AppViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
-import { isLocalT3Ref, t3ThreadWebUrl } from "../model/Note";
-import { BUFFER_ROOT_ID, getIssueStatus, type IssueStatus } from "../model/TaskItem";
+import { BUFFER_ROOT_ID, type IssueStatus, type ItemKind } from "../model/TaskItem";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
@@ -27,30 +26,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const item = state.detailItem;
   if (!item) return null;
 
-  const extraMeta = Object.entries(item.metadata).filter(
-    ([k]) =>
-      k !== "frozen" &&
-      k !== "frozen-until" &&
-      k !== "frozen-since" &&
-      k !== "active" &&
-      k !== "active-until" &&
-      k !== "active-since" &&
-      k !== "period" &&
-      k !== "period-days" &&
-      k !== "next-due" &&
-      k !== "last-done" &&
-      k !== "importance" &&
-      k !== "kind" &&
-      k !== "t3-project-id" &&
-      k !== "status" &&
-      k !== "private" &&
-      k !== "archived" &&
-      k !== "archived-at" &&
-      k !== "depends-on" &&
-      k !== "assignee" &&
-      k !== "assignee-title" &&
-      k !== "assignee-pending"
-  );
+  const isProject = item.nodeKind === "project";
+  const isNote = item.nodeKind === "note";
+  const isIssue = item.nodeKind === "issue";
+
+  const extraMeta = Object.entries(item.metadata);
 
   const isVisibleDep = (id: string) => !(state.hidePrivate && state.isEffectivelyPrivate(id));
   const blockerIds = state.getDependsOnIds(item.id).filter(isVisibleDep);
@@ -83,30 +63,71 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     setAttachTitle("");
   };
 
-  const attachedNotes = state.notesByParentId.get(item.id) || [];
-  const assigneeIsHuman = item.isAssigneeSelf;
-  const assigneeRef = assigneeIsHuman ? null : item.assigneeT3Ref;
-  const assigneeIsLocalT3 = isLocalT3Ref(assigneeRef, state.t3EnvironmentId);
-  const assigneeLive =
-    assigneeRef && assigneeIsLocalT3
-      ? state.t3ThreadsById.get(assigneeRef.threadId) ?? null
-      : null;
-  const assigneeDisplayState = assigneeLive?.display_state ?? "regular";
-  const assigneeTitle = assigneeIsHuman
-    ? state.selfName || item.assigneeTitle || "Me"
-    : (assigneeLive?.title && assigneeLive.title !== "New thread" ? assigneeLive.title : "") ||
-      item.assigneeTitle ||
-      assigneeLive?.title ||
-      (assigneeRef ? `T3 ${assigneeRef.threadId.slice(0, 8)}` : item.assignee);
-  const assigneeWebUrl =
-    !assigneeIsHuman && item.assignee
-      ? t3ThreadWebUrl(item.assignee, state.t3EnvironmentId)
-      : null;
+  const attachedNotes = state.attachmentNotesByParentId.get(item.id) || [];
+  const nodeAgents = state.getAgentsForNode(item.id);
+  const primaryAgent = isIssue ? (nodeAgents[0] ?? null) : null;
+
+  const renderAgentRow = (ag: AgentViewState, showDispatch: boolean) => {
+    const isLocalT3 = ag.isLocalT3(state.t3EnvironmentId);
+    const webUrl = ag.webUrl(state.t3EnvironmentId);
+    return (
+      <div key={ag.id} style={{ marginTop: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <AgentChatPill
+            title={ag.name}
+            tooltip={ag.uri}
+            displayState={ag.displayState}
+            isLocalT3={isLocalT3}
+            isActiveChat={isLocalT3 && state.activeChatThreadId === ag.id}
+            isArchived={ag.archived}
+            snoozedUntil={ag.snoozedUntil}
+            connected={state.t3Connected}
+            fillWidth
+            onOpen={(e) => {
+              e.stopPropagation();
+              void noteActions.openInT3(state, ag.t3Ref, webUrl);
+            }}
+            onOpenHere={isLocalT3 ? () => noteActions.openT3Chat(state, ag.id) : undefined}
+            onSelectState={
+              isLocalT3
+                ? (target, opts) =>
+                    void noteActions
+                      .setT3ThreadTargetState(state, ag.id, target, opts)
+                      .catch(() => {})
+                : undefined
+            }
+            onRename={
+              isLocalT3
+                ? async (opts) => {
+                    await noteActions.renameT3Agent(ag.id, opts);
+                  }
+                : undefined
+            }
+          />
+          <button
+            type="button"
+            className="detail-chip"
+            title={isProject ? "Move to Buffer" : "Unassign"}
+            onClick={() => noteActions.unparkAgent(state, ag.id)}
+          >
+            ×
+          </button>
+        </div>
+        {showDispatch && ag.pendingDispatch && isLocalT3 && item.nodeKind === "issue" && (
+          <div style={{ marginTop: 6 }}>
+            <AgentDispatchButton state={state} item={item} agentId={ag.id} />
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <aside className="detail-pane" aria-label="Item properties">
       <div className="detail-header">
-        <span className="detail-header-title">Item</span>
+        <span className="detail-header-title">
+          {isProject ? "Project" : isNote ? "Note" : "Issue"}
+        </span>
         <div className="spacer" />
         <button
           className="panel-close-btn"
@@ -128,7 +149,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             className="detail-title-input"
             type="text"
             value={item.title}
-            placeholder="Item title…"
+            placeholder={isProject ? "Project title…" : "Item title…"}
             onChange={(e) => treeActions.renameItem(state, item.id, e.target.value)}
           />
         </div>
@@ -140,232 +161,217 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           <textarea
             id="detailNotes"
             className="detail-notes"
-            value={item.notes}
+            value={item.description}
             placeholder="Notes, links, context…"
-            onChange={(e) => treeActions.updateNotes(state, item.id, e.target.value)}
+            onChange={(e) => treeActions.updateDescription(state, item.id, e.target.value)}
           />
         </div>
 
-        <div>
-          <span className="detail-label">Assignee</span>
-          {item.assignee ? (
-            <>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
-              <AgentChatPill
-                title={assigneeTitle}
-                tooltip={
-                  assigneeIsHuman
-                    ? `${assigneeTitle} — right-click to rename`
-                    : item.assignee
-                }
-                displayState={assigneeDisplayState}
-                isLocalT3={assigneeIsLocalT3}
-                isHuman={assigneeIsHuman}
-                isActiveChat={Boolean(
-                  assigneeRef &&
-                    assigneeIsLocalT3 &&
-                    state.activeChatThreadId === assigneeRef.threadId
-                )}
-                isArchived={Boolean(assigneeLive?.archived)}
-                snoozedUntil={assigneeLive?.snoozed_until ?? null}
-                connected={state.t3Connected}
-                fillWidth
-                onOpen={(e) => {
-                  e.stopPropagation();
-                  if (assigneeRef) {
-                    void noteActions.openInT3(state, assigneeRef, assigneeWebUrl);
-                  }
-                }}
-                onOpenHere={
-                  assigneeRef && assigneeIsLocalT3
-                    ? () => noteActions.openT3Chat(state, assigneeRef.threadId)
-                    : undefined
-                }
-                onSelectState={
-                  assigneeRef && assigneeIsLocalT3
-                    ? (target, opts) =>
-                        void noteActions
-                          .setT3ThreadTargetState(state, assigneeRef.threadId, target, opts)
-                          .catch(() => {})
-                    : undefined
-                }
-                onRename={
-                  assigneeIsHuman
-                    ? (opts) => {
-                        if (opts.title) noteActions.setSelfName(state, opts.title);
-                      }
-                    : assigneeRef && assigneeIsLocalT3
-                      ? async (opts) => {
-                          await noteActions.renameT3Agent(assigneeRef.threadId, opts);
-                        }
-                      : undefined
-                }
-              />
-              <button
-                type="button"
-                className="detail-chip"
-                title="Unassign"
-                onClick={() => noteActions.unassignItem(state, item.id, false)}
-              >
-                ×
-              </button>
-            </div>
-            {item.isAssigneePending && assigneeRef && assigneeIsLocalT3 && (
-              <div style={{ marginTop: 6 }}>
-                <AgentDispatchButton state={state} item={item} />
+        {/* Project Lobby Agents (0..N) */}
+        {isProject && (
+          <div>
+            <span className="detail-label">Lobby Agents ({nodeAgents.length})</span>
+            {nodeAgents.length > 0 ? (
+              nodeAgents.map((ag) => renderAgentRow(ag, false))
+            ) : (
+              <div style={{ fontSize: 12, color: "var(--text-faded)", marginTop: 4 }}>
+                No agents parked in this project lobby. Drag agents here or archive an issue inside
+                this project to park its agent here.
               </div>
             )}
-          </>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-              <span style={{ fontSize: 12, color: "var(--text-faded)" }}>Unassigned</span>
-              <button
-                type="button"
-                className="detail-chip"
-                onClick={() => noteActions.assignSelfToItem(state, item.id)}
-              >
-                Assign to {state.selfName}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="detail-importance-row">
-          <span className="detail-label">Importance</span>
-          <input
-            type="range"
-            className="detail-importance-slider"
-            min={0}
-            max={10}
-            step={0.1}
-            value={item.importance}
-            onChange={(e) => treeActions.setImportance(state, item.id, Number(e.target.value))}
-          />
-          <span className="detail-importance-val">
-            {item.importance > 0 ? item.importance.toFixed(1) : "—"}
-          </span>
-        </div>
-
-        <PeriodicControl
-          period={item.periodSpec}
-          periodDays={item.periodDays}
-          nextDue={item.nextDue}
-          lastDone={item.lastDone}
-          isDue={item.isPeriodicDue}
-          onCommit={(period, nextDue, periodDays) =>
-            treeActions.setPeriodicState(state, item.id, period, nextDue, periodDays)
-          }
-          onCompleteOccurrence={() => treeActions.completePeriodicOccurrence(state, item.id)}
-        />
-
-        <DurationControl
-          kind="freeze"
-          label="Freeze"
-          enabled={item.isFrozenSelf}
-          until={item.metadata["frozen-until"] || ""}
-          allowIndefinite={true}
-          onCommit={(enabled, until) =>
-            treeActions.setFreezeState(state, item.id, enabled, until)
-          }
-        />
-
-        {/* Dependencies: Blocked by (red incoming) & Unlocks / Next steps (green outgoing) */}
-        <div className="detail-deps-card">
-          <div className="detail-deps-section">
-            <div className="detail-deps-head">
-              <span className="detail-deps-title blocker">
-                Depends on ({blockerIds.length})
-              </span>
-              <button
-                type="button"
-                className={`detail-chip ${
-                  state.linkingDep?.itemId === item.id && state.linkingDep.mode === "depends-on"
-                    ? "active-red"
-                    : ""
-                }`}
-                onClick={() => {
-                  if (
-                    state.linkingDep?.itemId === item.id &&
-                    state.linkingDep.mode === "depends-on"
-                  ) {
-                    treeActions.cancelLinkingDep(state);
-                  } else {
-                    treeActions.startLinkingDep(state, item.id, "depends-on");
-                  }
-                }}
-              >
-                Pick in tree
-              </button>
-            </div>
-            {blockerIds.length > 0 && (
-              <div className="dep-chip-list">
-                {blockerIds.map((depId) => {
-                  const dep = state.itemsById.get(depId);
-                  if (!dep) return null;
-                  return (
-                    <div
-                      key={depId}
-                      className={`dep-chip blocker ${dep.isDone ? "done" : ""}`}
-                      onMouseEnter={() => treeActions.setHoveredDepId(state, depId)}
-                      onMouseLeave={() => treeActions.setHoveredDepId(state, null)}
-                    >
-                      <button
-                        type="button"
-                        className="dep-chip-jump"
-                        title="Jump to item"
-                        onClick={() => treeActions.jumpToItem(state, depId)}
-                      >
-                        <span className="dep-chip-arrow">←</span>
-                        <span className="dep-chip-title">{dep.title}</span>
-                        {dep.parentId === BUFFER_ROOT_ID && (
-                          <span className="dep-chip-tag">buffer</span>
-                        )}
-                        {dep.isDone && <span className="dep-chip-tag">done</span>}
-                      </button>
-                      <button
-                        type="button"
-                        className="dep-chip-del"
-                        title="Remove dependency"
-                        onClick={() => treeActions.removeDependency(state, item.id, depId)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <div className="dep-search-wrap">
-              <input
-                type="text"
-                className="dep-search-input"
-                value={blockerQuery}
-                placeholder="Search item this depends on…"
-                onChange={(e) => setBlockerQuery(e.target.value)}
-              />
-              {blockerCandidates.length > 0 && (
-                <div className="dep-search-results">
-                  {blockerCandidates.map((cand) => (
-                    <button
-                      key={cand.id}
-                      type="button"
-                      className="dep-search-option"
-                      onClick={() => {
-                        treeActions.addDependency(state, item.id, cand.id);
-                        setBlockerQuery("");
-                      }}
-                    >
-                      <span>{cand.title}</span>
-                      {cand.parentId === BUFFER_ROOT_ID && (
-                        <span className="dep-chip-tag">buffer</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
-        </div>
+        )}
+
+        {/* Issue / Note Assignee */}
+        {!isProject && (
+          <div>
+            <span className="detail-label">Assignee</span>
+            {primaryAgent ? (
+              renderAgentRow(primaryAgent, true)
+            ) : item.isAssigneeSelf ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+                <AgentChatPill
+                  title={state.selfName || "Me"}
+                  tooltip={`${state.selfName || "Me"} — right-click to rename`}
+                  displayState="regular"
+                  isLocalT3={false}
+                  isHuman
+                  isActiveChat={false}
+                  connected={state.t3Connected}
+                  fillWidth
+                  onOpen={(e) => e.stopPropagation()}
+                  onRename={(opts) => {
+                    if (opts.title) noteActions.setSelfName(state, opts.title);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="detail-chip"
+                  title="Unassign"
+                  onClick={() => noteActions.unassignItem(state, item.id, false)}
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+                <span style={{ fontSize: 12, color: "var(--text-faded)" }}>
+                  {item.isArchivedSelf && item.lastAssigneeName
+                    ? `Previously: ${item.lastAssigneeName}`
+                    : "Unassigned"}
+                </span>
+                <button
+                  type="button"
+                  className="detail-chip"
+                  onClick={() => noteActions.assignSelfToItem(state, item.id)}
+                >
+                  Assign to {state.selfName}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!isProject && (
+          <>
+            <div className="detail-importance-row">
+              <span className="detail-label">Importance</span>
+              <input
+                type="range"
+                className="detail-importance-slider"
+                min={0}
+                max={10}
+                step={0.1}
+                value={item.importance}
+                onChange={(e) => treeActions.setImportance(state, item.id, Number(e.target.value))}
+              />
+              <span className="detail-importance-val">
+                {item.importance > 0 ? item.importance.toFixed(1) : "—"}
+              </span>
+            </div>
+
+            <PeriodicControl
+              period={item.periodSpec}
+              periodDays={item.periodDays}
+              nextDue={item.nextDue}
+              lastDone={item.lastDone}
+              isDue={item.isPeriodicDue}
+              onCommit={(period, nextDue, periodDays) =>
+                treeActions.setPeriodicState(state, item.id, period, nextDue, periodDays)
+              }
+              onCompleteOccurrence={() => treeActions.completePeriodicOccurrence(state, item.id)}
+            />
+
+            <DurationControl
+              kind="freeze"
+              label="Freeze"
+              enabled={item.isFrozenSelf}
+              until={item.frozenUntil}
+              allowIndefinite={true}
+              onCommit={(enabled, until) =>
+                treeActions.setFreezeState(state, item.id, enabled, until)
+              }
+            />
+
+            {/* Dependencies */}
+            <div className="detail-deps-card">
+              <div className="detail-deps-section">
+                <div className="detail-deps-head">
+                  <span className="detail-deps-title blocker">
+                    Depends on ({blockerIds.length})
+                  </span>
+                  <button
+                    type="button"
+                    className={`detail-chip ${
+                      state.linkingDep?.itemId === item.id && state.linkingDep.mode === "depends-on"
+                        ? "active-red"
+                        : ""
+                    }`}
+                    onClick={() => {
+                      if (
+                        state.linkingDep?.itemId === item.id &&
+                        state.linkingDep.mode === "depends-on"
+                      ) {
+                        treeActions.cancelLinkingDep(state);
+                      } else {
+                        treeActions.startLinkingDep(state, item.id, "depends-on");
+                      }
+                    }}
+                  >
+                    Pick in tree
+                  </button>
+                </div>
+                {blockerIds.length > 0 && (
+                  <div className="dep-chip-list">
+                    {blockerIds.map((depId) => {
+                      const dep = state.itemsById.get(depId);
+                      if (!dep) return null;
+                      return (
+                        <div
+                          key={depId}
+                          className={`dep-chip blocker ${dep.isDone ? "done" : ""}`}
+                          onMouseEnter={() => treeActions.setHoveredDepId(state, depId)}
+                          onMouseLeave={() => treeActions.setHoveredDepId(state, null)}
+                        >
+                          <button
+                            type="button"
+                            className="dep-chip-jump"
+                            title="Jump to item"
+                            onClick={() => treeActions.jumpToItem(state, depId)}
+                          >
+                            <span className="dep-chip-arrow">←</span>
+                            <span className="dep-chip-title">{dep.title}</span>
+                            {dep.parentId === BUFFER_ROOT_ID && (
+                              <span className="dep-chip-tag">buffer</span>
+                            )}
+                            {dep.isDone && <span className="dep-chip-tag">done</span>}
+                          </button>
+                          <button
+                            type="button"
+                            className="dep-chip-del"
+                            title="Remove dependency"
+                            onClick={() => treeActions.removeDependency(state, item.id, depId)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="dep-search-wrap">
+                  <input
+                    type="text"
+                    className="dep-search-input"
+                    value={blockerQuery}
+                    placeholder="Search item this depends on…"
+                    onChange={(e) => setBlockerQuery(e.target.value)}
+                  />
+                  {blockerCandidates.length > 0 && (
+                    <div className="dep-search-results">
+                      {blockerCandidates.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          className="dep-search-option"
+                          onClick={() => {
+                            treeActions.addDependency(state, item.id, cand.id);
+                            setBlockerQuery("");
+                          }}
+                        >
+                          <span>{cand.title}</span>
+                          {cand.parentId === BUFFER_ROOT_ID && (
+                            <span className="dep-chip-tag">buffer</span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
 
         <div>
           <span className="detail-label">Metadata</span>
@@ -434,7 +440,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             <input
               type="text"
               value={attachUri}
-              placeholder="t3-thread://… or URL"
+              placeholder="https://… or URI"
               onChange={(e) => setAttachUri(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -461,52 +467,53 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
-        <div>
-          <span className="detail-label">Status</span>
-          <div className="ctx-chips" style={{ marginTop: 4 }}>
-            {(
-              [
-                ["", "Untriaged"],
-                ["ready", "Ready"],
-                ["in-progress", "In Progress"],
-                ["done", "Done"],
-                ["rejected", "Rejected"],
-              ] as [IssueStatus, string][]
-            ).map(([val, label]) => {
-              const cur = getIssueStatus(item.metadata);
-              return (
+        {!isProject && (
+          <div>
+            <span className="detail-label">Status</span>
+            <div className="ctx-chips" style={{ marginTop: 4 }}>
+              {(
+                [
+                  ["", "Untriaged"],
+                  ["ready", "Ready"],
+                  ["in-progress", "In Progress"],
+                  ["done", "Done"],
+                  ["rejected", "Rejected"],
+                ] as [IssueStatus, string][]
+              ).map(([val, label]) => (
                 <button
                   key={val || "untriaged"}
                   type="button"
-                  className={`ctx-chip ${cur === val ? "chosen" : ""}`}
+                  className={`ctx-chip ${item.status === val ? "chosen" : ""}`}
                   onClick={() => treeActions.setIssueStatus(state, item.id, val)}
                 >
                   {label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         <div>
           <span className="detail-label">Kind</span>
           <div className="ctx-chips" style={{ marginTop: 4 }}>
-            <button
-              type="button"
-              className={`ctx-chip ${!item.isProjectSelf ? "chosen" : ""}`}
-              onClick={() => treeActions.setItemKind(state, item.id, "issue")}
-            >
-              Issue
-            </button>
-            <button
-              type="button"
-              className={`ctx-chip ${item.isProjectSelf ? "chosen" : ""}`}
-              onClick={() => treeActions.setItemKind(state, item.id, "project")}
-            >
-              Project
-            </button>
+            {(
+              [
+                ["note", "Note"],
+                ["issue", "Issue"],
+                ["project", "Project"],
+              ] as [ItemKind, string][]
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className={`ctx-chip ${item.nodeKind === k ? "chosen" : ""}`}
+                onClick={() => treeActions.setItemKind(state, item.id, k)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          {item.isProjectSelf && state.t3Catalog.projects.length > 0 && (
+          {isProject && state.t3Catalog.projects.length > 0 && (
             <div className="detail-t3-project-row">
               <span className="detail-t3-project-label">T3 Workspace</span>
               <select

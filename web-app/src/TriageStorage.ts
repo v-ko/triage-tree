@@ -5,19 +5,33 @@ import { Delta } from "sivkit/model/Delta";
 import { action, registerRootActionChangesHandler } from "sivkit/registries/Action";
 import { Projector, registerProjection } from "sivkit/registries/Projection";
 import { getLogger } from "sivkit/logging";
-import { formatDependsOn, parseDependsOn, TaskItem } from "./model/TaskItem";
+import { Agent, T3Thread } from "./model/Agent";
 import { KANBAN_ROOT_ID, KanbanCard, KanbanColumn } from "./model/Kanban";
 import { Note } from "./model/Note";
+import { Project } from "./model/Project";
 import { Suggestion } from "./model/Suggestion";
+import { TaskItem } from "./model/TaskItem";
+import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode } from "./model/TreeNode";
+
+// Ensure all @entityType classes are retained and registered at startup
+void [TreeNode, Project, TaskItem, Note, Agent, T3Thread, Suggestion, KanbanColumn, KanbanCard];
 
 const log = getLogger("TriageStorage");
 
+export type AnyTreeNode = Project | TaskItem | Note;
+
 export class TriageStore extends InMemoryStore {
-  childrenOf(parentId: string): TaskItem[] {
-    const raw = Array.from(this.find({ parentId })).filter(
-      (e): e is TaskItem => e instanceof TaskItem
-    );
-    return TaskItem.sortByRank(raw);
+  getNode(id: string): AnyTreeNode | undefined {
+    const found = this.findOne({ id });
+    if (found instanceof Project || found instanceof TaskItem || found instanceof Note) {
+      return found;
+    }
+    return undefined;
+  }
+
+  getProject(id: string): Project | undefined {
+    const found = this.findOne({ id });
+    return found instanceof Project ? found : undefined;
   }
 
   getItem(id: string): TaskItem | undefined {
@@ -25,21 +39,55 @@ export class TriageStore extends InMemoryStore {
     return found instanceof TaskItem ? found : undefined;
   }
 
+  getNote(id: string): Note | undefined {
+    const found = this.findOne({ id });
+    return found instanceof Note ? found : undefined;
+  }
+
+  getAgent(id: string): Agent | undefined {
+    const found = this.findOne({ id });
+    return found instanceof Agent ? found : undefined;
+  }
+
+  getT3Thread(id: string): T3Thread | undefined {
+    const found = this.findOne({ id });
+    return found instanceof T3Thread ? found : undefined;
+  }
+
   getSuggestion(id: string): Suggestion | undefined {
     const found = this.findOne({ id });
     return found instanceof Suggestion ? found : undefined;
   }
 
-  getNote(id: string): Note | undefined {
-    const found = this.findOne({ id });
-    return found instanceof Note ? found : undefined;
+  /** All TreeNode children (`Project | TaskItem | Note`) under `parentId`, sorted by rank. */
+  treeChildrenOf(parentId: string): AnyTreeNode[] {
+    const raw = Array.from(this.find({ parentId })).filter(
+      (e): e is AnyTreeNode =>
+        e instanceof Project || e instanceof TaskItem || e instanceof Note
+    );
+    return TreeNode.sortByRank(raw);
+  }
+
+  /** Non-Note tree children (`Project | TaskItem`), useful during staged rollout. */
+  childrenOf(parentId: string): Array<Project | TaskItem> {
+    const raw = Array.from(this.find({ parentId })).filter(
+      (e): e is Project | TaskItem => e instanceof Project || e instanceof TaskItem
+    );
+    return TreeNode.sortByRank(raw);
   }
 
   notesOf(parentId: string): Note[] {
     const raw = Array.from(this.find({ parentId })).filter(
       (e): e is Note => e instanceof Note
     );
-    return TaskItem.sortByRank(raw);
+    return TreeNode.sortByRank(raw);
+  }
+
+  agentsOf(parentId: string): Agent[] {
+    const raw = Array.from(this.find({ parentId })).filter(
+      (e): e is Agent => e instanceof Agent
+    );
+    return TreeNode.sortByRank(raw);
   }
 
   getKanbanColumn(id: string): KanbanColumn | undefined {
@@ -56,23 +104,57 @@ export class TriageStore extends InMemoryStore {
     const raw = Array.from(this.find({ parentId: KANBAN_ROOT_ID })).filter(
       (e): e is KanbanColumn => e instanceof KanbanColumn
     );
-    return TaskItem.sortByRank(raw);
+    return TreeNode.sortByRank(raw);
   }
 
   kanbanCardsOf(columnId: string): KanbanCard[] {
     const raw = Array.from(this.find({ parentId: columnId })).filter(
       (e): e is KanbanCard => e instanceof KanbanCard
     );
-    return TaskItem.sortByRank(raw);
+    return TreeNode.sortByRank(raw);
+  }
+
+  isEffectivelyArchived(nodeId: string): boolean {
+    let cur = this.getNode(nodeId);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.archivedAt) return true;
+      cur = this.getNode(cur.parentId);
+    }
+    return false;
+  }
+
+  /** Walk up from `startId` to find the nearest surviving non-archived Project. */
+  findEnclosingProjectId(
+    startId: string | null | undefined,
+    excludeIds?: ReadonlySet<string>
+  ): string | null {
+    let curId = startId || "";
+    const seen = new Set<string>();
+    while (curId && curId !== TREE_ROOT_ID && curId !== BUFFER_ROOT_ID && !seen.has(curId)) {
+      seen.add(curId);
+      const node = this.getNode(curId);
+      if (!node) break;
+      if (
+        node instanceof Project &&
+        (!excludeIds || !excludeIds.has(node.id)) &&
+        !this.isEffectivelyArchived(node.id)
+      ) {
+        return node.id;
+      }
+      curId = node.parentId;
+    }
+    return null;
   }
 
   isDescendant(ancestorId: string, candidateId: string): boolean {
-    let cur = this.getItem(candidateId);
+    let cur = this.getNode(candidateId);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       if (cur.parentId === ancestorId) return true;
-      cur = this.getItem(cur.parentId);
+      cur = this.getNode(cur.parentId);
     }
     return false;
   }
@@ -88,7 +170,7 @@ export class TriageStore extends InMemoryStore {
       visited.add(curId);
       const cur = this.getItem(curId);
       if (!cur) continue;
-      for (const nextId of parseDependsOn(cur.metadata)) {
+      for (const nextId of cur.dependsOn) {
         stack.push(nextId);
       }
     }
@@ -98,43 +180,63 @@ export class TriageStore extends InMemoryStore {
   isBlocked(itemId: string): boolean {
     const item = this.getItem(itemId);
     if (!item) return false;
-    for (const depId of parseDependsOn(item.metadata)) {
+    for (const depId of item.dependsOn) {
       const dep = this.getItem(depId);
-      if (dep && dep.metadata.status !== "done") return true;
+      if (dep && dep.status !== "done") return true;
     }
     return false;
   }
 
+  /**
+   * Delete a TreeNode and all descendant TreeNodes (`Project | TaskItem | Note`),
+   * rescuing any contained Agents to the nearest surviving enclosing Project lobby
+   * (or Buffer) and pruning `depends_on` references on surviving TaskItems.
+   */
   removeSubtree(id: string): void {
-    const removedIds = new Set<string>();
-    const collect = (nodeId: string) => {
-      const item = this.getItem(nodeId);
-      if (!item) return;
-      for (const child of this.childrenOf(nodeId)) {
-        collect(child.id);
-      }
-      for (const note of this.notesOf(nodeId)) {
-        this.removeOne(note);
-      }
-      removedIds.add(item.id);
-      this.removeOne(item);
-    };
-    collect(id);
-    if (removedIds.size === 0) return;
+    const root = this.getNode(id);
+    if (!root) return;
 
-    // Clean up any depends-on references pointing to removed items
+    const toRemove: AnyTreeNode[] = [];
+    const removedIds = new Set<string>();
+    const collect = (node: AnyTreeNode) => {
+      if (removedIds.has(node.id)) return;
+      removedIds.add(node.id);
+      for (const child of this.treeChildrenOf(node.id)) {
+        collect(child);
+      }
+      toRemove.push(node);
+    };
+    collect(root);
+
+    // Rescue every Agent parked/assigned inside the deleted subtree
+    const rescueParent =
+      this.findEnclosingProjectId(root.parentId, removedIds) ?? BUFFER_ROOT_ID;
+    const existingRescueAgents = this.agentsOf(rescueParent);
+    let rescueRank = existingRescueAgents.length > 0 ? existingRescueAgents[0].rank / 2 : 1;
+
+    for (const node of toRemove) {
+      for (const agent of this.agentsOf(node.id)) {
+        agent.replace({
+          parent_id: rescueParent,
+          pending_dispatch: false,
+          rank: rescueRank,
+        });
+        this.updateOne(agent);
+        rescueRank = rescueRank / 2;
+      }
+    }
+
+    for (const node of toRemove) {
+      this.removeOne(node);
+    }
+
+    // Clean up any depends_on references pointing to removed items
     for (const entity of Array.from(this.find({}))) {
       if (!(entity instanceof TaskItem)) continue;
-      const deps = parseDependsOn(entity.metadata);
+      const deps = entity.dependsOn;
       if (!deps.some((d) => removedIds.has(d))) continue;
       const nextDeps = deps.filter((d) => !removedIds.has(d));
-      const nextMeta = { ...entity.metadata };
-      if (nextDeps.length) {
-        nextMeta["depends-on"] = formatDependsOn(nextDeps);
-      } else {
-        delete nextMeta["depends-on"];
-      }
-      entity.replace({ metadata: nextMeta });
+      entity.replace({ depends_on: nextDeps });
       this.updateOne(entity);
     }
   }

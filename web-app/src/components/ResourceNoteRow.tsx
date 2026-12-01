@@ -19,17 +19,17 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
     const [busy, setBusy] = useState(false);
     const t3Ref = note.t3Ref;
     const isLocalT3 = isLocalT3Ref(t3Ref, state.t3EnvironmentId);
-    const live = t3Ref && isLocalT3 ? state.t3ThreadsById.get(t3Ref.threadId) ?? null : null;
+    const live = t3Ref && isLocalT3 ? state.agentsById.get(t3Ref.threadId) ?? null : null;
     const isActiveChat = Boolean(
       t3Ref && isLocalT3 && state.activeChatThreadId === t3Ref.threadId
     );
     const displayTitle =
-      (live?.title && live.title !== "New thread" ? live.title : "") ||
+      (live?.rawName && live.rawName !== "New thread" ? live.rawName : "") ||
       note.text ||
-      live?.title ||
+      live?.name ||
       (t3Ref ? `T3 ${t3Ref.threadId.slice(0, 8)}` : note.url || "Note");
     const webUrl = note.url ? t3ThreadWebUrl(note.url, state.t3EnvironmentId) : null;
-    const displayState = live?.display_state ?? "regular";
+    const displayState = live?.displayState ?? "regular";
 
     const runTargetState = async (
       target: T3TargetState,
@@ -100,7 +100,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               isLocalT3={isLocalT3}
               isActiveChat={isActiveChat}
               isArchived={Boolean(live?.archived)}
-              snoozedUntil={live?.snoozed_until ?? null}
+              snoozedUntil={live?.snoozedUntil ?? null}
               hasNotes={Boolean(note.notesHint.trim())}
               notesHint={note.notesHint}
               connected={state.t3Connected}

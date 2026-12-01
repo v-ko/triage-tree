@@ -3,22 +3,22 @@ import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState, NoteViewState } from "../AppViewState";
 import { triage } from "../facade";
+import { ensureTaskItemInStore } from "./tree";
+import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
 import {
   isLocalT3Ref,
   normalizeResourceUri,
   Note,
-  parseT3ThreadUri,
-  sameT3AgentUri,
   type T3ThreadRef,
 } from "../model/Note";
+import { Project } from "../model/Project";
 import {
   BUFFER_ROOT_ID,
-  isArchivedMeta,
-  isSelfAssigneeUri,
   SELF_ASSIGNEE_URI,
   TaskItem,
   TREE_ROOT_ID,
 } from "../model/TaskItem";
+import { TreeNode } from "../model/TreeNode";
 import type { T3StateAction } from "../services/T3Service";
 
 export type T3TargetState =
@@ -85,25 +85,11 @@ export function formatAgentDispatchPrompt(
   if (openBlockers.length > 0) {
     lines.push(`Open blockers: ${openBlockers.join(", ")}`);
   }
-  if (item.notes.trim()) {
-    lines.push("", "Description:", item.notes.trim());
+  if (item.description.trim()) {
+    lines.push("", "Description:", item.description.trim());
   }
   lines.push("", directiveByKind[kind]);
   return lines.join("\n");
-}
-
-const sameAgentRef = sameT3AgentUri;
-
-function isEffectivelyArchivedInStore(itemId: string): boolean {
-  const store = triage.storage.store;
-  let cur = store.getItem(itemId);
-  const seen = new Set<string>();
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (isArchivedMeta(cur.metadata)) return true;
-    cur = store.getItem(cur.parentId);
-  }
-  return false;
 }
 
 class NoteActions {
@@ -138,8 +124,8 @@ class NoteActions {
     state.activeChatThreadId = threadId;
 
     // Opening a T3 "done" (unread) thread in the split chat marks it read in T3
-    const live = state.t3ThreadsById.get(threadId);
-    if (live && live.unread) {
+    const agent = state.agentsById.get(threadId);
+    if (agent && agent.unread) {
       void triage.t3.updateThreadState(threadId, "visit").catch(() => {
         // Non-fatal if T3 is offline
       });
@@ -168,7 +154,7 @@ class NoteActions {
     const trimmed = text.trim();
     if (!trimmed) return null;
     const existing = triage.storage.store.notesOf(BUFFER_ROOT_ID);
-    const rank = TaskItem.getNewRankAt(existing, 0);
+    const rank = TreeNode.getNewRankAt(existing, 0);
     const note = Note.create({
       parentId: BUFFER_ROOT_ID,
       rank,
@@ -187,8 +173,8 @@ class NoteActions {
     notes: string = ""
   ): Note {
     const targetParent = parentId || TREE_ROOT_ID;
-    const siblings = triage.storage.store.notesOf(targetParent);
-    const rank = TaskItem.getNewRankAt(siblings, siblings.length);
+    const siblings = triage.storage.store.treeChildrenOf(targetParent);
+    const rank = TreeNode.getNewRankAt(siblings, siblings.length);
     const normUrl = url.trim() ? normalizeResourceUri(url, state.t3EnvironmentId) : "";
     const meta: Record<string, unknown> = {};
     if (notes.trim()) meta.notes = notes.trim();
@@ -210,9 +196,9 @@ class NoteActions {
   reparentNote(state: AppViewState, noteId: string, newParentId: string): void {
     const note = triage.storage.store.getNote(noteId);
     if (!note || note.parentId === newParentId) return;
-    const siblings = triage.storage.store.notesOf(newParentId);
-    const rank = TaskItem.getNewRankAt(siblings, siblings.length);
-    note.replace({ parent_id: newParentId, rank, modified: new Date().toISOString() });
+    const siblings = triage.storage.store.treeChildrenOf(newParentId);
+    const rank = TreeNode.getNewRankAt(siblings, siblings.length);
+    note.replace({ parent_id: newParentId, rank, modified_at: new Date().toISOString() });
     triage.storage.store.updateOne(note);
     if (newParentId !== TREE_ROOT_ID) {
       state.collapsedIds.delete(newParentId);
@@ -220,15 +206,15 @@ class NoteActions {
   }
 
   /**
-   * Promote a plain-text buffer Note into a Tree TaskItem atomically when dropped onto the Tree.
+   * Move a plain-text buffer Note into the Tree (keeping it as a Note with the same ID!).
    */
   @action
-  promoteNoteToTree(
+  moveBufferNoteToTree(
     state: AppViewState,
     noteId: string,
     targetId: string | null,
     position: "before" | "after" | "into"
-  ): TaskItem | null {
+  ): Note | null {
     const store = triage.storage.store;
     const note = store.getNote(noteId);
     if (!note) return null;
@@ -236,41 +222,39 @@ class NoteActions {
     let parentId = TREE_ROOT_ID;
     let insertIdx: number | null = null;
     if (targetId) {
-      const target = store.getItem(targetId);
+      const target = store.getNode(targetId);
       if (target) {
         if (position === "into") {
           parentId = target.id;
         } else {
           parentId = target.parentId;
-          const sibs = store.childrenOf(parentId);
+          const sibs = store
+            .treeChildrenOf(parentId)
+            .filter((s) => s.id !== note.id && !(s instanceof Note && s.url));
           const idx = sibs.findIndex((s) => s.id === target.id);
           if (idx >= 0) insertIdx = position === "before" ? idx : idx + 1;
         }
       }
     }
 
-    const siblings = store.childrenOf(parentId);
-    const rank = TaskItem.getNewRankAt(
+    const siblings = store
+      .treeChildrenOf(parentId)
+      .filter((s) => s.id !== note.id && !(s instanceof Note && s.url));
+    const rank = TreeNode.getNewRankAt(
       siblings,
       insertIdx !== null ? insertIdx : siblings.length
     );
 
-    const rawText = note.text || note.url || "Untitled item";
-    const meta: Record<string, string> = {};
-    for (const [k, v] of Object.entries(note.metadata)) {
-      if (v !== undefined && v !== null) meta[k] = String(v);
-    }
-    const task = TaskItem.create(parentId, rawText, rank, "", meta);
-
-    const delta = Delta.fromChanges([Change.delete(note), Change.create(task)]);
-    store.applyDelta(delta);
+    note.replace({ parent_id: parentId, rank, modified_at: new Date().toISOString() });
+    store.updateOne(note);
 
     if (parentId !== TREE_ROOT_ID) {
       state.collapsedIds.delete(parentId);
     }
-    state.selectedId = task.id;
-    state.selectedIds = new Set([task.id]);
-    return task;
+    state.selectedId = note.id;
+    state.selectedIds = new Set([note.id]);
+    state.rangeAnchorId = note.id;
+    return note;
   }
 
   @action
@@ -287,8 +271,8 @@ class NoteActions {
     const idx = sibs.findIndex((n) => n.id === targetNoteId);
     if (idx < 0) return;
     const insertIdx = position === "before" ? idx : idx + 1;
-    const rank = TaskItem.getNewRankAt(sibs, insertIdx);
-    note.replace({ parent_id: BUFFER_ROOT_ID, rank, modified: new Date().toISOString() });
+    const rank = TreeNode.getNewRankAt(sibs, insertIdx);
+    note.replace({ parent_id: BUFFER_ROOT_ID, rank, modified_at: new Date().toISOString() });
     store.updateOne(note);
   }
 
@@ -301,7 +285,7 @@ class NoteActions {
     const nextContent = { ...note.content };
     if (trimmed) nextContent.text = trimmed;
     else delete nextContent.text;
-    note.replace({ content: nextContent, modified: new Date().toISOString() });
+    note.replace({ content: nextContent, modified_at: new Date().toISOString() });
     triage.storage.store.updateOne(note);
   }
 
@@ -312,183 +296,138 @@ class NoteActions {
     triage.storage.store.removeOne(note);
   }
 
+  // --- Unified Agent placement (Buffer <-> Project lobby <-> Issue <-> Unplaced) ---
+
   /**
-   * Assign a T3 agent (or arbitrary URI) to a single TaskItem issue.
-   * Enforces:
-   * - Single assignee per issue (any displaced assignee returns to Buffer as a Note)
-   * - Agent moves cleanly from any previous issue / source Note (no duplicate attachment)
-   * - Sends an assignment prompt into the agent's local T3 chat when newly assigned
+   * Move any `Agent` (`T3Thread`) to:
+   * - `UNPLACED_AGENTS_ROOT_ID`: remove from Buffer/lobby/issue (keeps T3 thread)
+   * - `BUFFER_ROOT_ID`: park in Buffer
+   * - `<Project.id>`: park in Project lobby (0..N agents)
+   * - `<TaskItem.id>` (or `<Note.id>`, auto-promoted to `TaskItem`): assign to Issue (0..1 agent,
+   *   displacing any previous agent to enclosing Project lobby or Buffer and clearing human_assignee)
    */
   @action
-  assignAgentToItem(
+  moveAgent(
     state: AppViewState,
-    targetItemId: string,
-    opts: {
-      uri: string;
-      title?: string;
-      sourceNoteId?: string;
-      sourceItemId?: string;
-      notify?: boolean;
-    }
+    agentId: string,
+    targetParentId: string,
+    opts?: { notify?: boolean; prepend?: boolean }
   ): boolean {
     const store = triage.storage.store;
-    const target = store.getItem(targetItemId);
-    if (!target) return false;
+    const agent = store.getAgent(agentId);
+    if (!agent) return false;
 
-    const normUri = normalizeResourceUri(opts.uri, state.t3EnvironmentId);
-    if (!normUri) return false;
-    const isHuman = isSelfAssigneeUri(normUri);
-    const ref = isHuman ? null : parseT3ThreadUri(normUri);
-    const live =
-      ref && isLocalT3Ref(ref, state.t3EnvironmentId)
-        ? state.t3ThreadsById.get(ref.threadId) ?? null
-        : null;
-    const resolvedTitle = isHuman
-      ? (opts.title || "").trim() || state.selfName || "Me"
-      : (live?.title && live.title !== "New thread" ? live.title : "") ||
-        (opts.title || "").trim() ||
-        live?.title ||
-        "";
+    const isRootBucket =
+      targetParentId === UNPLACED_AGENTS_ROOT_ID || targetParentId === BUFFER_ROOT_ID;
 
-    const alreadyAssignedHere = sameAgentRef(
-      target.metadata.assignee || "",
-      normUri,
-      state.t3EnvironmentId
-    );
+    let targetNode = isRootBucket ? undefined : store.getNode(targetParentId);
+    if (!isRootBucket && !targetNode) return false;
 
-    const changes: Change[] = [];
-    const seenIds = new Set<string>();
-
-    // Remove source note (if dragged from Buffer or legacy tree attachment)
-    if (opts.sourceNoteId) {
-      const srcNote = store.getNote(opts.sourceNoteId);
-      if (srcNote && !seenIds.has(srcNote.id)) {
-        seenIds.add(srcNote.id);
-        changes.push(Change.delete(srcNote));
-      }
+    // Auto-promote a tree Note to TaskItem (same ID!) when an Agent is dropped onto it
+    if (targetNode instanceof Note) {
+      targetNode = ensureTaskItemInStore(store, targetNode.id);
+      if (!targetNode) return false;
     }
 
-    // Remove any duplicate buffer Note for this exact agent URI
-    if (!isHuman) {
-      for (const bufNote of store.notesOf(BUFFER_ROOT_ID)) {
-        if (seenIds.has(bufNote.id)) continue;
-        if (bufNote.url && sameAgentRef(bufNote.url, normUri, state.t3EnvironmentId)) {
-          seenIds.add(bufNote.id);
-          changes.push(Change.delete(bufNote));
-        }
-      }
-    }
-
-    if (alreadyAssignedHere) {
-      if (changes.length > 0) {
-        store.applyDelta(Delta.fromChanges(changes));
-      }
+    if (agent.parentId === targetParentId) {
       return false;
     }
 
-    // For T3 agents: move cleanly from any other issue (one issue per agent).
-    // For human ("user:me"): allowed on multiple issues, only clear sourceItemId on explicit drag-move.
-    if (isHuman) {
-      if (opts.sourceItemId && opts.sourceItemId !== target.id) {
-        const srcItem = store.getItem(opts.sourceItemId);
-        if (srcItem && isSelfAssigneeUri(srcItem.metadata.assignee)) {
-          const nextMeta = { ...srcItem.metadata };
-          delete nextMeta.assignee;
-          delete nextMeta["assignee-title"];
-          delete nextMeta["assignee-pending"];
-          const updated = srcItem.copy();
-          updated.replace({ metadata: nextMeta });
-          seenIds.add(srcItem.id);
-          changes.push(srcItem.changeFrom(updated));
-        }
+    const changes: Change[] = [];
+    const isTaskTarget = targetNode instanceof TaskItem;
+
+    // Single-agent rule for TaskItem targets
+    if (isTaskTarget && targetNode instanceof TaskItem) {
+      if (targetNode.humanAssignee) {
+        const updatedTask = targetNode.copy();
+        updatedTask.replace({ human_assignee: null });
+        changes.push(targetNode.changeFrom(updatedTask));
       }
-    } else {
-      for (const entity of store.find({})) {
-        if (!(entity instanceof TaskItem) || entity.id === target.id) continue;
-        // Archived items keep their historical assignee and do not occupy the agent
-        if (isEffectivelyArchivedInStore(entity.id)) continue;
-        const prev = entity.metadata.assignee || "";
-        if (prev && sameAgentRef(prev, normUri, state.t3EnvironmentId)) {
-          const nextMeta = { ...entity.metadata };
-          delete nextMeta.assignee;
-          delete nextMeta["assignee-title"];
-          delete nextMeta["assignee-pending"];
-          const updated = entity.copy();
-          updated.replace({ metadata: nextMeta });
-          seenIds.add(entity.id);
-          changes.push(entity.changeFrom(updated));
-        }
+      const displaceParent =
+        store.findEnclosingProjectId(targetNode.parentId) ?? BUFFER_ROOT_ID;
+      const existingDisplace = store.agentsOf(displaceParent);
+      let nextDisplaceRank =
+        existingDisplace.length > 0 ? existingDisplace[0].rank / 2 : 1;
+      for (const other of store.agentsOf(targetNode.id)) {
+        if (other.id === agent.id) continue;
+        const updatedOther = other.copy();
+        updatedOther.replace({
+          parent_id: displaceParent,
+          pending_dispatch: false,
+          rank: nextDisplaceRank,
+        });
+        changes.push(other.changeFrom(updatedOther));
+        nextDisplaceRank /= 2;
       }
     }
 
-    // If target already has a different T3 agent assignee, return that displaced agent to Buffer
-    const displacedUri = target.metadata.assignee || "";
-    if (
-      displacedUri &&
-      !isSelfAssigneeUri(displacedUri) &&
-      !sameAgentRef(displacedUri, normUri, state.t3EnvironmentId)
-    ) {
-      const displacedRef = parseT3ThreadUri(displacedUri);
-      const displacedLive =
-        displacedRef && isLocalT3Ref(displacedRef, state.t3EnvironmentId)
-          ? state.t3ThreadsById.get(displacedRef.threadId) ?? null
-          : null;
-      const displacedTitle =
-        (displacedLive?.title && displacedLive.title !== "New thread"
-          ? displacedLive.title
-          : "") ||
-        target.metadata["assignee-title"] ||
-        displacedLive?.title ||
-        "";
-      const existingBuf = store.notesOf(BUFFER_ROOT_ID);
-      const rank = TaskItem.getNewRankAt(existingBuf, 0);
-      const returnedNote = Note.create({
-        parentId: BUFFER_ROOT_ID,
-        rank,
-        text: displacedTitle,
-        url: displacedUri,
-      });
-      changes.push(Change.create(returnedNote));
-    }
+    const destSiblings = store
+      .agentsOf(targetParentId)
+      .filter((a) => a.id !== agent.id);
+    const nextRank = isTaskTarget
+      ? 1
+      : TreeNode.getNewRankAt(destSiblings, opts?.prepend ? 0 : destSiblings.length);
 
-    // Set single assignee on target TaskItem
-    const shouldNotifyNow = Boolean(opts.notify);
-    const isLocalAgent = Boolean(!isHuman && ref && isLocalT3Ref(ref, state.t3EnvironmentId));
-    const targetMeta = { ...target.metadata, assignee: normUri };
-    if (resolvedTitle) targetMeta["assignee-title"] = resolvedTitle;
-    else delete targetMeta["assignee-title"];
-    if (isLocalAgent && !shouldNotifyNow) {
-      targetMeta["assignee-pending"] = "true";
-    } else {
-      delete targetMeta["assignee-pending"];
-    }
-    const updatedTarget = target.copy();
-    updatedTarget.replace({ metadata: targetMeta });
-    changes.push(target.changeFrom(updatedTarget));
+    const shouldNotifyNow = Boolean(opts?.notify);
+    const isLocalT3 =
+      agent instanceof T3Thread &&
+      (!agent.environmentId || !state.t3EnvironmentId || agent.environmentId === state.t3EnvironmentId);
+    const nextPending = isTaskTarget && isLocalT3 && !shouldNotifyNow;
+
+    const updatedAgent = agent.copy();
+    updatedAgent.replace({
+      parent_id: targetParentId,
+      rank: nextRank,
+      pending_dispatch: nextPending,
+    });
+    changes.push(agent.changeFrom(updatedAgent));
 
     store.applyDelta(Delta.fromChanges(changes));
 
-    // Only dispatch immediately when explicitly requested (drag-and-drop waits for the action button)
-    if (shouldNotifyNow && isLocalAgent && ref && state.t3Connected) {
-      const prompt = formatAgentDispatchPrompt(state, updatedTarget, "next-step");
-      void triage.t3.sendPrompt(ref.threadId, prompt).catch((err) => {
+    if (shouldNotifyNow && isTaskTarget && targetNode instanceof TaskItem && isLocalT3 && state.t3Connected) {
+      const prompt = formatAgentDispatchPrompt(state, targetNode, "next-step");
+      void triage.t3.sendPrompt(agent.id, prompt).catch((err) => {
         console.error("Failed to send T3 assignment message:", err);
       });
     }
-
     return true;
   }
 
+  /**
+   * Unpark / dismiss an Agent one step outward:
+   * - Issue -> enclosing Project lobby (or Buffer)
+   * - Project lobby -> Buffer
+   * - Buffer -> Unplaced pool
+   */
   @action
-  dismissAssigneePending(_state: AppViewState, itemId: string): void {
+  unparkAgent(state: AppViewState, agentId: string): void {
     const store = triage.storage.store;
-    const item = store.getItem(itemId);
-    if (!item || !item.metadata["assignee-pending"]) return;
-    const nextMeta = { ...item.metadata };
-    delete nextMeta["assignee-pending"];
-    const updated = item.copy();
-    updated.replace({ metadata: nextMeta });
-    store.updateOne(updated);
+    const agent = store.getAgent(agentId);
+    if (!agent) return;
+    if (agent.parentId === BUFFER_ROOT_ID) {
+      this.moveAgent(state, agentId, UNPLACED_AGENTS_ROOT_ID);
+      return;
+    }
+    const parent = store.getNode(agent.parentId);
+    if (parent instanceof Project) {
+      this.moveAgent(state, agentId, BUFFER_ROOT_ID, { prepend: true });
+      return;
+    }
+    if (parent instanceof TaskItem) {
+      const dest = store.findEnclosingProjectId(parent.parentId) ?? BUFFER_ROOT_ID;
+      this.moveAgent(state, agentId, dest, { prepend: true });
+      return;
+    }
+    this.moveAgent(state, agentId, UNPLACED_AGENTS_ROOT_ID);
+  }
+
+  @action
+  dismissAgentPending(_state: AppViewState, agentId: string): void {
+    const store = triage.storage.store;
+    const agent = store.getAgent(agentId);
+    if (!agent || !agent.pendingDispatch) return;
+    agent.replace({ pending_dispatch: false });
+    store.updateOne(agent);
   }
 
   async dispatchAssignedAgent(
@@ -498,75 +437,107 @@ class NoteActions {
   ): Promise<void> {
     const store = triage.storage.store;
     const item = store.getItem(itemId);
-    if (!item || !item.metadata.assignee) return;
-    const ref = parseT3ThreadUri(item.metadata.assignee);
-    if (!ref || !isLocalT3Ref(ref, state.t3EnvironmentId)) return;
+    if (!item) return;
+    const agent = store.agentsOf(item.id)[0];
+    if (!agent || !(agent instanceof T3Thread)) return;
 
     const prompt = formatAgentDispatchPrompt(state, item, kind);
-    await triage.t3.sendPrompt(ref.threadId, prompt);
-    this.dismissAssigneePending(state, itemId);
+    await triage.t3.sendPrompt(agent.id, prompt);
+    this.dismissAgentPending(state, agent.id);
   }
 
   @action
   unassignItem(
-    state: AppViewState,
+    _state: AppViewState,
     itemId: string,
     returnToBuffer: boolean = false
   ): void {
     const store = triage.storage.store;
     const item = store.getItem(itemId);
-    if (!item || !item.metadata.assignee) return;
+    if (!item) return;
 
-    const prevUri = item.metadata.assignee;
-    const prevRef = parseT3ThreadUri(prevUri);
-    const live =
-      prevRef && isLocalT3Ref(prevRef, state.t3EnvironmentId)
-        ? state.t3ThreadsById.get(prevRef.threadId) ?? null
-        : null;
-    const prevTitle =
-      (live?.title && live.title !== "New thread" ? live.title : "") ||
-      item.metadata["assignee-title"] ||
-      live?.title ||
-      "";
+    const changes: Change[] = [];
+    if (item.humanAssignee) {
+      const updated = item.copy();
+      updated.replace({ human_assignee: null });
+      changes.push(item.changeFrom(updated));
+    }
 
-    const nextMeta = { ...item.metadata };
-    delete nextMeta.assignee;
-    delete nextMeta["assignee-title"];
-    delete nextMeta["assignee-pending"];
-    const updated = item.copy();
-    updated.replace({ metadata: nextMeta });
-
-    const changes: Change[] = [item.changeFrom(updated)];
-    if (returnToBuffer && !isSelfAssigneeUri(prevUri)) {
-      const alreadyInBuf = store
-        .notesOf(BUFFER_ROOT_ID)
-        .some((n) => n.url && sameAgentRef(n.url, prevUri, state.t3EnvironmentId));
-      if (!alreadyInBuf) {
-        const existingBuf = store.notesOf(BUFFER_ROOT_ID);
-        const rank = TaskItem.getNewRankAt(existingBuf, 0);
-        changes.push(
-          Change.create(
-            Note.create({
-              parentId: BUFFER_ROOT_ID,
-              rank,
-              text: prevTitle,
-              url: prevUri,
-            })
-          )
-        );
+    const agents = store.agentsOf(item.id);
+    if (agents.length > 0) {
+      const destParent = returnToBuffer
+        ? BUFFER_ROOT_ID
+        : store.findEnclosingProjectId(item.parentId) ?? BUFFER_ROOT_ID;
+      const existing = store.agentsOf(destParent);
+      let nextRank = existing.length > 0 ? existing[0].rank / 2 : 1;
+      for (const ag of agents) {
+        const updated = ag.copy();
+        updated.replace({
+          parent_id: destParent,
+          pending_dispatch: false,
+          rank: nextRank,
+        });
+        changes.push(ag.changeFrom(updated));
+        nextRank /= 2;
       }
     }
 
-    store.applyDelta(Delta.fromChanges(changes));
+    if (changes.length > 0) {
+      store.applyDelta(Delta.fromChanges(changes));
+    }
   }
 
   @action
-  assignSelfToItem(state: AppViewState, itemId: string): boolean {
-    return this.assignAgentToItem(state, itemId, {
-      uri: SELF_ASSIGNEE_URI,
-      title: state.selfName || "Me",
-      notify: false,
-    });
+  assignSelfToItem(
+    _state: AppViewState,
+    itemId: string,
+    sourceItemId?: string
+  ): boolean {
+    const store = triage.storage.store;
+    const target = ensureTaskItemInStore(store, itemId);
+    if (!target) return false;
+
+    const changes: Change[] = [];
+
+    if (sourceItemId && sourceItemId !== target.id) {
+      const src = store.getItem(sourceItemId);
+      if (src && src.humanAssignee) {
+        const updatedSrc = src.copy();
+        updatedSrc.replace({ human_assignee: null });
+        changes.push(src.changeFrom(updatedSrc));
+      }
+    }
+
+    // Displace any Agent currently assigned to target -> enclosing Project lobby or Buffer
+    const existingAgents = store.agentsOf(target.id);
+    if (existingAgents.length > 0) {
+      const displaceParent =
+        store.findEnclosingProjectId(target.parentId) ?? BUFFER_ROOT_ID;
+      const existingDest = store.agentsOf(displaceParent);
+      let nextRank = existingDest.length > 0 ? existingDest[0].rank / 2 : 1;
+      for (const ag of existingAgents) {
+        const updatedAg = ag.copy();
+        updatedAg.replace({
+          parent_id: displaceParent,
+          pending_dispatch: false,
+          rank: nextRank,
+        });
+        changes.push(ag.changeFrom(updatedAg));
+        nextRank /= 2;
+      }
+    }
+
+    if (target.humanAssignee !== SELF_ASSIGNEE_URI) {
+      const updatedTarget = target.copy();
+      updatedTarget.replace({ human_assignee: SELF_ASSIGNEE_URI });
+      changes.push(target.changeFrom(updatedTarget));
+    }
+
+    if (changes.length > 0) {
+      store.applyDelta(Delta.fromChanges(changes));
+      return true;
+    }
+    return false;
   }
 
   @action
@@ -574,45 +545,62 @@ class NoteActions {
     const clean = name.trim();
     if (!clean) return;
     state.selfName = clean;
+  }
+
+  /**
+   * Pull all unplaced active T3 Agents into TriageTree:
+   * - If an agent's `t3_project_id` matches a non-archived Project bound to that workspace,
+   *   park it directly in that Project's lobby!
+   * - Otherwise park it in Buffer.
+   */
+  @action
+  pullUnplacedAgents(state: AppViewState): number {
+    const unplaced = state.unplacedAgents;
+    if (unplaced.length === 0) return 0;
+
     const store = triage.storage.store;
-    const changes: Change[] = [];
-    for (const entity of store.find({})) {
-      if (!(entity instanceof TaskItem)) continue;
-      if (!isSelfAssigneeUri(entity.metadata.assignee)) continue;
-      if (entity.metadata["assignee-title"] === clean) continue;
-      const updated = entity.copy();
-      updated.replace({ metadata: { ...entity.metadata, "assignee-title": clean } });
-      changes.push(entity.changeFrom(updated));
+    const projectByT3Id = new Map<string, string>();
+    for (const proj of state.projectsById.values()) {
+      if (proj.t3ProjectId && !state.isEffectivelyArchived(proj.id)) {
+        if (!projectByT3Id.has(proj.t3ProjectId)) {
+          projectByT3Id.set(proj.t3ProjectId, proj.id);
+        }
+      }
     }
+
+    const nextRankByParent = new Map<string, number>();
+    const allocRank = (parentId: string): number => {
+      const prev = nextRankByParent.get(parentId);
+      if (prev !== undefined) {
+        nextRankByParent.set(parentId, prev + 1);
+        return prev + 1;
+      }
+      const existing = store.agentsOf(parentId);
+      const rank = existing.length > 0 ? existing[existing.length - 1].rank + 1 : 1;
+      nextRankByParent.set(parentId, rank);
+      return rank;
+    };
+
+    const changes: Change[] = [];
+    for (const agView of unplaced) {
+      const ag = store.getAgent(agView.id);
+      if (!ag) continue;
+      const dest =
+        (agView.t3ProjectId ? projectByT3Id.get(agView.t3ProjectId) : undefined) ??
+        BUFFER_ROOT_ID;
+      const updated = ag.copy();
+      updated.replace({
+        parent_id: dest,
+        pending_dispatch: false,
+        rank: allocRank(dest),
+      });
+      changes.push(ag.changeFrom(updated));
+    }
+
     if (changes.length > 0) {
       store.applyDelta(Delta.fromChanges(changes));
     }
-  }
-
-  @action
-  importUnattachedT3ThreadsToBuffer(state: AppViewState): number {
-    const threads = state.unattachedT3Threads;
-    if (threads.length === 0) return 0;
-
-    const existing = triage.storage.store.notesOf(BUFFER_ROOT_ID);
-    let nextRank =
-      existing.length > 0 ? existing[existing.length - 1].rank + 1 : 1;
-
-    for (const thread of threads) {
-      const url = normalizeResourceUri(
-        `t3-thread://${encodeURIComponent(thread.thread_id)}`,
-        state.t3EnvironmentId
-      );
-      const note = Note.create({
-        parentId: BUFFER_ROOT_ID,
-        rank: nextRank,
-        text: thread.title || "",
-        url,
-      });
-      triage.storage.store.insertOne(note);
-      nextRank += 1;
-    }
-    return threads.length;
+    return changes.length;
   }
 
   async setT3ThreadState(
@@ -644,6 +632,11 @@ class NoteActions {
       );
       return;
     }
+    // If target is a tree Note, promote it to TaskItem first so the server accepts target_item_id
+    const targetNode = triage.storage.store.getNode(targetItemId);
+    if (targetNode instanceof Note) {
+      this._promoteForFork(targetItemId);
+    }
     this.setStatusBanner(state, { kind: "info", message: "Forking agent…" });
     try {
       await triage.t3.forkThread(sourceThreadId, { targetItemId, notify: false });
@@ -652,6 +645,11 @@ class NoteActions {
       const msg = err instanceof Error ? err.message : String(err);
       this.setStatusBanner(state, { kind: "error", message: `Fork failed: ${msg}` }, 6000);
     }
+  }
+
+  @action
+  private _promoteForFork(noteId: string): void {
+    ensureTaskItemInStore(triage.storage.store, noteId);
   }
 
   async forkAgentToBuffer(
@@ -691,23 +689,19 @@ class NoteActions {
     }
   }
 
-  /**
-   * Transition a local T3 thread cleanly to any user-selectable state
-   * (handles unsettling / unsnoozing first when switching between states).
-   */
   async setT3ThreadTargetState(
     state: AppViewState,
     threadId: string,
     target: T3TargetState,
     opts?: { snoozedUntil?: string }
   ): Promise<void> {
-    const live = state.t3ThreadsById.get(threadId);
+    const agent = state.agentsById.get(threadId);
     if (target === "cancel") {
       await triage.t3.cancelTurn(threadId);
       return;
     }
     if (target === "frozen") {
-      if (live?.settled) {
+      if (agent?.settled) {
         await triage.t3.updateThreadState(threadId, "unsettle");
       }
       await triage.t3.updateThreadState(threadId, "snooze", {
@@ -716,7 +710,7 @@ class NoteActions {
       return;
     }
     if (target === "settled") {
-      if (live?.snoozed) {
+      if (agent?.snoozed) {
         await triage.t3.updateThreadState(threadId, "unsnooze");
       }
       await triage.t3.updateThreadState(threadId, "settle");
@@ -727,20 +721,20 @@ class NoteActions {
       return;
     }
     if (target === "regular") {
-      if (live?.settled) {
+      if (agent?.settled) {
         await triage.t3.updateThreadState(threadId, "unsettle");
       }
-      if (live?.snoozed) {
+      if (agent?.snoozed) {
         await triage.t3.updateThreadState(threadId, "unsnooze");
       }
       await triage.t3.updateThreadState(threadId, "visit");
       return;
     }
     if (target === "done") {
-      if (live?.settled) {
+      if (agent?.settled) {
         await triage.t3.updateThreadState(threadId, "unsettle");
       }
-      if (live?.snoozed) {
+      if (agent?.snoozed) {
         await triage.t3.updateThreadState(threadId, "unsnooze");
       }
       await triage.t3.updateThreadState(threadId, "mark_unread");

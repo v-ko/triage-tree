@@ -3,40 +3,33 @@ import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
-import { TriageStore } from "../TriageStorage";
-import {
-  isLocalT3Ref,
-  normalizeResourceUri,
-  Note,
-  parseT3ThreadUri,
-  sameT3AgentUri,
-} from "../model/Note";
+import { AnyTreeNode, TriageStore } from "../TriageStorage";
+import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
+import { joinNoteTitleAndBody, Note, splitNoteTitleAndBody } from "../model/Note";
+import { Project } from "../model/Project";
 import {
   addPeriodIso,
   BUFFER_ROOT_ID,
+  clampImportance,
   computeDerivedNodeStates,
-  formatDependsOn,
-  formatImportance,
-  isArchivedMeta,
-  isFrozenMeta,
-  isPeriodicDueMeta,
-  isPeriodicMeta,
-  isPrivateMeta,
-  isReviewableItem,
-  isSelfAssigneeUri,
-  type ItemKind,
+  formatPeriodDays,
+  isFrozenTask,
+  isPeriodicDueTask,
+  isPeriodicTask,
+  isReviewableNode,
   type IssueStatus,
+  type ItemKind,
   nextPeriodicDueDate,
   normalizePeriodSpec,
-  parseDependsOn,
   parsePeriodDays,
-  formatPeriodDays,
   PhaseScale,
+  RollupNodeInput,
   softmaxRescaleImportances,
   TaskItem,
   todayIso,
   TREE_ROOT_ID,
 } from "../model/TaskItem";
+import { TreeNode } from "../model/TreeNode";
 
 export type DropPosition = "before" | "into" | "after";
 
@@ -66,29 +59,68 @@ function getTargetIdsForBulkAction(state: AppViewState, rootMostOnly: boolean): 
 
 function isEffectivelyPrivateInStore(id: string): boolean {
   const store = triage.storage.store;
-  let cur = store.getItem(id);
+  let cur = store.getNode(id);
   const seen = new Set<string>();
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id);
-    if (isPrivateMeta(cur.metadata)) return true;
-    cur = store.getItem(cur.parentId);
+    if (cur.isPrivate) return true;
+    cur = store.getNode(cur.parentId);
   }
   return false;
 }
 
 /**
- * Evaluate visible tree rows & reviewability directly from the live store
- * (projection runs right after root actions finish, so we read the store directly).
+ * Promote a `Note` in-place (keeping its exact `id`, `parent_id`, `rank`, children, and metadata)
+ * into a `TaskItem` via SivKit same-ID `Change.update`.
  */
+export function ensureTaskItemInStore(
+  store: TriageStore,
+  id: string
+): TaskItem | undefined {
+  const existing = store.getNode(id);
+  if (!existing) return undefined;
+  if (existing instanceof TaskItem) return existing;
+  if (existing instanceof Project) return undefined;
+
+  const { title, body } = splitNoteTitleAndBody(existing.text);
+  const cleanMeta: Record<string, string> = {};
+  for (const [k, v] of Object.entries(existing.metadata)) {
+    if (v !== undefined && v !== null) cleanMeta[k] = String(v);
+  }
+  const promoted = TaskItem.create(
+    existing.parentId,
+    title.trim() || existing.url || "Untitled item",
+    existing.rank,
+    {
+      id: existing.id,
+      created_at: existing.createdAt,
+      description: body,
+      private: existing.isPrivate,
+      archived_at: existing.archivedAt,
+      metadata: cleanMeta,
+    }
+  );
+  store.updateOne(promoted);
+  return store.getItem(id);
+}
+
 function collectStoreTreeRows(
   store: TriageStore,
   hidePrivate: boolean,
   collapsedIds: ReadonlySet<string>
 ): StoreRowSummary[] {
-  const nodesById = new Map<string, TaskItem>();
-  const childrenByParent = new Map<string, TaskItem[]>();
+  const inputsById = new Map<string, RollupNodeInput>();
+  const nodesById = new Map<string, AnyTreeNode>();
+  const childrenByParent = new Map<string, AnyTreeNode[]>();
+
   for (const entity of store.find({})) {
-    if (!(entity instanceof TaskItem)) continue;
+    if (
+      !(entity instanceof Project) &&
+      !(entity instanceof TaskItem) &&
+      !(entity instanceof Note && !entity.url)
+    ) {
+      continue;
+    }
     nodesById.set(entity.id, entity);
     let bucket = childrenByParent.get(entity.parentId);
     if (!bucket) {
@@ -96,34 +128,98 @@ function collectStoreTreeRows(
       childrenByParent.set(entity.parentId, bucket);
     }
     bucket.push(entity);
+
+    if (entity instanceof Project) {
+      inputsById.set(entity.id, {
+        id: entity.id,
+        nodeKind: "project",
+        status: "",
+        frozen: false,
+        frozenUntil: null,
+        frozenSince: null,
+        period: null,
+        periodDays: null,
+        nextDue: null,
+        lastDone: null,
+        archivedAt: entity.archivedAt,
+        hasAssignee: false,
+        metadata: entity.metadata,
+      });
+    } else if (entity instanceof TaskItem) {
+      const hasAssignee =
+        Boolean(entity.humanAssignee) || store.agentsOf(entity.id).length > 0;
+      inputsById.set(entity.id, {
+        id: entity.id,
+        nodeKind: "issue",
+        status: entity.status,
+        frozen: entity.frozen,
+        frozenUntil: entity.frozenUntil,
+        frozenSince: entity.frozenSince,
+        period: entity.period,
+        periodDays: entity.periodDays,
+        nextDue: entity.nextDue,
+        lastDone: entity.lastDone,
+        archivedAt: entity.archivedAt,
+        hasAssignee,
+        metadata: entity.metadata,
+      });
+    } else {
+      const strMeta: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entity.metadata)) {
+        if (v !== undefined && v !== null) strMeta[k] = String(v);
+      }
+      inputsById.set(entity.id, {
+        id: entity.id,
+        nodeKind: "note",
+        status: "",
+        frozen: false,
+        frozenUntil: null,
+        frozenSince: null,
+        period: null,
+        periodDays: null,
+        nextDue: null,
+        lastDone: null,
+        archivedAt: entity.archivedAt,
+        hasAssignee: false,
+        metadata: strMeta,
+      });
+    }
   }
+
+  const rollupChildren = new Map<string, RollupNodeInput[]>();
   for (const [k, list] of childrenByParent.entries()) {
-    const sorted = TaskItem.sortByRank(list).filter((item) => !isArchivedMeta(item.metadata));
-    childrenByParent.set(
+    const sorted = TreeNode.sortByRank(list).filter((node) => !node.archivedAt);
+    const visible = hidePrivate ? sorted.filter((node) => !node.isPrivate) : sorted;
+    childrenByParent.set(k, visible);
+    rollupChildren.set(
       k,
-      hidePrivate ? sorted.filter((item) => !isPrivateMeta(item.metadata)) : sorted
+      visible
+        .map((n) => inputsById.get(n.id))
+        .filter((x): x is RollupNodeInput => Boolean(x))
     );
   }
 
-  const derivedMap = computeDerivedNodeStates(nodesById, childrenByParent);
+  const derivedMap = computeDerivedNodeStates(inputsById, rollupChildren);
   const rows: StoreRowSummary[] = [];
   const visited = new Set<string>();
 
   const walk = (parentId: string, ancFrozen: boolean, ancPrivate: boolean) => {
-    for (const item of childrenByParent.get(parentId) || []) {
-      if (visited.has(item.id)) continue;
-      visited.add(item.id);
-      const effPrivate = ancPrivate || isPrivateMeta(item.metadata);
+    for (const node of childrenByParent.get(parentId) || []) {
+      if (visited.has(node.id)) continue;
+      visited.add(node.id);
+      const effPrivate = ancPrivate || node.isPrivate;
       if (hidePrivate && effPrivate) continue;
-      const derived = derivedMap.get(item.id);
-      const ownClosed = item.metadata.status === "done" || item.metadata.status === "rejected";
-      const effFrozen = !ownClosed && (ancFrozen || Boolean(derived?.frozen ?? isFrozenMeta(item.metadata)));
+      const input = inputsById.get(node.id)!;
+      const derived = derivedMap.get(node.id);
+      const ownClosed = input.status === "done" || input.status === "rejected";
+      const ownFrozen = node instanceof TaskItem && isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
+      const effFrozen = !ownClosed && (ancFrozen || Boolean(derived?.frozen ?? ownFrozen));
       const effSettled = !ownClosed && !effFrozen && Boolean(derived?.settled);
       const reviewable =
-        !effSettled && isReviewableItem(item.metadata, effFrozen, store.isBlocked(item.id));
-      rows.push({ id: item.id, reviewable });
-      if (!collapsedIds.has(item.id)) {
-        walk(item.id, ancFrozen || isFrozenMeta(item.metadata), effPrivate);
+        !effSettled && isReviewableNode(input, effFrozen, store.isBlocked(node.id));
+      rows.push({ id: node.id, reviewable });
+      if (!collapsedIds.has(node.id)) {
+        walk(node.id, ancFrozen || ownFrozen, effPrivate);
       }
     }
   };
@@ -230,7 +326,7 @@ class TreeActions {
     let insertIdx = -1;
 
     if (targetId) {
-      const target = store.getItem(targetId);
+      const target = store.getNode(targetId);
       if (target) {
         if (asChild) {
           parentId = target.id;
@@ -238,15 +334,15 @@ class TreeActions {
           insertIdx = -1;
         } else {
           parentId = target.parentId;
-          const siblings = store.childrenOf(parentId);
+          const siblings = store.treeChildrenOf(parentId).filter((s) => !(s instanceof Note && s.url));
           const pos = siblings.findIndex((s) => s.id === target.id);
           insertIdx = pos >= 0 ? pos + 1 : -1;
         }
       }
     }
 
-    const siblings = store.childrenOf(parentId);
-    const rank = TaskItem.getNewRankAt(siblings, insertIdx);
+    const siblings = store.treeChildrenOf(parentId).filter((s) => !(s instanceof Note && s.url));
+    const rank = TreeNode.getNewRankAt(siblings, insertIdx);
     const created = TaskItem.create(parentId, title, rank);
     store.insertOne(created);
 
@@ -258,17 +354,6 @@ class TreeActions {
     if (startEditing) {
       state.editingId = created.id;
     }
-  }
-
-  @action
-  addBufferItem(_state: AppViewState, title: string): void {
-    const clean = title.trim();
-    if (!clean) return;
-    const store = triage.storage.store;
-    const siblings = store.childrenOf(BUFFER_ROOT_ID);
-    const rank = TaskItem.getNewRankAt(siblings, 0);
-    const created = TaskItem.create(BUFFER_ROOT_ID, clean, rank);
-    store.insertOne(created);
   }
 
   @action
@@ -291,7 +376,7 @@ class TreeActions {
     let insertIdx = -1;
 
     if (targetId) {
-      const target = store.getItem(targetId);
+      const target = store.getNode(targetId);
       if (target) {
         if (position === "into") {
           destParentId = target.id;
@@ -300,8 +385,8 @@ class TreeActions {
         } else {
           destParentId = target.parentId;
           const siblings = store
-            .childrenOf(destParentId)
-            .filter((s) => !movingIds.includes(s.id));
+            .treeChildrenOf(destParentId)
+            .filter((s) => !movingIds.includes(s.id) && !(s instanceof Note && s.url));
           const pos = siblings.findIndex((s) => s.id === target.id);
           insertIdx = pos >= 0 ? (position === "before" ? pos : pos + 1) : -1;
         }
@@ -309,23 +394,27 @@ class TreeActions {
     }
 
     const existingSiblings = store
-      .childrenOf(destParentId)
-      .filter((s) => !movingIds.includes(s.id));
+      .treeChildrenOf(destParentId)
+      .filter((s) => !movingIds.includes(s.id) && !(s instanceof Note && s.url));
 
-    const moved: TaskItem[] = [];
+    const moved: AnyTreeNode[] = [];
     for (const id of movingIds) {
-      const item = store.getItem(id);
-      if (!item) continue;
-      const rank = TaskItem.getNewRankAt(existingSiblings, insertIdx);
-      item.replace({ parent_id: destParentId, rank });
-      store.updateOne(item);
+      const node = store.getNode(id);
+      if (!node) continue;
+      const rank = TreeNode.getNewRankAt(existingSiblings, insertIdx);
+      if (node instanceof Note) {
+        node.replace({ parent_id: destParentId, rank, modified_at: new Date().toISOString() });
+      } else {
+        node.replace({ parent_id: destParentId, rank });
+      }
+      store.updateOne(node);
       existingSiblings.splice(
         insertIdx < 0 || insertIdx > existingSiblings.length ? existingSiblings.length : insertIdx,
         0,
-        item
+        node
       );
       if (insertIdx >= 0) insertIdx += 1;
-      moved.push(item);
+      moved.push(node);
     }
 
     if (moved.length) {
@@ -347,7 +436,7 @@ class TreeActions {
     if (targetId && movingIds.includes(targetId)) return;
 
     const existing = store
-      .childrenOf(BUFFER_ROOT_ID)
+      .treeChildrenOf(BUFFER_ROOT_ID)
       .filter((s) => !movingIds.includes(s.id));
     let insertIdx = -1;
     if (targetId) {
@@ -356,15 +445,19 @@ class TreeActions {
     }
 
     for (const id of movingIds) {
-      const item = store.getItem(id);
-      if (!item) continue;
-      const rank = TaskItem.getNewRankAt(existing, insertIdx);
-      item.replace({ parent_id: BUFFER_ROOT_ID, rank });
-      store.updateOne(item);
+      const node = store.getNode(id);
+      if (!node) continue;
+      const rank = TreeNode.getNewRankAt(existing, insertIdx);
+      if (node instanceof Note) {
+        node.replace({ parent_id: BUFFER_ROOT_ID, rank, modified_at: new Date().toISOString() });
+      } else {
+        node.replace({ parent_id: BUFFER_ROOT_ID, rank });
+      }
+      store.updateOne(node);
       existing.splice(
         insertIdx < 0 || insertIdx > existing.length ? existing.length : insertIdx,
         0,
-        item
+        node
       );
       if (insertIdx >= 0) insertIdx += 1;
       if (state.selectedIds.has(id)) {
@@ -378,10 +471,19 @@ class TreeActions {
 
   @action
   renameItem(state: AppViewState, id: string, title: string, stopEditing: boolean = false): void {
-    const item = triage.storage.store.getItem(id);
-    if (item) {
-      item.replace({ title });
-      triage.storage.store.updateOne(item);
+    const node = triage.storage.store.getNode(id);
+    if (node) {
+      if (node instanceof Note) {
+        const { body } = splitNoteTitleAndBody(node.text);
+        const nextText = joinNoteTitleAndBody(title, body);
+        const nextContent = { ...node.content };
+        if (nextText) nextContent.text = nextText;
+        else delete nextContent.text;
+        node.replace({ content: nextContent, modified_at: new Date().toISOString() });
+      } else {
+        node.replace({ title });
+      }
+      triage.storage.store.updateOne(node);
     }
     if (stopEditing && state.editingId === id) {
       state.editingId = null;
@@ -400,27 +502,37 @@ class TreeActions {
   finishInlineEdit(state: AppViewState, id: string, rawTitle: string, cancelled: boolean): void {
     if (state.editingId !== id) return;
     state.editingId = null;
-    const item = triage.storage.store.getItem(id);
-    if (item) {
-      const trimmed = rawTitle.trim();
-      if ((cancelled && !item.title) || (!trimmed && !item.title)) {
-        triage.storage.store.removeSubtree(id);
-      } else if (!cancelled) {
-        const nextTitle = trimmed || item.title || "Untitled item";
-        if (nextTitle !== item.title) {
-          item.replace({ title: nextTitle });
-          triage.storage.store.updateOne(item);
-        }
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
+    const curTitle = node instanceof Note ? node.titleLine : node.title;
+    const trimmed = rawTitle.trim();
+    if ((cancelled && !curTitle) || (!trimmed && !curTitle)) {
+      triage.storage.store.removeSubtree(id);
+      return;
+    }
+    if (!cancelled) {
+      const nextTitle = trimmed || curTitle || "Untitled item";
+      if (nextTitle !== curTitle) {
+        this.renameItem(state, id, nextTitle, false);
       }
     }
   }
 
   @action
-  updateNotes(_state: AppViewState, id: string, notes: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    item.replace({ notes });
-    triage.storage.store.updateOne(item);
+  updateDescription(_state: AppViewState, id: string, description: string): void {
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
+    if (node instanceof Note) {
+      const { title } = splitNoteTitleAndBody(node.text);
+      const nextText = joinNoteTitleAndBody(title, description);
+      const nextContent = { ...node.content };
+      if (nextText) nextContent.text = nextText;
+      else delete nextContent.text;
+      node.replace({ content: nextContent, modified_at: new Date().toISOString() });
+    } else {
+      node.replace({ description });
+    }
+    triage.storage.store.updateOne(node);
   }
 
   @action
@@ -434,37 +546,39 @@ class TreeActions {
 
   @action
   setFreezeState(state: AppViewState, id: string, frozen: boolean, until: string): void {
-    const item = triage.storage.store.getItem(id);
+    const store = triage.storage.store;
+    const item = ensureTaskItemInStore(store, id);
     if (!item) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    const nextMeta = { ...item.metadata };
-    const prevUntil = nextMeta["frozen-until"] || "";
-    const prevSince = nextMeta["frozen-since"] || "";
-    delete nextMeta.frozen;
-    delete nextMeta["frozen-until"];
-    delete nextMeta["frozen-since"];
     const cleanUntil = until.trim();
     if (frozen || cleanUntil) {
-      nextMeta.frozen = "true";
-      if (cleanUntil) {
-        nextMeta["frozen-until"] = cleanUntil;
-        nextMeta["frozen-since"] =
-          prevUntil === cleanUntil && prevSince ? prevSince : todayIso();
-      }
-      delete nextMeta.active;
-      delete nextMeta["active-until"];
-      delete nextMeta["active-since"];
-      delete nextMeta.period;
-      delete nextMeta["period-days"];
-      delete nextMeta["next-due"];
-      delete nextMeta["last-done"];
-      delete nextMeta.status;
+      const nextSince =
+        cleanUntil && item.frozenUntil === cleanUntil && item.frozenSince
+          ? item.frozenSince
+          : cleanUntil
+            ? todayIso()
+            : null;
+      item.replace({
+        frozen: true,
+        frozen_until: cleanUntil || null,
+        frozen_since: nextSince,
+        period: null,
+        period_days: null,
+        next_due: null,
+        last_done: null,
+        status: "",
+      });
+    } else {
+      item.replace({
+        frozen: false,
+        frozen_until: null,
+        frozen_since: null,
+      });
     }
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    store.updateOne(item);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -479,46 +593,41 @@ class TreeActions {
     nextDue: string,
     periodDays?: string
   ): void {
-    const item = triage.storage.store.getItem(id);
+    const store = triage.storage.store;
+    const item = ensureTaskItemInStore(store, id);
     if (!item) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    const nextMeta = { ...item.metadata };
-    delete nextMeta.active;
-    delete nextMeta["active-until"];
-    delete nextMeta["active-since"];
-
     const norm = normalizePeriodSpec(period);
     if (!norm) {
-      delete nextMeta.period;
-      delete nextMeta["period-days"];
-      delete nextMeta["next-due"];
-      delete nextMeta["last-done"];
+      item.replace({
+        period: null,
+        period_days: null,
+        next_due: null,
+        last_done: null,
+      });
     } else {
       const cleanDue = nextDue.trim();
-      const rawDays = periodDays !== undefined ? periodDays : nextMeta["period-days"];
+      const rawDays = periodDays !== undefined ? periodDays : item.periodDays;
       const normDays = norm.endsWith("w") ? formatPeriodDays(parsePeriodDays(rawDays)) : "";
-      nextMeta.period = norm;
-      if (normDays) nextMeta["period-days"] = normDays;
-      else delete nextMeta["period-days"];
-      nextMeta["next-due"] =
+      const resolvedDue =
         cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
           ? cleanDue
           : nextPeriodicDueDate(norm, "", todayIso(), normDays);
-      if (!nextMeta["last-done"]) {
-        nextMeta["last-done"] = todayIso();
-      }
-      delete nextMeta.frozen;
-      delete nextMeta["frozen-until"];
-      delete nextMeta["frozen-since"];
-      if (nextMeta.status === "done" || nextMeta.status === "rejected") {
-        delete nextMeta.status;
-      }
+      item.replace({
+        period: norm,
+        period_days: normDays || null,
+        next_due: resolvedDue,
+        last_done: item.lastDone || todayIso(),
+        frozen: false,
+        frozen_until: null,
+        frozen_since: null,
+        status: item.status === "done" || item.status === "rejected" ? "" : item.status,
+      });
     }
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    store.updateOne(item);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -527,28 +636,22 @@ class TreeActions {
 
   @action
   completePeriodicOccurrence(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item || !isPeriodicMeta(item.metadata)) return;
+    const store = triage.storage.store;
+    const item = store.getItem(id);
+    if (!item || !isPeriodicTask({ period: item.period })) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
     const today = todayIso();
-    const norm = normalizePeriodSpec(item.metadata.period);
-    const nextDue = nextPeriodicDueDate(
-      norm,
-      item.metadata["next-due"],
-      today,
-      item.metadata["period-days"]
-    );
-    const nextMeta = {
-      ...item.metadata,
+    const norm = normalizePeriodSpec(item.period);
+    const nextDue = nextPeriodicDueDate(norm, item.nextDue, today, item.periodDays);
+    item.replace({
       period: norm,
-      "next-due": nextDue,
-      "last-done": today,
-    };
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+      next_due: nextDue,
+      last_done: today,
+    });
+    store.updateOne(item);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -562,45 +665,34 @@ class TreeActions {
 
   @action
   setImportance(_state: AppViewState, id: string, value: number): void {
-    const item = triage.storage.store.getItem(id);
+    const store = triage.storage.store;
+    const item = ensureTaskItemInStore(store, id);
     if (!item) return;
-    const clamped = Math.max(0, Math.min(10, Math.round(value * 10) / 10));
-    const nextMeta = { ...item.metadata };
-    if (clamped > 0) {
-      nextMeta.importance = formatImportance(clamped);
-    } else {
-      delete nextMeta.importance;
-    }
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    const clamped = clampImportance(value);
+    item.replace({ importance: clamped });
+    store.updateOne(item);
   }
 
   @action
   setImportanceSelected(state: AppViewState, value: number): void {
-    const clamped = Math.max(0, Math.min(10, Math.round(value * 10) / 10));
+    const clamped = clampImportance(value);
+    const store = triage.storage.store;
     for (const id of getTargetIdsForBulkAction(state, false)) {
-      const item = triage.storage.store.getItem(id);
+      const item = ensureTaskItemInStore(store, id);
       if (!item) continue;
-      const nextMeta = { ...item.metadata };
-      if (clamped > 0) nextMeta.importance = formatImportance(clamped);
-      else delete nextMeta.importance;
-      item.replace({ metadata: nextMeta });
-      triage.storage.store.updateOne(item);
+      item.replace({ importance: clamped });
+      store.updateOne(item);
     }
   }
 
-  /**
-   * Softmax-rescale importance of focused items (ready / in-progress / periodic,
-   * falling back to all non-frozen open items with importance set) so their sum
-   * equals `targetSum` (default 10.0).
-   */
   @action
   rescaleImportances(state: AppViewState, targetSum: number = 10.0): void {
     const store = triage.storage.store;
     const rows = state.visibleTreeRows;
     const focused = rows.filter(
       (r) =>
-        (r.item.isReady || r.item.isInProgress || r.item.isPeriodicSelf) &&
+        r.item.nodeKind === "issue" &&
+        (r.item.isReady || state.isNodeInProgress(r.item) || r.item.isPeriodicSelf) &&
         !r.item.isDone &&
         !r.item.isRejected &&
         r.item.importance > 0
@@ -609,7 +701,12 @@ class TreeActions {
       focused.length > 0
         ? focused
         : rows.filter(
-            (r) => !r.effFrozen && !r.item.isDone && !r.item.isRejected && r.item.importance > 0
+            (r) =>
+              r.item.nodeKind === "issue" &&
+              !r.effFrozen &&
+              !r.item.isDone &&
+              !r.item.isRejected &&
+              r.item.importance > 0
           );
     if (pool.length === 0) return;
 
@@ -620,25 +717,31 @@ class TreeActions {
     for (const [id, nextVal] of rescaled.entries()) {
       const item = store.getItem(id);
       if (!item) continue;
-      item.replace({ metadata: { ...item.metadata, importance: formatImportance(nextVal) } });
+      item.replace({ importance: nextVal });
       store.updateOne(item);
     }
   }
 
   @action
   toggleFreezeItem(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    this.setFreezeState(state, id, !isFrozenMeta(item.metadata), "");
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
+    const currentlyFrozen =
+      node instanceof TaskItem &&
+      isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
+    this.setFreezeState(state, id, !currentlyFrozen, "");
   }
 
   @action
   togglePeriodicItem(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    if (isPeriodicDueMeta(item.metadata)) {
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
+    if (
+      node instanceof TaskItem &&
+      isPeriodicDueTask({ status: node.status, period: node.period, nextDue: node.nextDue })
+    ) {
       this.completePeriodicOccurrence(state, id);
-    } else if (isPeriodicMeta(item.metadata)) {
+    } else if (node instanceof TaskItem && isPeriodicTask({ period: node.period })) {
       this.setPeriodicState(state, id, "", "");
     } else {
       this.setPeriodicState(state, id, "2w", addPeriodIso("2w", todayIso()));
@@ -661,41 +764,113 @@ class TreeActions {
 
   @action
   setPrivateState(state: AppViewState, id: string, isPrivate: boolean): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
-
-    const nextMeta = { ...item.metadata };
-    if (isPrivate) nextMeta.private = "true";
-    else delete nextMeta.private;
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    node.replace({ private: isPrivate });
+    triage.storage.store.updateOne(node);
 
     if (isPrivate && state.hidePrivate) {
       pruneHiddenPrivateUiState(state, prevIdx);
     }
   }
 
+  /**
+   * Convert a TreeNode in-place (preserving its exact `id`, children, rank, and metadata)
+   * between `Project`, `TaskItem`, and `Note` via SivKit same-ID `Change.update`.
+   */
   @action
   setItemKind(state: AppViewState, id: string, kind: ItemKind): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
+    const store = triage.storage.store;
+    const existing = store.getNode(id);
+    if (!existing) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
-    const nextMeta = { ...item.metadata };
-    delete nextMeta.container;
-    if (kind === "project") {
-      nextMeta.kind = "project";
-    } else {
-      delete nextMeta.kind;
-      delete nextMeta["t3-project-id"];
-    }
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
 
+    if (kind === "project" && existing instanceof Project) return;
+    if (kind === "issue" && existing instanceof TaskItem) return;
+    if (kind === "note" && existing instanceof Note) return;
+
+    const title = existing instanceof Note ? existing.titleLine : existing.title;
+    const description = existing instanceof Note ? existing.bodyText : existing.description;
+    const strMeta: Record<string, string> = {};
+    for (const [k, v] of Object.entries(existing.metadata)) {
+      if (v !== undefined && v !== null) strMeta[k] = String(v);
+    }
+
+    const changes: Change[] = [];
+    if (kind === "project") {
+      const proj = Project.create({
+        id: existing.id,
+        parentId: existing.parentId,
+        title,
+        rank: existing.rank,
+        createdAt: existing.createdAt,
+        description,
+        isPrivate: existing.isPrivate,
+        archivedAt: existing.archivedAt,
+        metadata: strMeta,
+      });
+      changes.push(existing.changeFrom(proj));
+    } else if (kind === "issue") {
+      const task = TaskItem.create(existing.parentId, title, existing.rank, {
+        id: existing.id,
+        created_at: existing.createdAt,
+        description,
+        private: existing.isPrivate,
+        archived_at: existing.archivedAt,
+        metadata: strMeta,
+      });
+      changes.push(existing.changeFrom(task));
+
+      // If converting Project -> TaskItem and Project lobby had >1 agents, rescue extras
+      if (existing instanceof Project) {
+        const lobbyAgents = store.agentsOf(existing.id);
+        if (lobbyAgents.length > 1) {
+          const rescueParent =
+            store.findEnclosingProjectId(existing.parentId) ?? BUFFER_ROOT_ID;
+          const existingRescue = store.agentsOf(rescueParent);
+          let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
+          for (const extra of lobbyAgents.slice(1)) {
+            const updated = extra.copy();
+            updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
+            changes.push(extra.changeFrom(updated));
+            nextRank /= 2;
+          }
+        }
+      }
+    } else {
+      // Convert to Note (rescue any agents on it to enclosing Project lobby or Buffer)
+      const note = Note.create({
+        id: existing.id,
+        parentId: existing.parentId,
+        rank: existing.rank,
+        created_at: existing.createdAt,
+        text: joinNoteTitleAndBody(title, description),
+        private: existing.isPrivate,
+        archived_at: existing.archivedAt,
+        metadata: strMeta,
+      });
+      changes.push(existing.changeFrom(note));
+      const existingAgents = store.agentsOf(existing.id);
+      if (existingAgents.length > 0) {
+        const rescueParent =
+          store.findEnclosingProjectId(existing.parentId) ?? BUFFER_ROOT_ID;
+        const existingRescue = store.agentsOf(rescueParent);
+        let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
+        for (const ag of existingAgents) {
+          const updated = ag.copy();
+          updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
+          changes.push(ag.changeFrom(updated));
+          nextRank /= 2;
+        }
+      }
+    }
+
+    store.applyDelta(Delta.fromChanges(changes));
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
     }
@@ -703,45 +878,40 @@ class TreeActions {
 
   @action
   setProjectT3Id(_state: AppViewState, id: string, t3ProjectId: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    const nextMeta = { ...item.metadata };
+    const proj = triage.storage.store.getProject(id);
+    if (!proj) return;
     const clean = t3ProjectId.trim();
-    if (clean) nextMeta["t3-project-id"] = clean;
-    else delete nextMeta["t3-project-id"];
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    proj.replace({ t3_project_id: clean || null });
+    triage.storage.store.updateOne(proj);
   }
 
   @action
   setIssueStatus(state: AppViewState, id: string, status: IssueStatus): void {
-    const item = triage.storage.store.getItem(id);
+    const store = triage.storage.store;
+    const item = ensureTaskItemInStore(store, id);
     if (!item) return;
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
-    const nextMeta = { ...item.metadata };
+
     if (!status) {
-      delete nextMeta.status;
+      item.replace({ status: "" });
     } else {
-      nextMeta.status = status;
-      delete nextMeta.frozen;
-      delete nextMeta["frozen-until"];
-      delete nextMeta["frozen-since"];
-      if (status === "done" || status === "rejected") {
-        delete nextMeta.active;
-        delete nextMeta["active-until"];
-        delete nextMeta["active-since"];
-        if (status === "rejected") {
-          delete nextMeta.period;
-          delete nextMeta["period-days"];
-          delete nextMeta["next-due"];
-          delete nextMeta["last-done"];
-        }
+      const patch: Partial<TaskItem["_data"]> = {
+        status,
+        frozen: false,
+        frozen_until: null,
+        frozen_since: null,
+      };
+      if (status === "rejected") {
+        patch.period = null;
+        patch.period_days = null;
+        patch.next_due = null;
+        patch.last_done = null;
       }
+      item.replace(patch);
     }
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    store.updateOne(item);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -750,50 +920,53 @@ class TreeActions {
 
   @action
   setDoneState(state: AppViewState, id: string, done: boolean): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
     if (done) this.setIssueStatus(state, id, "done");
-    else if (item.metadata.status === "done") this.setIssueStatus(state, id, "");
+    else if (node instanceof TaskItem && node.status === "done") this.setIssueStatus(state, id, "");
   }
 
   @action
   setRejectedState(state: AppViewState, id: string, rejected: boolean): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
     if (rejected) this.setIssueStatus(state, id, "rejected");
-    else if (item.metadata.status === "rejected") this.setIssueStatus(state, id, "");
+    else if (node instanceof TaskItem && node.status === "rejected") this.setIssueStatus(state, id, "");
   }
 
   @action
   toggleReadyItem(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    this.setIssueStatus(state, id, item.metadata.status === "ready" ? "" : "ready");
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
+    const isReady = node instanceof TaskItem && node.status === "ready";
+    this.setIssueStatus(state, id, isReady ? "" : "ready");
   }
 
   @action
   toggleDoneItem(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    if (isPeriodicMeta(item.metadata)) {
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
+    if (node instanceof TaskItem && isPeriodicTask({ period: node.period })) {
       this.completePeriodicOccurrence(state, id);
       return;
     }
-    this.setIssueStatus(state, id, item.metadata.status === "done" ? "" : "done");
+    const isDone = node instanceof TaskItem && node.status === "done";
+    this.setIssueStatus(state, id, isDone ? "" : "done");
   }
 
   @action
   toggleRejectItem(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    this.setIssueStatus(state, id, item.metadata.status === "rejected" ? "" : "rejected");
+    const node = triage.storage.store.getNode(id);
+    if (!node || node instanceof Project) return;
+    const isRejected = node instanceof TaskItem && node.status === "rejected";
+    this.setIssueStatus(state, id, isRejected ? "" : "rejected");
   }
 
   @action
   togglePrivateItem(state: AppViewState, id: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    this.setPrivateState(state, id, !isPrivateMeta(item.metadata));
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
+    this.setPrivateState(state, id, !node.isPrivate);
   }
 
   @action
@@ -828,163 +1001,104 @@ class TreeActions {
       this.archiveItems(state, [id]);
       return;
     }
-    const store = triage.storage.store;
-    const item = store.getItem(id);
-    if (!item) return;
-
-    const isArchivedInStore = (itemId: string): boolean => {
-      let cur = store.getItem(itemId);
-      const seen = new Set<string>();
-      while (cur && !seen.has(cur.id)) {
-        seen.add(cur.id);
-        if (cur.id !== id && isArchivedMeta(cur.metadata)) return true;
-        cur = store.getItem(cur.parentId);
-      }
-      return false;
-    };
-
-    const changes: Change[] = [];
-    const seenChangeIds = new Set<string>();
-    const nextMeta = { ...item.metadata };
-    delete nextMeta.archived;
-    delete nextMeta["archived-at"];
-
-    const uri = nextMeta.assignee || "";
-    if (uri && !isSelfAssigneeUri(uri)) {
-      const occupiedElsewhere = Array.from(store.find({})).some(
-        (ent) =>
-          ent instanceof TaskItem &&
-          ent.id !== item.id &&
-          !isArchivedInStore(ent.id) &&
-          Boolean(ent.metadata.assignee) &&
-          sameT3AgentUri(ent.metadata.assignee, uri, state.t3EnvironmentId)
-      );
-      if (occupiedElsewhere) {
-        delete nextMeta.assignee;
-        delete nextMeta["assignee-title"];
-        delete nextMeta["assignee-pending"];
-      } else {
-        for (const bufNote of store.notesOf(BUFFER_ROOT_ID)) {
-          if (
-            !seenChangeIds.has(bufNote.id) &&
-            bufNote.url &&
-            sameT3AgentUri(bufNote.url, uri, state.t3EnvironmentId)
-          ) {
-            seenChangeIds.add(bufNote.id);
-            changes.push(Change.delete(bufNote));
-          }
-        }
-      }
-    }
-
-    const updated = item.copy();
-    updated.replace({ metadata: nextMeta });
-    changes.push(item.changeFrom(updated));
-    store.applyDelta(Delta.fromChanges(changes));
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
+    node.replace({ archived_at: null });
+    triage.storage.store.updateOne(node);
   }
 
+  /**
+   * Archive one or more TreeNodes atomically, recording `last_assignee_name` on
+   * swept TaskItems and rescuing every contained Agent to the nearest surviving
+   * non-archived enclosing Project lobby (or Buffer; settled/archived agents go to unplaced).
+   */
   @action
   archiveItems(state: AppViewState, ids: readonly string[]): number {
     const store = triage.storage.store;
     const nowIso = new Date().toISOString();
     const idSet = new Set(ids);
-    const changes: Change[] = [];
     const newlyArchivedRootIds = new Set<string>();
+    const rootNodes: AnyTreeNode[] = [];
 
     for (const id of idSet) {
-      const item = store.getItem(id);
-      if (!item || isArchivedMeta(item.metadata)) continue;
-      newlyArchivedRootIds.add(item.id);
-      const updated = item.copy();
-      updated.replace({
-        metadata: {
-          ...item.metadata,
-          archived: "true",
-          "archived-at": nowIso,
-        },
-      });
-      changes.push(item.changeFrom(updated));
+      const node = store.getNode(id);
+      if (!node || node.archivedAt) continue;
+      newlyArchivedRootIds.add(node.id);
+      rootNodes.push(node);
+    }
+    if (rootNodes.length === 0) return 0;
+
+    // Collect every node swept into the archive (root + non-archived descendants)
+    const sweptNodes: AnyTreeNode[] = [];
+    const sweptIds = new Set<string>();
+    const collectSubtree = (node: AnyTreeNode) => {
+      if (sweptIds.has(node.id)) return;
+      sweptIds.add(node.id);
+      sweptNodes.push(node);
+      for (const kid of store.treeChildrenOf(node.id)) {
+        if (!kid.archivedAt) collectSubtree(kid);
+      }
+    };
+    for (const root of rootNodes) {
+      collectSubtree(root);
     }
 
-    if (changes.length === 0) return 0;
-
-    // Helper reflecting post-archive state before applying the delta
-    const willBeArchived = (itemId: string): boolean => {
-      let cur = store.getItem(itemId);
-      const seen = new Set<string>();
-      while (cur && !seen.has(cur.id)) {
-        seen.add(cur.id);
-        if (newlyArchivedRootIds.has(cur.id) || isArchivedMeta(cur.metadata)) return true;
-        cur = store.getItem(cur.parentId);
+    const changes: Change[] = [];
+    const rescueRankByParent = new Map<string, number>();
+    const nextRescueRank = (parentId: string): number => {
+      const prev = rescueRankByParent.get(parentId);
+      if (prev !== undefined) {
+        const next = prev / 2;
+        rescueRankByParent.set(parentId, next);
+        return next;
       }
-      return false;
+      const existing = store.agentsOf(parentId);
+      const first = existing.length > 0 ? existing[0].rank / 2 : 1;
+      rescueRankByParent.set(parentId, first);
+      return first;
     };
 
-    // Collect every item newly swept into the archive (including nested descendants)
-    const sweptItems: TaskItem[] = [];
-    const collectSubtree = (root: TaskItem) => {
-      sweptItems.push(root);
-      for (const kid of store.childrenOf(root.id)) {
-        if (!isArchivedMeta(kid.metadata)) {
-          collectSubtree(kid);
+    const movedAgentIds = new Set<string>();
+    for (const swept of sweptNodes) {
+      const agentsHere = store.agentsOf(swept.id);
+      let recordedName: string | null = null;
+      if (agentsHere.length > 0) {
+        recordedName = agentsHere[0].name || null;
+      } else if (swept instanceof TaskItem && swept.humanAssignee) {
+        recordedName = state.selfName || "Me";
+      }
+
+      const isRoot = newlyArchivedRootIds.has(swept.id);
+      if (isRoot || (swept instanceof TaskItem && recordedName && !swept.lastAssigneeName)) {
+        const updated = swept.copy();
+        if (swept instanceof TaskItem) {
+          updated.replace({
+            ...(isRoot ? { archived_at: nowIso } : {}),
+            ...(recordedName ? { last_assignee_name: recordedName } : {}),
+          });
+        } else if (isRoot) {
+          updated.replace({ archived_at: nowIso });
         }
-      }
-    };
-    for (const rootId of newlyArchivedRootIds) {
-      const root = store.getItem(rootId);
-      if (root) collectSubtree(root);
-    }
-
-    // Return any swept non-human T3 agents to the Buffer (archive-assigned agents are not occupied)
-    const existingBufNotes = store.notesOf(BUFFER_ROOT_ID);
-    let nextBufRank = existingBufNotes.length > 0 ? existingBufNotes[0].rank / 2 : 1;
-    const returnedUris: string[] = [];
-
-    for (const swept of sweptItems) {
-      const rawUri = swept.metadata.assignee || "";
-      if (!rawUri || isSelfAssigneeUri(rawUri)) continue;
-      const normUri = normalizeResourceUri(rawUri, state.t3EnvironmentId);
-      if (!normUri) continue;
-
-      if (returnedUris.some((u) => sameT3AgentUri(u, normUri, state.t3EnvironmentId))) {
-        continue;
+        changes.push(swept.changeFrom(updated));
       }
 
-      const ref = parseT3ThreadUri(normUri);
-      const live =
-        ref && isLocalT3Ref(ref, state.t3EnvironmentId)
-          ? state.t3ThreadsById.get(ref.threadId) ?? null
-          : null;
-      if (live && (live.settled || live.archived)) continue;
-
-      const stillOccupiedActive = Array.from(store.find({})).some(
-        (ent) =>
-          ent instanceof TaskItem &&
-          !willBeArchived(ent.id) &&
-          Boolean(ent.metadata.assignee) &&
-          sameT3AgentUri(ent.metadata.assignee, normUri, state.t3EnvironmentId)
-      );
-      if (stillOccupiedActive) continue;
-
-      const alreadyInBuf = existingBufNotes.some(
-        (n) => n.url && sameT3AgentUri(n.url, normUri, state.t3EnvironmentId)
-      );
-      if (alreadyInBuf) continue;
-
-      const title =
-        (live?.title && live.title !== "New thread" ? live.title : "") ||
-        swept.metadata["assignee-title"] ||
-        live?.title ||
-        "";
-      const note = Note.create({
-        parentId: BUFFER_ROOT_ID,
-        rank: nextBufRank,
-        text: title,
-        url: normUri,
-      });
-      nextBufRank = nextBufRank / 2;
-      returnedUris.push(normUri);
-      changes.push(Change.create(note));
+      // Rescue all agents under this swept node
+      const rescueParent =
+        store.findEnclosingProjectId(swept.parentId, sweptIds) ?? BUFFER_ROOT_ID;
+      for (const ag of agentsHere) {
+        if (movedAgentIds.has(ag.id)) continue;
+        movedAgentIds.add(ag.id);
+        const isSettledOrArchived =
+          ag instanceof T3Thread && (ag.settled || ag.archived);
+        const dest = isSettledOrArchived ? UNPLACED_AGENTS_ROOT_ID : rescueParent;
+        const updatedAg = ag.copy();
+        updatedAg.replace({
+          parent_id: dest,
+          pending_dispatch: false,
+          rank: nextRescueRank(dest),
+        });
+        changes.push(ag.changeFrom(updatedAg));
+      }
     }
 
     const prevIdx =
@@ -992,18 +1106,11 @@ class TreeActions {
         ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
         : null;
 
-    store.applyDelta(Delta.fromChanges(changes));
+    if (changes.length > 0) {
+      store.applyDelta(Delta.fromChanges(changes));
+    }
 
-    const isArchivedNow = (itemId: string): boolean => {
-      let cur = store.getItem(itemId);
-      const seen = new Set<string>();
-      while (cur && !seen.has(cur.id)) {
-        seen.add(cur.id);
-        if (isArchivedMeta(cur.metadata)) return true;
-        cur = store.getItem(cur.parentId);
-      }
-      return false;
-    };
+    const isArchivedNow = (nodeId: string): boolean => store.isEffectivelyArchived(nodeId);
 
     const nextSelected = new Set(
       Array.from(state.selectedIds).filter((sid) => !isArchivedNow(sid))
@@ -1035,8 +1142,8 @@ class TreeActions {
   setMetaEntry(state: AppViewState, id: string, key: string, value: string): void {
     const cleanKey = key.trim();
     if (!cleanKey) return;
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
     if (cleanKey === "frozen") {
       this.setFreezeState(state, id, value !== "false", "");
       return;
@@ -1046,11 +1153,16 @@ class TreeActions {
       return;
     }
     if (cleanKey === "period") {
-      this.setPeriodicState(state, id, value, item.metadata["next-due"] || "");
+      this.setPeriodicState(state, id, value, node instanceof TaskItem ? node.nextDue || "" : "");
       return;
     }
     if (cleanKey === "next-due") {
-      this.setPeriodicState(state, id, item.metadata.period || "2w", value);
+      this.setPeriodicState(
+        state,
+        id,
+        node instanceof TaskItem ? node.period || "2w" : "2w",
+        value
+      );
       return;
     }
     if (cleanKey === "private") {
@@ -1058,7 +1170,8 @@ class TreeActions {
       return;
     }
     if (cleanKey === "kind") {
-      this.setItemKind(state, id, value.trim().toLowerCase() === "project" ? "project" : "issue");
+      const k = value.trim().toLowerCase();
+      this.setItemKind(state, id, k === "project" ? "project" : k === "note" ? "note" : "issue");
       return;
     }
     if (cleanKey === "archived") {
@@ -1070,18 +1183,31 @@ class TreeActions {
       this.setImportance(state, id, Number.isFinite(n) ? n : 0);
       return;
     }
-    item.replace({ metadata: { ...item.metadata, [cleanKey]: value.trim() || "true" } });
-    triage.storage.store.updateOne(item);
+    if (node instanceof Note) {
+      node.replace({
+        metadata: { ...node.metadata, [cleanKey]: value.trim() || "true" },
+        modified_at: new Date().toISOString(),
+      });
+    } else {
+      node.replace({ metadata: { ...node.metadata, [cleanKey]: value.trim() || "true" } });
+    }
+    triage.storage.store.updateOne(node);
   }
 
   @action
   deleteMetaEntry(_state: AppViewState, id: string, key: string): void {
-    const item = triage.storage.store.getItem(id);
-    if (!item) return;
-    const nextMeta = { ...item.metadata };
-    delete nextMeta[key];
-    item.replace({ metadata: nextMeta });
-    triage.storage.store.updateOne(item);
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
+    if (node instanceof Note) {
+      const nextMeta = { ...node.metadata };
+      delete nextMeta[key];
+      node.replace({ metadata: nextMeta, modified_at: new Date().toISOString() });
+    } else {
+      const nextMeta = { ...node.metadata };
+      delete nextMeta[key];
+      node.replace({ metadata: nextMeta });
+    }
+    triage.storage.store.updateOne(node);
   }
 
   @action
@@ -1130,23 +1256,19 @@ class TreeActions {
   @action
   addDependency(state: AppViewState, itemId: string, dependsOnId: string): boolean {
     const store = triage.storage.store;
-    const item = store.getItem(itemId);
-    const dep = store.getItem(dependsOnId);
+    const item = ensureTaskItemInStore(store, itemId);
+    const dep = ensureTaskItemInStore(store, dependsOnId);
     if (!item || !dep) return false;
     if (store.wouldCreateDepCycle(itemId, dependsOnId)) return false;
 
-    const current = parseDependsOn(item.metadata);
+    const current = item.dependsOn;
     if (current.includes(dependsOnId)) return true;
 
     const prevIdx = state.reviewMode
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    const nextMeta = {
-      ...item.metadata,
-      "depends-on": formatDependsOn([...current, dependsOnId]),
-    };
-    item.replace({ metadata: nextMeta });
+    item.replace({ depends_on: [...current, dependsOnId] });
     store.updateOne(item);
 
     if (state.reviewMode) {
@@ -1160,14 +1282,10 @@ class TreeActions {
     const store = triage.storage.store;
     const item = store.getItem(itemId);
     if (!item) return;
-    const current = parseDependsOn(item.metadata);
+    const current = item.dependsOn;
     if (!current.includes(dependsOnId)) return;
 
-    const next = current.filter((id) => id !== dependsOnId);
-    const nextMeta = { ...item.metadata };
-    if (next.length) nextMeta["depends-on"] = formatDependsOn(next);
-    else delete nextMeta["depends-on"];
-    item.replace({ metadata: nextMeta });
+    item.replace({ depends_on: current.filter((id) => id !== dependsOnId) });
     store.updateOne(item);
   }
 
@@ -1201,13 +1319,10 @@ class TreeActions {
     const dependentId = link.mode === "depends-on" ? link.itemId : targetId;
     const blockerId = link.mode === "depends-on" ? targetId : link.itemId;
     const dependent = triage.storage.store.getItem(dependentId);
-    if (dependent) {
-      const existing = parseDependsOn(dependent.metadata);
-      if (existing.includes(blockerId)) {
-        this.removeDependency(state, dependentId, blockerId);
-      } else {
-        this.addDependency(state, dependentId, blockerId);
-      }
+    if (dependent && dependent.dependsOn.includes(blockerId)) {
+      this.removeDependency(state, dependentId, blockerId);
+    } else {
+      this.addDependency(state, dependentId, blockerId);
     }
 
     if (!keepOpen) {
@@ -1224,15 +1339,15 @@ class TreeActions {
   @action
   jumpToItem(state: AppViewState, id: string): void {
     const store = triage.storage.store;
-    const item = store.getItem(id);
-    if (!item) return;
+    const node = store.getNode(id);
+    if (!node) return;
 
-    let cur = store.getItem(item.parentId);
+    let cur = store.getNode(node.parentId);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       state.collapsedIds.delete(cur.id);
-      cur = store.getItem(cur.parentId);
+      cur = store.getNode(cur.parentId);
     }
 
     state.selectedId = id;
@@ -1311,23 +1426,24 @@ class TreeActions {
   setReviewMode(state: AppViewState, on: boolean): void {
     state.reviewMode = on;
     if (on) {
-      // Unfold non-frozen branches locally so active/pending items aren't hidden during review
       const store = triage.storage.store;
       const expand = (parentId: string, ancFrozen: boolean, ancPrivate: boolean) => {
-        for (const item of store.childrenOf(parentId)) {
-          if (isArchivedMeta(item.metadata)) continue;
-          const effPrivate = ancPrivate || isPrivateMeta(item.metadata);
+        for (const node of store.treeChildrenOf(parentId)) {
+          if (node.archivedAt) continue;
+          const effPrivate = ancPrivate || node.isPrivate;
           if (state.hidePrivate && effPrivate) continue;
-          const effFrozen = ancFrozen || isFrozenMeta(item.metadata);
+          const ownFrozen =
+            node instanceof TaskItem &&
+            isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
+          const effFrozen = ancFrozen || ownFrozen;
           if (!effFrozen) {
-            state.collapsedIds.delete(item.id);
-            expand(item.id, effFrozen, effPrivate);
+            state.collapsedIds.delete(node.id);
+            expand(node.id, effFrozen, effPrivate);
           }
         }
       };
       expand(TREE_ROOT_ID, false, false);
 
-      // Pick current selection if reviewable, otherwise first reviewable item
       const rows = collectStoreTreeRows(store, state.hidePrivate, state.collapsedIds);
       const selRow = state.selectedId ? rows.find((r) => r.id === state.selectedId) : null;
       if (selRow && selRow.reviewable) {

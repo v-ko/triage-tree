@@ -14,6 +14,7 @@ import { UserIcon } from "./Icons";
 export interface ItemContextMenuState {
   itemId: string;
   itemTitle: string;
+  isProject?: boolean;
   x: number;
   y: number;
 }
@@ -259,7 +260,11 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
             <span className="item-ctx-icon">✦</span>
             <span className="item-ctx-text">
               <span className="item-ctx-title">
-                {busy ? "Spawning agent…" : "Assign to new agent"}
+                {busy
+                  ? "Spawning agent…"
+                  : menu.isProject
+                    ? "Add new agent to lobby"
+                    : "Assign to new agent"}
               </span>
               <span className="item-ctx-sub">
                 {state.t3Connected ? defaultModelName : "T3 offline"}
@@ -280,23 +285,25 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           </button>
         </div>
 
-        <button
-          type="button"
-          className="item-ctx-primary"
-          disabled={busy}
-          title={`Assign this issue to ${state.selfName}`}
-          onClick={() => {
-            noteActions.assignSelfToItem(state, menu.itemId);
-            onClose();
-          }}
-        >
-          <span className="item-ctx-icon human">
-            <UserIcon />
-          </span>
-          <span className="item-ctx-text">
-            <span className="item-ctx-title">Assign to {state.selfName}</span>
-          </span>
-        </button>
+        {!menu.isProject && (
+          <button
+            type="button"
+            className="item-ctx-primary"
+            disabled={busy}
+            title={`Assign this issue to ${state.selfName}`}
+            onClick={() => {
+              noteActions.assignSelfToItem(state, menu.itemId);
+              onClose();
+            }}
+          >
+            <span className="item-ctx-icon human">
+              <UserIcon />
+            </span>
+            <span className="item-ctx-text">
+              <span className="item-ctx-title">Assign to {state.selfName}</span>
+            </span>
+          </button>
+        )}
 
         {expanded && (
           <div className="item-ctx-chooser">

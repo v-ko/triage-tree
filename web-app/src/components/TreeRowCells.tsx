@@ -38,20 +38,24 @@ export const PhaseCell: React.FC<{
 }> = observer(({ state, row, linking }) => {
   const [dragStep, setDragStep] = useState<number | null>(null);
   const { item, effFrozen, derivedFrozenUntil, derivedFrozenSince } = row;
+  const isProject = item.nodeKind === "project";
   const closed = item.isDone || item.isRejected;
-  const canDragFreeze = !linking && !closed && !item.isPeriodicSelf;
+  const canDragFreeze = !linking && !isProject && !closed && !item.isPeriodicSelf;
   const ownPhase = closed ? null : item.getPeriodPhase(state.phaseScale);
   const phase =
     ownPhase ??
     (!closed && effFrozen && derivedFrozenUntil !== undefined
       ? computePeriodPhase(
-          derivedFrozenUntil
-            ? {
-                frozen: "true",
-                "frozen-until": derivedFrozenUntil,
-                ...(derivedFrozenSince ? { "frozen-since": derivedFrozenSince } : {}),
-              }
-            : { frozen: "true" },
+          {
+            status: "",
+            frozen: true,
+            frozenUntil: derivedFrozenUntil ?? null,
+            frozenSince: derivedFrozenSince ?? null,
+            period: null,
+            periodDays: null,
+            nextDue: null,
+            lastDone: null,
+          },
           state.phaseScale
         )
       : null);
@@ -139,10 +143,15 @@ export const ImportanceCell: React.FC<{
   state: AppViewState;
   itemId: string;
   importance: number;
-}> = observer(({ state, itemId, importance }) => {
+  disabled?: boolean;
+}> = observer(({ state, itemId, importance, disabled = false }) => {
   const [dragValue, setDragValue] = useState<number | null>(null);
   const displayVal = dragValue !== null ? dragValue : importance;
   const fillPct = Math.max(0, Math.min(100, (displayVal / 10) * 100));
+
+  if (disabled) {
+    return <div className="row-importance-col" />;
+  }
 
   return (
     <div

@@ -1,21 +1,10 @@
 import { runInAction } from "mobx";
-import { SERVER_BASE_URL, t3StateWsUrl } from "../config";
+import { SERVER_BASE_URL } from "../config";
 import type { AppViewState } from "../AppViewState";
+import type { AgentDisplayState, T3PendingRequest } from "../model/Agent";
 
-export type T3DisplayState =
-  | "regular"
-  | "settled"
-  | "frozen"
-  | "done"
-  | "running"
-  | "waiting"
-  | "error";
-
-export interface T3PendingRequest {
-  request_id: string;
-  summary: string;
-  created_at: string;
-}
+export type T3DisplayState = AgentDisplayState;
+export type { T3PendingRequest };
 
 export interface T3ThreadLiveState {
   thread_id: string;
@@ -118,6 +107,12 @@ export interface ForkThreadResult {
   title: string;
 }
 
+interface T3StatusResponse {
+  connected?: boolean;
+  environment_id?: string | null;
+  catalog?: T3Catalog;
+}
+
 async function readErrorDetail(resp: Response): Promise<string> {
   const raw = await resp.text().catch(() => "");
   if (raw) {
@@ -134,125 +129,75 @@ async function readErrorDetail(resp: Response): Promise<string> {
   return resp.statusText || `HTTP ${resp.status}`;
 }
 
-interface StateWsFrame {
-  type: "snapshot" | "thread" | "thread_removed" | "connection" | "catalog";
-  connected?: boolean;
-  environment_id?: string | null;
-  threads?: Record<string, T3ThreadLiveState>;
-  catalog?: T3Catalog;
-  thread_id?: string;
-  state?: T3ThreadLiveState;
-}
-
+/**
+ * Lightweight client for T3 Code bridge status/catalog and imperative commands.
+ * All live `T3Thread` entity state flows over the single SivKit `/store/ws` connection.
+ */
 export class T3Service {
-  private _ws: WebSocket | null = null;
   private _state: AppViewState | null = null;
-  private _reconnectTimer: number | null = null;
-  private _retryMs = 1000;
+  private _pollTimer: number | null = null;
   private _stopped = false;
+  private _onFocus: (() => void) | null = null;
 
   start(state: AppViewState): void {
     this._state = state;
     this._stopped = false;
-    this._connect();
+    this._onFocus = () => {
+      void this.refreshStatus();
+    };
+    window.addEventListener("focus", this._onFocus);
+    void this.refreshStatus();
   }
 
   stop(): void {
     this._stopped = true;
-    if (this._reconnectTimer !== null) {
-      window.clearTimeout(this._reconnectTimer);
-      this._reconnectTimer = null;
+    if (this._pollTimer !== null) {
+      window.clearTimeout(this._pollTimer);
+      this._pollTimer = null;
     }
-    if (this._ws) {
-      this._ws.close();
-      this._ws = null;
+    if (this._onFocus) {
+      window.removeEventListener("focus", this._onFocus);
+      this._onFocus = null;
     }
   }
 
-  private _connect(): void {
+  async refreshStatus(): Promise<void> {
     if (this._stopped || !this._state) return;
-    if (this._ws) {
-      this._ws.close();
-      this._ws = null;
+    if (this._pollTimer !== null) {
+      window.clearTimeout(this._pollTimer);
+      this._pollTimer = null;
     }
-    let ws: WebSocket;
+
+    let connected = false;
     try {
-      ws = new WebSocket(t3StateWsUrl());
-    } catch {
-      this._scheduleReconnect();
-      return;
-    }
-    this._ws = ws;
-
-    ws.onopen = () => {
-      this._retryMs = 1000;
-    };
-
-    ws.onmessage = (ev) => {
-      if (typeof ev.data !== "string" || !this._state) return;
-      let msg: StateWsFrame;
-      try {
-        msg = JSON.parse(ev.data) as StateWsFrame;
-      } catch {
-        return;
-      }
-      this._applyFrame(this._state, msg);
-    };
-
-    ws.onclose = () => {
-      if (this._ws === ws) this._ws = null;
-      if (this._state) {
+      const resp = await fetch(`${SERVER_BASE_URL}/api/t3/status`);
+      if (resp.ok) {
+        const data = (await resp.json()) as T3StatusResponse;
+        connected = Boolean(data.connected);
         runInAction(() => {
-          if (this._state) this._state.t3Connected = false;
+          if (!this._state) return;
+          this._state.t3Connected = connected;
+          if (data.environment_id !== undefined) {
+            this._state.t3EnvironmentId = data.environment_id ?? null;
+          }
+          if (data.catalog) {
+            this._state.t3Catalog = data.catalog;
+          }
         });
       }
-      this._scheduleReconnect();
-    };
+    } catch {
+      runInAction(() => {
+        if (this._state) this._state.t3Connected = false;
+      });
+    }
 
-    ws.onerror = () => {
-      ws.close();
-    };
-  }
-
-  private _scheduleReconnect(): void {
-    if (this._stopped || this._reconnectTimer !== null) return;
-    const delay = this._retryMs;
-    this._retryMs = Math.min(this._retryMs * 2, 5000);
-    this._reconnectTimer = window.setTimeout(() => {
-      this._reconnectTimer = null;
-      this._connect();
-    }, delay);
-  }
-
-  private _applyFrame(appState: AppViewState, msg: StateWsFrame): void {
-    runInAction(() => {
-      if (msg.type === "snapshot") {
-        appState.t3Connected = Boolean(msg.connected);
-        if (msg.environment_id !== undefined) {
-          appState.t3EnvironmentId = msg.environment_id ?? null;
-        }
-        appState.t3ThreadsById.clear();
-        if (msg.threads) {
-          for (const [tid, st] of Object.entries(msg.threads)) {
-            appState.t3ThreadsById.set(tid, st);
-          }
-        }
-        if (msg.catalog) {
-          appState.t3Catalog = msg.catalog;
-        }
-      } else if (msg.type === "catalog" && msg.catalog) {
-        appState.t3Catalog = msg.catalog;
-      } else if (msg.type === "connection") {
-        appState.t3Connected = Boolean(msg.connected);
-        if (msg.environment_id !== undefined) {
-          appState.t3EnvironmentId = msg.environment_id ?? null;
-        }
-      } else if (msg.type === "thread" && msg.thread_id && msg.state) {
-        appState.t3ThreadsById.set(msg.thread_id, msg.state);
-      } else if (msg.type === "thread_removed" && msg.thread_id) {
-        appState.t3ThreadsById.delete(msg.thread_id);
-      }
-    });
+    if (!this._stopped) {
+      const delayMs = connected ? 20_000 : 4_000;
+      this._pollTimer = window.setTimeout(() => {
+        this._pollTimer = null;
+        void this.refreshStatus();
+      }, delayMs);
+    }
   }
 
   async updateThreadState(
@@ -428,7 +373,7 @@ export class T3Service {
     if (!resp.ok) {
       if (resp.status === 404 || resp.status === 405) {
         const detail = await readErrorDetail(resp);
-        if (resp.status === 405 || /not found/i.test(detail) && !/TaskItem/i.test(detail)) {
+        if (resp.status === 405 || (/not found/i.test(detail) && !/TaskItem|Project/i.test(detail))) {
           throw new Error(
             "Endpoint unavailable — restart the triage-tree server to enable forking agents."
           );

@@ -5,8 +5,7 @@ import { treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { tandemActions } from "../actions/tandem";
 import { triage } from "../facade";
-import { isLocalT3Ref, parseT3ThreadUri, t3ThreadWebUrl } from "../model/Note";
-import { BUFFER_ROOT_ID, isSelfAssigneeUri } from "../model/TaskItem";
+import { BUFFER_ROOT_ID } from "../model/TaskItem";
 import {
   classifyVerticalVisibility,
   domRectToSimple,
@@ -63,11 +62,11 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
 
   const items = state.bufferItems;
   const bufferNotes = state.bufferNotes;
-  const unattachedT3 = state.unattachedT3Threads;
+  const bufferAgents = state.bufferAgents;
+  const unplacedAgents = state.unplacedAgents;
   const suggestions = state.resolvedSuggestions;
   const activeSuggestionId = state.hoveredSuggestionId ?? state.selectedSuggestionId;
 
-  // Partition suggestions: 1-to-1 buffer moves/promotes attach inline to their buffer card/pill
   const inlineClaimCounts = new Map<string, number>();
   for (const r of suggestions) {
     const id = r.treeInspection.inlineBufferEntityId;
@@ -84,7 +83,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
     }
   }
 
-  // Float buffer notes with an inline suggestion above untriaged ones
   const suggestedBufferNotes: NoteViewState[] = [];
   const regularBufferNotes: NoteViewState[] = [];
   for (const n of bufferNotes) {
@@ -140,7 +138,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
 
   useEffect(() => {
     triage.linkOverlay.notifyLayoutChanged();
-  }, [suggestions.length, bufferNotes.length, state.bufferWidth]);
+  }, [suggestions.length, bufferNotes.length, bufferAgents.length, state.bufferWidth]);
 
   const submit = () => {
     if (!input.trim()) return;
@@ -165,6 +163,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
     }
   };
 
+  const totalCount =
+    standaloneSuggestions.length + bufferAgents.length + bufferNotes.length + items.length;
+
   return (
     <aside
       className={`buffer-pane ${state.bufferCollapsed ? "collapsed" : ""} ${
@@ -177,14 +178,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         e.preventDefault();
         const ctrlHeld = Boolean(e.ctrlKey || e.metaKey);
         let wantsFork = false;
-        if (ctrlHeld && drag.source === "assignee" && drag.uri && !isSelfAssigneeUri(drag.uri)) {
-          const ref = parseT3ThreadUri(drag.uri);
-          wantsFork = Boolean(ref && isLocalT3Ref(ref, state.t3EnvironmentId));
-        } else if (ctrlHeld && drag.source === "note" && drag.ids.length === 1) {
-          const draggedNote = state.notesById.get(drag.ids[0]);
-          wantsFork = Boolean(
-            draggedNote?.t3Ref && isLocalT3Ref(draggedNote.t3Ref, state.t3EnvironmentId)
-          );
+        if (ctrlHeld && drag.source === "agent" && drag.ids.length === 1) {
+          const ag = state.agentsById.get(drag.ids[0]);
+          wantsFork = Boolean(ag && ag.isLocalT3(state.t3EnvironmentId));
         }
         e.dataTransfer.dropEffect = wantsFork ? "copy" : "move";
         setCardDrop(null);
@@ -198,12 +194,12 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         const drag = dragRef.current;
         const isFork = Boolean(e.ctrlKey || e.metaKey);
         if (drag) {
-          if (drag.source === "assignee") {
-            if (isFork && drag.uri) {
-              if (!isSelfAssigneeUri(drag.uri)) {
-                const ref = parseT3ThreadUri(drag.uri);
-                if (ref && isLocalT3Ref(ref, state.t3EnvironmentId)) {
-                  void noteActions.forkAgentToBuffer(state, ref.threadId);
+          if (drag.source === "agent") {
+            for (const agId of drag.ids) {
+              if (isFork) {
+                const ag = state.agentsById.get(agId);
+                if (ag && ag.isLocalT3(state.t3EnvironmentId)) {
+                  void noteActions.forkAgentToBuffer(state, ag.id);
                 } else {
                   noteActions.setStatusBanner(
                     state,
@@ -211,34 +207,17 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                     4000
                   );
                 }
-              }
-            } else {
-              for (const itemId of drag.ids) {
-                noteActions.unassignItem(state, itemId, true);
+              } else {
+                noteActions.moveAgent(state, agId, BUFFER_ROOT_ID, { prepend: true });
               }
             }
+          } else if (drag.source === "human") {
+            for (const itemId of drag.ids) {
+              noteActions.unassignItem(state, itemId, true);
+            }
           } else if (drag.source === "note" || drag.source === "buffer-note") {
-            if (isFork && drag.source === "note") {
-              for (const nid of drag.ids) {
-                const draggedNote = state.notesById.get(nid);
-                if (draggedNote?.t3Ref) {
-                  if (isLocalT3Ref(draggedNote.t3Ref, state.t3EnvironmentId)) {
-                    void noteActions.forkAgentToBuffer(state, draggedNote.t3Ref.threadId);
-                  } else {
-                    noteActions.setStatusBanner(
-                      state,
-                      { kind: "error", message: "Only local T3 threads can be forked." },
-                      4000
-                    );
-                  }
-                } else {
-                  noteActions.reparentNote(state, nid, BUFFER_ROOT_ID);
-                }
-              }
-            } else {
-              for (const nid of drag.ids) {
-                noteActions.reparentNote(state, nid, BUFFER_ROOT_ID);
-              }
+            for (const nid of drag.ids) {
+              noteActions.reparentNote(state, nid, BUFFER_ROOT_ID);
             }
           } else {
             treeActions.moveItemsToBuffer(state, drag.ids, null, "after");
@@ -251,25 +230,23 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
     >
       <div className="buffer-header">
         <span className="buffer-title">Buffer</span>
-        <span className="buffer-count">
-          {standaloneSuggestions.length + bufferNotes.length + items.length}
-        </span>
+        <span className="buffer-count">{totalCount}</span>
         <div className="spacer" />
         <button
-          className={`hdr-btn buf-t3-pull-btn ${unattachedT3.length > 0 ? "has-items" : ""}`}
+          className={`hdr-btn buf-t3-pull-btn ${unplacedAgents.length > 0 ? "has-items" : ""}`}
           type="button"
-          disabled={!state.t3Connected || unattachedT3.length === 0}
+          disabled={!state.t3Connected || unplacedAgents.length === 0}
           title={
             !state.t3Connected
               ? "Not connected to local T3 Code server"
-              : unattachedT3.length > 0
-                ? `Pull ${unattachedT3.length} unsettled T3 thread${unattachedT3.length === 1 ? "" : "s"} not yet in tree into buffer`
-                : "All unsettled T3 threads are already in the tree or buffer"
+              : unplacedAgents.length > 0
+                ? `Pull ${unplacedAgents.length} unsettled T3 agent${unplacedAgents.length === 1 ? "" : "s"} into matching Project lobbies or Buffer`
+                : "All unsettled T3 agents are already placed in the tree or buffer"
           }
-          onClick={() => noteActions.importUnattachedT3ThreadsToBuffer(state)}
+          onClick={() => noteActions.pullUnplacedAgents(state)}
         >
           <ChatNoteIcon />
-          <span>+{unattachedT3.length}</span>
+          <span>+{unplacedAgents.length}</span>
         </button>
         <button
           className="hdr-btn icon-btn"
@@ -332,31 +309,139 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
           />
         ))}
 
-        {standaloneSuggestions.length === 0 && bufferNotes.length === 0 && items.length === 0 && (
+        {totalCount === 0 && (
           <div className="buffer-empty">
             Buffer is empty.
             <br />
-            Add notes above, drag from the tree, pull unsettled T3 threads, or have an agent push
+            Add notes above, drag from the tree, pull unsettled T3 agents, or have an agent push
             Suggestions via MCP / REST API.
           </div>
         )}
 
-        {orderedBufferNotes.map((note) => {
-          const t3Ref = note.t3Ref;
-          const isLocalT3 = isLocalT3Ref(t3Ref, state.t3EnvironmentId);
-          const live =
-            t3Ref && isLocalT3 ? state.t3ThreadsById.get(t3Ref.threadId) ?? null : null;
-          const displayState = live?.display_state ?? "regular";
-          const displayTitle =
-            (live?.title && live.title !== "New thread" ? live.title : "") ||
-            note.text ||
-            live?.title ||
-            (t3Ref ? `T3 ${t3Ref.threadId.slice(0, 8)}` : note.url || "Untitled note");
-          const isActiveChat = Boolean(
-            t3Ref && isLocalT3 && state.activeChatThreadId === t3Ref.threadId
+        {/* First-class Agent entities parked in Buffer */}
+        {bufferAgents.map((agent) => {
+          const isLocalT3 = agent.isLocalT3(state.t3EnvironmentId);
+          const isActiveChat = isLocalT3 && state.activeChatThreadId === agent.id;
+          const webUrl = agent.webUrl(state.t3EnvironmentId);
+          const inlineSugg = inlineByEntityId.get(agent.id) ?? null;
+          const isSuggActive = Boolean(
+            inlineSugg && activeSuggestionId === inlineSugg.suggestion.id
           );
-          const webUrl = note.url ? t3ThreadWebUrl(note.url, state.t3EnvironmentId) : null;
-          const isPlainTextNote = !t3Ref && !note.url;
+          const isSuggSelected = Boolean(
+            inlineSugg && state.selectedSuggestionId === inlineSugg.suggestion.id
+          );
+
+          return (
+            <div
+              key={`buf-agent-${agent.id}`}
+              data-buffer-entity-id={agent.id}
+              className={[
+                "buf-card buf-note-card is-t3",
+                inlineSugg ? "has-suggestion" : "",
+                isSuggActive ? "sugg-active" : "",
+                isActiveChat || isSuggSelected ? "selected" : "",
+                agent.displayState === "settled" ? "is-settled" : "",
+                agent.displayState === "done" ? "is-unread" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              draggable
+              onDragStart={(e) => {
+                dragRef.current = {
+                  source: "agent",
+                  ids: [agent.id],
+                  sourceParentId: BUFFER_ROOT_ID,
+                  title: agent.name,
+                };
+                e.dataTransfer.effectAllowed = "copyMove";
+                e.dataTransfer.setData("text/plain", agent.id);
+              }}
+              onDragEnd={() => {
+                dragRef.current = null;
+                setDropOverPane(null);
+                setCardDrop(null);
+              }}
+            >
+              <div className="buf-card-top">
+                <AgentChatPill
+                  title={agent.name}
+                  tooltip={
+                    isLocalT3
+                      ? `${agent.name}\nClick to open in T3 · right-click to open here or rename · drag onto a project or issue · Ctrl+drag to fork`
+                      : agent.uri
+                  }
+                  displayState={agent.displayState}
+                  isLocalT3={isLocalT3}
+                  isActiveChat={isActiveChat}
+                  isArchived={agent.archived}
+                  snoozedUntil={agent.snoozedUntil}
+                  connected={state.t3Connected}
+                  fillWidth
+                  onOpen={(e) => {
+                    e.stopPropagation();
+                    void noteActions.openInT3(state, agent.t3Ref, webUrl);
+                  }}
+                  onOpenHere={
+                    isLocalT3 ? () => noteActions.openT3Chat(state, agent.id) : undefined
+                  }
+                  onSelectState={
+                    isLocalT3
+                      ? (target, opts) =>
+                          void noteActions
+                            .setT3ThreadTargetState(state, agent.id, target, opts)
+                            .catch(() => {})
+                      : undefined
+                  }
+                  onRename={
+                    isLocalT3
+                      ? async (opts) => {
+                          await noteActions.renameT3Agent(agent.id, opts);
+                        }
+                      : undefined
+                  }
+                />
+                {webUrl && (
+                  <a
+                    className="buf-card-del buf-note-ext"
+                    href={webUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open in T3 Code"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <ExternalLinkIcon />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="buf-card-del"
+                  title="Dismiss from buffer (keeps T3 thread)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    noteActions.unparkAgent(state, agent.id);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+              {inlineSugg && (
+                <InlineSuggestionBar
+                  state={state}
+                  resolved={inlineSugg}
+                  rawSourceText={agent.name}
+                  editingSugg={editingSugg}
+                  setEditingSugg={setEditingSugg}
+                  onCommitEdit={commitSuggEdit}
+                />
+              )}
+            </div>
+          );
+        })}
+
+        {/* Buffer Notes (plain text jottings & external URL bookmarks) */}
+        {orderedBufferNotes.map((note) => {
+          const isPlainTextNote = !note.url;
+          const displayTitle = note.text || note.url || "Untitled note";
           const dropCls =
             cardDrop && cardDrop.id === note.id ? `drop-${cardDrop.position}` : "";
 
@@ -370,9 +455,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
 
           const handleOpenNote = (e: React.MouseEvent) => {
             e.stopPropagation();
-            if (t3Ref) {
-              void noteActions.openInT3(state, t3Ref, webUrl);
-            } else if (/^https?:\/\//i.test(note.url)) {
+            if (/^https?:\/\//i.test(note.url)) {
               window.open(note.url, "_blank", "noopener,noreferrer");
             }
           };
@@ -427,13 +510,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   const drag = dragRef.current;
                   if (!drag || (drag.source !== "buffer-note" && drag.source !== "note")) return;
                   if (drag.ids.includes(note.id)) return;
-                  if (
-                    (e.ctrlKey || e.metaKey) &&
-                    drag.source === "note" &&
-                    drag.ids.some((nid) => Boolean(state.notesById.get(nid)?.t3Ref))
-                  ) {
-                    return;
-                  }
                   e.preventDefault();
                   e.stopPropagation();
                   e.dataTransfer.dropEffect = "move";
@@ -447,13 +523,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   if (
                     dragRef.current?.source !== "buffer-note" &&
                     dragRef.current?.source !== "note"
-                  ) {
-                    return;
-                  }
-                  if (
-                    (e.ctrlKey || e.metaKey) &&
-                    dragRef.current.source === "note" &&
-                    dragRef.current.ids.some((nid) => Boolean(state.notesById.get(nid)?.t3Ref))
                   ) {
                     return;
                   }
@@ -577,12 +646,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
               {...suggHandlers}
               className={[
                 "buf-card buf-note-card",
-                t3Ref ? "is-t3" : "",
                 inlineSugg ? "has-suggestion" : "",
                 isSuggActive ? "sugg-active" : "",
-                isActiveChat || isSuggSelected ? "selected" : "",
-                displayState === "settled" ? "is-settled" : "",
-                displayState === "done" ? "is-unread" : "",
+                isSuggSelected ? "selected" : "",
                 dropCls,
               ]
                 .filter(Boolean)
@@ -590,7 +656,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
               draggable
               onDragStart={(e) => {
                 dragRef.current = { source: "note", ids: [note.id] };
-                e.dataTransfer.effectAllowed = t3Ref ? "copyMove" : "move";
+                e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData("text/plain", note.id);
               }}
               onDragEnd={() => {
@@ -600,67 +666,21 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
               }}
             >
               <div className="buf-card-top">
-                {t3Ref ? (
-                  <AgentChatPill
-                    title={displayTitle}
-                    tooltip={
-                      isLocalT3
-                        ? `${displayTitle}\nClick to open in T3 · right-click to open here or rename · drag onto an issue · Ctrl+drag to fork`
-                        : note.url
-                    }
-                    displayState={displayState}
-                    isLocalT3={isLocalT3}
-                    isActiveChat={isActiveChat}
-                    isArchived={Boolean(live?.archived)}
-                    snoozedUntil={live?.snoozed_until ?? null}
-                    hasNotes={Boolean(note.notesHint.trim())}
-                    notesHint={note.notesHint}
-                    connected={state.t3Connected}
-                    fillWidth
-                    onOpen={handleOpenNote}
-                    onOpenHere={
-                      isLocalT3 ? () => noteActions.openT3Chat(state, t3Ref.threadId) : undefined
-                    }
-                    onSelectState={(target, opts) =>
-                      void noteActions
-                        .setT3ThreadTargetState(state, t3Ref.threadId, target, opts)
-                        .catch(() => {})
-                    }
-                    onRename={async (opts) => {
-                      await noteActions.renameT3Agent(t3Ref.threadId, opts);
-                    }}
-                  />
-                ) : (
-                  <>
-                    <span className="buf-note-icon">
-                      <LinkNoteIcon />
-                    </span>
-                    <button
-                      type="button"
-                      className="buf-note-title-btn"
-                      title={note.url}
-                      onClick={handleOpenNote}
-                    >
-                      {displayTitle}
-                    </button>
-                  </>
-                )}
-                {webUrl && (
-                  <a
-                    className="buf-card-del buf-note-ext"
-                    href={webUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Open in T3 Code"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <ExternalLinkIcon />
-                  </a>
-                )}
+                <span className="buf-note-icon">
+                  <LinkNoteIcon />
+                </span>
+                <button
+                  type="button"
+                  className="buf-note-title-btn"
+                  title={note.url}
+                  onClick={handleOpenNote}
+                >
+                  {displayTitle}
+                </button>
                 <button
                   type="button"
                   className="buf-card-del"
-                  title="Remove from buffer (keeps T3 thread)"
+                  title="Remove from buffer"
                   onClick={(e) => {
                     e.stopPropagation();
                     noteActions.deleteNote(state, note.id);
@@ -683,10 +703,11 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
           );
         })}
 
+        {/* TaskItems / Projects parked in Buffer */}
         {items.map((item) => {
           const dropCls =
             cardDrop && cardDrop.id === item.id ? `drop-${cardDrop.position}` : "";
-          const frozenUntil = item.metadata["frozen-until"];
+          const frozenUntil = item.frozenUntil;
 
           return (
             <div
@@ -711,7 +732,8 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   !drag ||
                   drag.source === "note" ||
                   drag.source === "buffer-note" ||
-                  drag.source === "assignee"
+                  drag.source === "agent" ||
+                  drag.source === "human"
                 ) {
                   return;
                 }
@@ -729,7 +751,8 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                 if (
                   dragRef.current?.source === "note" ||
                   dragRef.current?.source === "buffer-note" ||
-                  dragRef.current?.source === "assignee"
+                  dragRef.current?.source === "agent" ||
+                  dragRef.current?.source === "human"
                 ) {
                   return;
                 }
@@ -762,7 +785,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   ×
                 </button>
               </div>
-              {item.notes && <div className="buf-card-notes">{item.notes}</div>}
+              {item.description && <div className="buf-card-notes">{item.description}</div>}
               {item.isFrozenSelf && (
                 <div className="buf-card-meta">
                   <span

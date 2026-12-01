@@ -81,6 +81,7 @@ export interface TreeDeltaInspection {
 
 function extractTitleFromPayload(fwd: Record<string, unknown>): string {
   if (typeof fwd.title === "string" && fwd.title.trim()) return fwd.title.trim();
+  if (typeof fwd.name === "string" && fwd.name.trim()) return fwd.name.trim();
   const content = fwd.content as Record<string, unknown> | undefined;
   if (content && typeof content === "object") {
     if (typeof content.text === "string" && content.text.trim()) return content.text.trim();
@@ -91,6 +92,7 @@ function extractTitleFromPayload(fwd: Record<string, unknown>): string {
 }
 
 function inferCreatedEntityKind(fwd: Record<string, unknown>): EntityKind {
+  if (fwd.type_name === "T3Thread" || fwd.type_name === "Agent") return "chat";
   if (fwd.type_name !== "Note") return "issue";
   const content = fwd.content as Record<string, unknown> | undefined;
   const url = typeof content?.url === "string" ? content.url : "";
@@ -124,12 +126,18 @@ export function inspectSuggestionDelta(
       const parentId = String(fwd.parent_id ?? TREE_ROOT_ID);
       const rank = typeof fwd.rank === "number" ? fwd.rank : 1;
       const title = extractTitleFromPayload(fwd);
-      const notes = typeof fwd.notes === "string" ? fwd.notes : "";
+      const notes =
+        typeof fwd.description === "string"
+          ? fwd.description
+          : typeof fwd.notes === "string"
+            ? fwd.notes
+            : "";
       const isNote = fwd.type_name === "Note";
       const entityKind = inferCreatedEntityKind(fwd);
       const meta = (fwd.metadata as Record<string, unknown> | undefined) || {};
-      const isFrozen = meta.frozen === "true" || meta.frozen === true;
-      const isProject = meta.kind === "project";
+      const isFrozen =
+        fwd.frozen === true || meta.frozen === "true" || meta.frozen === true;
+      const isProject = fwd.type_name === "Project" || meta.kind === "project";
       if (existingMeta(id)) {
         problems.push(`Item "${title}" (${id}) already exists.`);
       }
@@ -194,9 +202,9 @@ export function inspectSuggestionDelta(
   const isValidParent = (parentId: string): boolean => {
     if (parentId === TREE_ROOT_ID || parentId === BUFFER_ROOT_ID) return true;
     const created = createdById.get(parentId);
-    if (created) return !created.isNote;
+    if (created) return created.entityKind !== "chat";
     const existing = existingMeta(parentId);
-    return Boolean(existing && !existing.isNote);
+    return Boolean(existing && existing.entityKind !== "chat");
   };
 
   const hasBufferDeletion = deletedItems.some((d) => d.parentId === BUFFER_ROOT_ID);

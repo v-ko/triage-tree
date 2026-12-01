@@ -21,6 +21,7 @@ export class Project extends TreeNode<ProjectData> {
     t3ProjectId?: string | null;
     isPrivate?: boolean;
     archivedAt?: string | null;
+    createdAt?: string;
     metadata?: Record<string, string>;
     id?: string;
   }): Project {
@@ -28,7 +29,7 @@ export class Project extends TreeNode<ProjectData> {
       id: opts.id ?? createId(),
       parent_id: opts.parentId,
       rank: opts.rank,
-      created_at: new Date().toISOString(),
+      created_at: opts.createdAt ?? new Date().toISOString(),
       title: opts.title,
       description: opts.description ?? "",
       t3_project_id: opts.t3ProjectId ?? null,

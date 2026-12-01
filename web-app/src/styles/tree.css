@@ -437,6 +437,13 @@
 .row.is-frozen .project-icon {
   color: #8ca8c7;
 }
+.project-lobby-agents {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
 .detail-t3-project-row {
   display: flex;
   align-items: center;

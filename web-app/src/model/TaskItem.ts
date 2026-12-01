@@ -1,73 +1,120 @@
-import { Entity, EntityData, entityType } from "sivkit/model/Entity";
+import { entityType } from "sivkit/model/Entity";
 import { createId } from "sivkit/util/base";
-import type { ItemMetadata } from "./taskLogic";
+import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode, TreeNodeData } from "./TreeNode";
+import type { IssueStatus, ItemMetadata } from "./taskLogic";
 
 export * from "./taskLogic";
+export { BUFFER_ROOT_ID, TREE_ROOT_ID };
 
-export const TREE_ROOT_ID = "__tree_root__";
-export const BUFFER_ROOT_ID = "__buffer_root__";
-
-export interface TaskItemData extends EntityData {
-  id: string;
-  parent_id: string;
+export interface TaskItemData extends TreeNodeData {
   title: string;
-  notes: string;
-  rank: number;
-  collapsed: boolean;
+  description: string;
+  status: IssueStatus;
+  importance: number;
+  frozen: boolean;
+  frozen_until: string | null;
+  frozen_since: string | null;
+  period: string | null;
+  period_days: string | null;
+  next_due: string | null;
+  last_done: string | null;
+  depends_on: string[];
+  human_assignee: string | null;
+  last_assignee_name: string | null;
+  private: boolean;
+  archived_at: string | null;
+  external_ref: Record<string, unknown> | null;
   metadata: ItemMetadata;
-  created_at: string;
 }
 
 @entityType("TaskItem")
-export class TaskItem extends Entity<TaskItemData> {
+export class TaskItem extends TreeNode<TaskItemData> {
   static create(
     parentId: string,
     title: string,
     rank: number,
-    notes: string = "",
-    metadata: ItemMetadata = {}
+    opts?: Partial<Omit<TaskItemData, "id" | "parent_id" | "title" | "rank">> & {
+      id?: string;
+    }
   ): TaskItem {
     return new TaskItem({
-      id: createId(),
+      id: opts?.id ?? createId(),
       parent_id: parentId,
-      title,
-      notes,
       rank,
-      collapsed: false,
-      metadata: { ...metadata },
-      created_at: new Date().toISOString(),
+      created_at: opts?.created_at ?? new Date().toISOString(),
+      title,
+      description: opts?.description ?? "",
+      status: opts?.status ?? "",
+      importance: opts?.importance ?? 0,
+      frozen: opts?.frozen ?? false,
+      frozen_until: opts?.frozen_until ?? null,
+      frozen_since: opts?.frozen_since ?? null,
+      period: opts?.period ?? null,
+      period_days: opts?.period_days ?? null,
+      next_due: opts?.next_due ?? null,
+      last_done: opts?.last_done ?? null,
+      depends_on: opts?.depends_on ? [...opts.depends_on] : [],
+      human_assignee: opts?.human_assignee ?? null,
+      last_assignee_name: opts?.last_assignee_name ?? null,
+      private: opts?.private ?? false,
+      archived_at: opts?.archived_at ?? null,
+      external_ref: opts?.external_ref ? { ...opts.external_ref } : null,
+      metadata: opts?.metadata ? { ...opts.metadata } : {},
     });
-  }
-
-  static sortByRank<T extends { rank: number; id: string }>(items: T[]): T[] {
-    return [...items].sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
-  }
-
-  static getNewRankAt(siblings: { rank: number; id: string }[], index: number): number {
-    const sorted = TaskItem.sortByRank(siblings);
-    const n = sorted.length;
-    if (n === 0) return 1;
-    if (index < 0 || index >= n) return sorted[n - 1].rank + 1;
-    if (index === 0) return sorted[0].rank / 2;
-    return (sorted[index - 1].rank + sorted[index].rank) / 2;
   }
 
   get title(): string {
     return this._data.title;
   }
-  get notes(): string {
-    return this._data.notes;
+  get description(): string {
+    return this._data.description;
   }
-  get rank(): number {
-    return this._data.rank;
+  get status(): IssueStatus {
+    return this._data.status;
   }
-  get collapsed(): boolean {
-    return this._data.collapsed;
+  get importance(): number {
+    return this._data.importance;
+  }
+  get frozen(): boolean {
+    return this._data.frozen;
+  }
+  get frozenUntil(): string | null {
+    return this._data.frozen_until;
+  }
+  get frozenSince(): string | null {
+    return this._data.frozen_since;
+  }
+  get period(): string | null {
+    return this._data.period;
+  }
+  get periodDays(): string | null {
+    return this._data.period_days;
+  }
+  get nextDue(): string | null {
+    return this._data.next_due;
+  }
+  get lastDone(): string | null {
+    return this._data.last_done;
+  }
+  get dependsOn(): string[] {
+    return this._data.depends_on || [];
+  }
+  get humanAssignee(): string | null {
+    return this._data.human_assignee;
+  }
+  get lastAssigneeName(): string | null {
+    return this._data.last_assignee_name;
+  }
+  get isPrivate(): boolean {
+    return this._data.private;
+  }
+  get archivedAt(): string | null {
+    return this._data.archived_at;
+  }
+  get externalRef(): Record<string, unknown> | null {
+    return this._data.external_ref;
   }
   get metadata(): ItemMetadata {
     return this._data.metadata || {};
-  }
-  get createdAt(): string {
-    return this._data.created_at;
   }
 }

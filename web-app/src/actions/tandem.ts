@@ -47,13 +47,14 @@ class SuggestionActions {
       }
     }
     if (patch.notes !== undefined && !isNote) {
-      fwd.notes = patch.notes;
+      fwd.description = patch.notes;
     }
     if (patch.frozen !== undefined && !isNote) {
-      const meta = { ...((fwd.metadata as Record<string, unknown>) || {}) };
-      if (patch.frozen) meta.frozen = "true";
-      else delete meta.frozen;
-      fwd.metadata = meta;
+      fwd.frozen = Boolean(patch.frozen);
+      if (!patch.frozen) {
+        fwd.frozen_until = null;
+        fwd.frozen_since = null;
+      }
     }
 
     sugg.replace({ delta_json: JSON.stringify(nextDelta) });

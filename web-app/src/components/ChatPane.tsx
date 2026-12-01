@@ -112,17 +112,18 @@ export const ChatPane: React.FC<{ state: AppViewState }> = observer(({ state }) 
 
   if (!threadId) return null;
 
-  const shellState = state.t3ThreadsById.get(threadId) ?? null;
-  const live = shellState ?? streamState;
-  const displayState = live?.display_state ?? "regular";
+  const storedAgent = state.agentsById.get(threadId) ?? null;
+  const displayState = storedAgent?.displayState ?? streamState?.display_state ?? "regular";
   const isRunning =
-    shellState !== null ? shellState.is_running : Boolean(streamState?.is_running);
+    storedAgent !== null ? storedAgent.isRunning : Boolean(streamState?.is_running);
   const pendingReq =
-    shellState !== null ? shellState.pending_request : (streamState?.pending_request ?? null);
+    storedAgent !== null ? storedAgent.pendingRequest : (streamState?.pending_request ?? null);
   const title =
-    (live?.title && live.title !== "New thread" ? live.title : "") ||
+    (storedAgent?.rawName && storedAgent.rawName !== "New thread" ? storedAgent.rawName : "") ||
+    (streamState?.title && streamState.title !== "New thread" ? streamState.title : "") ||
     ctx?.fallbackTitle ||
-    live?.title ||
+    storedAgent?.name ||
+    streamState?.title ||
     `T3 ${threadId.slice(0, 8)}`;
   const chain = ctx ? ctx.chain : [];
   const webUrl = ctx?.url

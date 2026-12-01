@@ -135,7 +135,7 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         title="Toggle Buffer panel"
         onClick={() => treeActions.toggleBufferCollapsed(state)}
       >
-        Buffer ({state.suggestions.length + state.bufferNotes.length + state.bufferItems.length})
+        Buffer ({state.suggestions.length + state.bufferAgents.length + state.bufferNotes.length + state.bufferItems.length})
       </button>
       <ArchiveSettledModal
         state={state}

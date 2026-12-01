@@ -11,10 +11,6 @@ export function storeWsUrl(): string {
   return `${wsBase()}/store/ws`;
 }
 
-export function t3StateWsUrl(): string {
-  return `${wsBase()}/ws/t3/state`;
-}
-
 export function t3ChatWsUrl(threadId: string): string {
   return `${wsBase()}/ws/t3/chat/${encodeURIComponent(threadId)}`;
 }
