@@ -212,7 +212,7 @@
 .tree-pane {
   flex: 1;
   overflow-y: auto;
-  padding: 0 0 32px 0;
+  padding: 0;
   min-width: 0;
   outline: none;
   position: relative;
