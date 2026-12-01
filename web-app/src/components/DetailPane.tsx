@@ -1,38 +1,178 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
-import { AgentViewState, AppViewState } from "../AppViewState";
-import { treeActions } from "../actions/tree";
+import { AgentViewState, AppViewState, TreeNodeViewState } from "../AppViewState";
+import { type DetailDraft, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
-import { BUFFER_ROOT_ID, type IssueStatus, type ItemKind } from "../model/TaskItem";
+import {
+  BUFFER_ROOT_ID,
+  isPeriodicDueTask,
+  type IssueStatus,
+  type ItemKind,
+} from "../model/TaskItem";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
 import { PeriodicControl } from "./PeriodicControl";
 
+function draftFromItem(item: TreeNodeViewState): DetailDraft {
+  const isFolder = item.nodeKind === "folder";
+  const isProject = isFolder && item.isProject;
+  return {
+    title: item.title,
+    description: item.description,
+    kind: isProject ? "project" : item.nodeKind,
+    status: item.status,
+    done: item.isDone,
+    importance: item.importance,
+    frozen: item.isFrozenSelf,
+    frozenUntil: item.frozenUntil,
+    period: item.periodSpec,
+    periodDays: item.periodDays,
+    nextDue: item.nextDue,
+    t3ProjectId: item.t3ProjectId,
+    isPrivate: item.isPrivateSelf,
+    metadata: { ...item.metadata },
+  };
+}
+
+function isMetaEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
+  return (
+    a.title === b.title &&
+    a.description === b.description &&
+    a.kind === b.kind &&
+    a.status === b.status &&
+    a.done === b.done &&
+    a.importance === b.importance &&
+    a.frozen === b.frozen &&
+    a.frozenUntil === b.frozenUntil &&
+    a.period === b.period &&
+    a.periodDays === b.periodDays &&
+    a.nextDue === b.nextDue &&
+    a.t3ProjectId === b.t3ProjectId &&
+    a.isPrivate === b.isPrivate &&
+    isMetaEqual(a.metadata, b.metadata)
+  );
+}
+
 export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }) => {
+  const [draft, setDraft] = useState<DetailDraft | null>(null);
   const [metaKey, setMetaKey] = useState("");
   const [metaVal, setMetaVal] = useState("");
   const [attachUri, setAttachUri] = useState("");
   const [attachTitle, setAttachTitle] = useState("");
   const [blockerQuery, setBlockerQuery] = useState("");
 
-  useEffect(() => {
-    setBlockerQuery("");
-    setAttachUri("");
-    setAttachTitle("");
-  }, [state.detailId]);
+  const draftItemIdRef = useRef<string | null>(null);
+  const prevBaselineRef = useRef<DetailDraft | null>(null);
+  const saveRef = useRef<() => void>(() => {});
 
   const item = state.detailItem;
-  if (!item) return null;
+  const baseline = item ? draftFromItem(item) : null;
 
-  const isFolder = item.nodeKind === "folder";
-  const isProject = isFolder && item.isProject;
-  const isNote = item.nodeKind === "note";
-  const isIssue = item.nodeKind === "issue";
-  const uiKind: ItemKind | "project" = isProject ? "project" : item.nodeKind;
+  // Resolve current draft synchronously so switching items or external updates while clean never flicker
+  let activeDraft: DetailDraft | null = null;
+  if (item && baseline) {
+    if (draftItemIdRef.current !== item.id) {
+      activeDraft = baseline;
+    } else if (draft === null) {
+      activeDraft = baseline;
+    } else if (prevBaselineRef.current && isDraftEqual(draft, prevBaselineRef.current)) {
+      activeDraft = baseline;
+    } else {
+      activeDraft = draft;
+    }
+  }
 
-  const extraMeta = Object.entries(item.metadata);
+  // Keep refs & reset local inputs when switching items or closing panel
+  useEffect(() => {
+    const nextId = item?.id ?? null;
+    if (draftItemIdRef.current !== nextId) {
+      draftItemIdRef.current = nextId;
+      setDraft(null);
+      setMetaKey("");
+      setMetaVal("");
+      setBlockerQuery("");
+      setAttachUri("");
+      setAttachTitle("");
+    } else if (draft !== null && baseline && isDraftEqual(draft, baseline)) {
+      setDraft(null);
+    }
+    prevBaselineRef.current = baseline;
+  }, [item?.id, baseline, draft]);
+
+  const isDirty = Boolean(
+    baseline &&
+      activeDraft &&
+      (!isDraftEqual(activeDraft, baseline) || Boolean(metaKey.trim()))
+  );
+
+  const handleSave = () => {
+    if (!item || !activeDraft || !isDirty) return;
+    let nextDraft = activeDraft;
+    if (metaKey.trim()) {
+      nextDraft = {
+        ...activeDraft,
+        metadata: {
+          ...activeDraft.metadata,
+          [metaKey.trim()]: metaVal.trim() || "true",
+        },
+      };
+      setMetaKey("");
+      setMetaVal("");
+    }
+    treeActions.saveDetailDraft(state, item.id, nextDraft);
+    setDraft(null);
+  };
+
+  const handleDiscard = () => {
+    setDraft(null);
+    setMetaKey("");
+    setMetaVal("");
+  };
+
+  saveRef.current = handleSave;
+
+  // Ctrl+S / Cmd+S shortcut to save while DetailPane is open
+  useEffect(() => {
+    if (!item) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [Boolean(item)]);
+
+  if (!item || !activeDraft) return null;
+
+  const updateDraft = (updater: (cur: DetailDraft) => DetailDraft) => {
+    setDraft((prev) => {
+      const base = prev ?? activeDraft;
+      return updater(base);
+    });
+  };
+
+  const draftIsFolder = activeDraft.kind === "folder" || activeDraft.kind === "project";
+  const draftIsProject = activeDraft.kind === "project";
+  const draftIsNote = activeDraft.kind === "note";
+  const isStoredFolder = item.nodeKind === "folder";
+  const isStoredIssue = item.nodeKind === "issue";
+
+  const extraMeta = Object.entries(activeDraft.metadata);
 
   const isVisibleDep = (id: string) => !(state.hidePrivate && state.isEffectivelyPrivate(id));
   const blockerIds = state.getDependsOnIds(item.id).filter(isVisibleDep);
@@ -51,8 +191,12 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     : [];
 
   const addMeta = () => {
-    if (!metaKey.trim()) return;
-    treeActions.setMetaEntry(state, item.id, metaKey, metaVal);
+    const cleanKey = metaKey.trim();
+    if (!cleanKey) return;
+    updateDraft((cur) => ({
+      ...cur,
+      metadata: { ...cur.metadata, [cleanKey]: metaVal.trim() || "true" },
+    }));
     setMetaKey("");
     setMetaVal("");
   };
@@ -67,7 +211,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   const attachedNotes = state.attachmentNotesByParentId.get(item.id) || [];
   const nodeAgents = state.getAgentsForNode(item.id);
-  const primaryAgent = isIssue ? (nodeAgents[0] ?? null) : null;
+  const primaryAgent = isStoredIssue ? (nodeAgents[0] ?? null) : null;
+
+  const draftPeriodicDue = isPeriodicDueTask({
+    status: activeDraft.status,
+    period: activeDraft.period || null,
+    nextDue: activeDraft.nextDue || null,
+  });
 
   const renderAgentRow = (ag: AgentViewState, showDispatch: boolean) => {
     const isLocalT3 = ag.isLocalT3(state.t3EnvironmentId);
@@ -109,7 +259,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           <button
             type="button"
             className="detail-chip"
-            title={isFolder ? "Move to Buffer" : "Unassign"}
+            title={isStoredFolder ? "Move to Buffer" : "Unassign"}
             onClick={() => noteActions.unparkAgent(state, ag.id)}
           >
             ×
@@ -128,8 +278,9 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     <aside className="detail-pane" aria-label="Item properties">
       <div className="detail-header">
         <span className="detail-header-title">
-          {isProject ? "Project" : isFolder ? "Folder" : isNote ? "Note" : "Issue"}
+          {draftIsProject ? "Project" : draftIsFolder ? "Folder" : draftIsNote ? "Note" : "Issue"}
         </span>
+        {isDirty && <span className="detail-unsaved-badge">Unsaved</span>}
         <div className="spacer" />
         <button
           className="panel-close-btn"
@@ -150,9 +301,14 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             id="detailTitle"
             className="detail-title-input"
             type="text"
-            value={item.title}
-            placeholder={isProject ? "Project title…" : isFolder ? "Folder title…" : "Item title…"}
-            onChange={(e) => treeActions.renameItem(state, item.id, e.target.value)}
+            value={activeDraft.title}
+            placeholder={
+              draftIsProject ? "Project title…" : draftIsFolder ? "Folder title…" : "Item title…"
+            }
+            onChange={(e) => {
+              const val = e.target.value;
+              updateDraft((cur) => ({ ...cur, title: val }));
+            }}
           />
         </div>
 
@@ -163,14 +319,17 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           <textarea
             id="detailNotes"
             className="detail-notes"
-            value={item.description}
+            value={activeDraft.description}
             placeholder="Notes, links, context…"
-            onChange={(e) => treeActions.updateDescription(state, item.id, e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              updateDraft((cur) => ({ ...cur, description: val }));
+            }}
           />
         </div>
 
         {/* Folder Lobby Agents (0..N) */}
-        {isFolder && (
+        {isStoredFolder && (
           <div>
             <span className="detail-label">Lobby Agents ({nodeAgents.length})</span>
             {nodeAgents.length > 0 ? (
@@ -185,7 +344,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         )}
 
         {/* Issue / Note Assignee */}
-        {!isFolder && (
+        {!isStoredFolder && (
           <div>
             <span className="detail-label">Assignee</span>
             {primaryAgent ? (
@@ -242,23 +401,44 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             min={0}
             max={10}
             step={0.1}
-            value={item.importance}
-            onChange={(e) => treeActions.setImportance(state, item.id, Number(e.target.value))}
+            value={activeDraft.importance}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              updateDraft((cur) => ({
+                ...cur,
+                importance: val,
+                kind: cur.kind === "note" && val > 0 ? "issue" : cur.kind,
+              }));
+            }}
           />
           <span className="detail-importance-val">
-            {item.importance > 0 ? item.importance.toFixed(1) : "—"}
+            {activeDraft.importance > 0 ? activeDraft.importance.toFixed(1) : "—"}
           </span>
         </div>
 
-        {!isFolder && (
+        {!draftIsFolder && (
           <PeriodicControl
-            period={item.periodSpec}
-            periodDays={item.periodDays}
-            nextDue={item.nextDue}
+            period={activeDraft.period}
+            periodDays={activeDraft.periodDays}
+            nextDue={activeDraft.nextDue}
             lastDone={item.lastDone}
-            isDue={item.isPeriodicDue}
+            isDue={draftPeriodicDue}
             onCommit={(period, nextDue, periodDays) =>
-              treeActions.setPeriodicState(state, item.id, period, nextDue, periodDays)
+              updateDraft((cur) => ({
+                ...cur,
+                kind: period && cur.kind === "note" ? "issue" : cur.kind,
+                period,
+                nextDue: period ? nextDue : "",
+                periodDays: period ? periodDays : "",
+                ...(period
+                  ? {
+                      frozen: false,
+                      frozenUntil: "",
+                      status:
+                        cur.status === "done" || cur.status === "rejected" ? "" : cur.status,
+                    }
+                  : {}),
+              }))
             }
             onCompleteOccurrence={() => treeActions.completePeriodicOccurrence(state, item.id)}
           />
@@ -267,11 +447,28 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         <DurationControl
           kind="freeze"
           label="Freeze"
-          enabled={item.isFrozenSelf}
-          until={item.frozenUntil}
+          enabled={activeDraft.frozen}
+          until={activeDraft.frozenUntil}
           allowIndefinite={true}
           onCommit={(enabled, until) =>
-            treeActions.setFreezeState(state, item.id, enabled, until)
+            updateDraft((cur) => {
+              const nextFrozen = Boolean(enabled || until.trim());
+              return {
+                ...cur,
+                kind: nextFrozen && cur.kind === "note" ? "issue" : cur.kind,
+                frozen: nextFrozen,
+                frozenUntil: nextFrozen ? until.trim() : "",
+                ...(nextFrozen
+                  ? {
+                      status: "",
+                      done: false,
+                      period: "",
+                      periodDays: "",
+                      nextDue: "",
+                    }
+                  : {}),
+              };
+            })
           }
         />
 
@@ -383,7 +580,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 <button
                   type="button"
                   className="detail-meta-del"
-                  onClick={() => treeActions.deleteMetaEntry(state, item.id, k)}
+                  onClick={() =>
+                    updateDraft((cur) => {
+                      const nextMeta = { ...cur.metadata };
+                      delete nextMeta[k];
+                      return { ...cur, metadata: nextMeta };
+                    })
+                  }
                 >
                   ×
                 </button>
@@ -467,21 +670,28 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
-        {isFolder ? (
+        {draftIsFolder ? (
           <div>
             <span className="detail-label">State</span>
             <div className="ctx-chips" style={{ marginTop: 4 }}>
               <button
                 type="button"
-                className={`ctx-chip ${!item.isDone ? "chosen" : ""}`}
-                onClick={() => treeActions.setDoneState(state, item.id, false)}
+                className={`ctx-chip ${!activeDraft.done ? "chosen" : ""}`}
+                onClick={() => updateDraft((cur) => ({ ...cur, done: false }))}
               >
                 Open
               </button>
               <button
                 type="button"
-                className={`ctx-chip ${item.isDone ? "chosen" : ""}`}
-                onClick={() => treeActions.setDoneState(state, item.id, true)}
+                className={`ctx-chip ${activeDraft.done ? "chosen" : ""}`}
+                onClick={() =>
+                  updateDraft((cur) => ({
+                    ...cur,
+                    done: true,
+                    frozen: false,
+                    frozenUntil: "",
+                  }))
+                }
               >
                 Done
               </button>
@@ -503,8 +713,17 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 <button
                   key={val || "untriaged"}
                   type="button"
-                  className={`ctx-chip ${item.status === val ? "chosen" : ""}`}
-                  onClick={() => treeActions.setIssueStatus(state, item.id, val)}
+                  className={`ctx-chip ${activeDraft.status === val ? "chosen" : ""}`}
+                  onClick={() =>
+                    updateDraft((cur) => ({
+                      ...cur,
+                      kind: val && cur.kind === "note" ? "issue" : cur.kind,
+                      status: val,
+                      done: val === "done",
+                      ...(val ? { frozen: false, frozenUntil: "" } : {}),
+                      ...(val === "rejected" ? { period: "", periodDays: "", nextDue: "" } : {}),
+                    }))
+                  }
                 >
                   {label}
                 </button>
@@ -527,20 +746,33 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               <button
                 key={k}
                 type="button"
-                className={`ctx-chip ${uiKind === k ? "chosen" : ""}`}
-                onClick={() => treeActions.setItemKind(state, item.id, k)}
+                className={`ctx-chip ${activeDraft.kind === k ? "chosen" : ""}`}
+                onClick={() =>
+                  updateDraft((cur) => ({
+                    ...cur,
+                    kind: k,
+                    ...(k === "folder" || k === "project"
+                      ? { done: cur.done || cur.status === "done" }
+                      : k === "issue"
+                        ? { status: cur.status || (cur.done ? "done" : "") }
+                        : {}),
+                  }))
+                }
               >
                 {label}
               </button>
             ))}
           </div>
-          {isProject && state.t3Catalog.projects.length > 0 && (
+          {draftIsProject && state.t3Catalog.projects.length > 0 && (
             <div className="detail-t3-project-row">
               <span className="detail-t3-project-label">T3 Workspace</span>
               <select
                 className="gcal-repeat-select"
-                value={item.t3ProjectId}
-                onChange={(e) => treeActions.setFolderT3Id(state, item.id, e.target.value)}
+                value={activeDraft.t3ProjectId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateDraft((cur) => ({ ...cur, t3ProjectId: val }));
+                }}
               >
                 <option value="">Default (inherit)</option>
                 {state.t3Catalog.projects.map((p) => (
@@ -557,8 +789,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           <label className="detail-private-toggle">
             <input
               type="checkbox"
-              checked={item.isPrivateSelf}
-              onChange={(e) => treeActions.setPrivateState(state, item.id, e.target.checked)}
+              checked={activeDraft.isPrivate}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                updateDraft((cur) => ({ ...cur, isPrivate: checked }));
+              }}
             />
             <span>Private</span>
           </label>
@@ -571,6 +806,28 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             <span>Archived</span>
           </label>
         </div>
+      </div>
+
+      <div className="detail-footer-save">
+        <button
+          className="detail-btn"
+          type="button"
+          disabled={!isDirty}
+          title="Discard unsaved changes"
+          onClick={handleDiscard}
+        >
+          Discard
+        </button>
+        <div className="spacer" />
+        <button
+          className={`detail-btn primary ${isDirty ? "is-dirty" : ""}`}
+          type="button"
+          disabled={!isDirty}
+          title="Save changes (Ctrl+S)"
+          onClick={handleSave}
+        >
+          Save (Ctrl+S)
+        </button>
       </div>
 
       <div className="detail-footer">

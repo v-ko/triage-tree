@@ -33,6 +33,23 @@ import { TreeNode } from "../model/TreeNode";
 
 export type DropPosition = "before" | "into" | "after";
 
+export interface DetailDraft {
+  title: string;
+  description: string;
+  kind: ItemKind | "project";
+  status: IssueStatus;
+  done: boolean;
+  importance: number;
+  frozen: boolean;
+  frozenUntil: string;
+  period: string;
+  periodDays: string;
+  nextDue: string;
+  t3ProjectId: string;
+  isPrivate: boolean;
+  metadata: Record<string, string>;
+}
+
 interface StoreRowSummary {
   id: string;
   reviewable: boolean;
@@ -944,6 +961,196 @@ class TreeActions {
     const clean = t3ProjectId.trim();
     folder.replace({ t3_project_id: clean || null });
     triage.storage.store.updateOne(folder);
+  }
+
+  /**
+   * Commit all edited fields from `DetailPane` atomically in a single SivKit Delta
+   * (supporting same-ID `Note <-> TaskItem <-> Folder` conversions and agent rescue).
+   */
+  @action
+  saveDetailDraft(state: AppViewState, id: string, draft: DetailDraft): void {
+    const store = triage.storage.store;
+    const existing = store.getNode(id);
+    if (!existing) return;
+
+    const prevIdx = state.reviewMode
+      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
+      : null;
+
+    const cleanMeta: Record<string, string> = {};
+    for (const [k, v] of Object.entries(draft.metadata)) {
+      const ck = k.trim();
+      if (ck && v !== undefined && v !== null) cleanMeta[ck] = String(v);
+    }
+
+    const cleanUntil = draft.frozenUntil.trim();
+    const effFrozen = Boolean(draft.frozen || cleanUntil);
+    const existingFrozenUntil =
+      existing instanceof TaskItem || existing instanceof Folder ? existing.frozenUntil : null;
+    const existingFrozenSince =
+      existing instanceof TaskItem || existing instanceof Folder ? existing.frozenSince : null;
+    const nextFrozenSince = effFrozen
+      ? cleanUntil && existingFrozenUntil === cleanUntil && existingFrozenSince
+        ? existingFrozenSince
+        : cleanUntil
+          ? todayIso()
+          : null
+      : null;
+
+    const clampedImp = clampImportance(draft.importance);
+    const existingDeps =
+      existing instanceof TaskItem || existing instanceof Folder ? existing.dependsOn : [];
+
+    // Preserve bookmark URL if promoting a URL Note to TaskItem/Folder
+    let resolvedDesc = draft.description;
+    if (
+      existing instanceof Note &&
+      draft.kind !== "note" &&
+      existing.url &&
+      draft.title.trim() !== existing.url &&
+      !resolvedDesc.includes(existing.url)
+    ) {
+      resolvedDesc = resolvedDesc ? `${resolvedDesc}\n\n${existing.url}` : existing.url;
+    }
+
+    const changes: Change[] = [];
+
+    if (draft.kind === "folder" || draft.kind === "project") {
+      const isProjectFlag = draft.kind === "project";
+      const nextDone = Boolean(draft.done);
+      const nextFolder = Folder.create({
+        id: existing.id,
+        parentId: existing.parentId,
+        title: draft.title,
+        rank: existing.rank,
+        createdAt: existing.createdAt,
+        description: resolvedDesc,
+        isProject: isProjectFlag,
+        done: nextDone,
+        importance: clampedImp,
+        frozen: nextDone ? false : effFrozen,
+        frozenUntil: nextDone || !effFrozen ? null : cleanUntil || null,
+        frozenSince: nextDone || !effFrozen ? null : nextFrozenSince,
+        dependsOn: existingDeps,
+        t3ProjectId: draft.t3ProjectId.trim() || null,
+        isPrivate: draft.isPrivate,
+        archivedAt: existing.archivedAt,
+        metadata: cleanMeta,
+      });
+      const ch = existing.changeFrom(nextFolder);
+      if (!ch.isEmpty()) changes.push(ch);
+    } else if (draft.kind === "issue") {
+      const normPeriod = normalizePeriodSpec(draft.period);
+      const isRejected = draft.status === "rejected";
+      const hasPeriod = Boolean(normPeriod) && !isRejected && !effFrozen;
+      const normDays =
+        hasPeriod && normPeriod.endsWith("w")
+          ? formatPeriodDays(parsePeriodDays(draft.periodDays))
+          : "";
+      const cleanDue = draft.nextDue.trim();
+      const resolvedDue = hasPeriod
+        ? cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
+          ? cleanDue
+          : nextPeriodicDueDate(normPeriod, "", todayIso(), normDays)
+        : null;
+      const resolvedLastDone = hasPeriod
+        ? (existing instanceof TaskItem ? existing.lastDone : null) || todayIso()
+        : null;
+      const nextStatus: IssueStatus = effFrozen
+        ? ""
+        : hasPeriod && (draft.status === "done" || draft.status === "rejected")
+          ? ""
+          : draft.status;
+      const nextFrozen = !nextStatus && !hasPeriod && effFrozen;
+
+      const nextTask = TaskItem.create(existing.parentId, draft.title, existing.rank, {
+        id: existing.id,
+        created_at: existing.createdAt,
+        description: resolvedDesc,
+        status: nextStatus,
+        importance: clampedImp,
+        frozen: nextFrozen,
+        frozen_until: nextFrozen ? cleanUntil || null : null,
+        frozen_since: nextFrozen ? nextFrozenSince : null,
+        period: hasPeriod ? normPeriod : null,
+        period_days: hasPeriod ? normDays || null : null,
+        next_due: resolvedDue,
+        last_done: resolvedLastDone,
+        depends_on: existingDeps,
+        human_assignee: existing instanceof TaskItem ? existing.humanAssignee : null,
+        last_assignee_name: existing instanceof TaskItem ? existing.lastAssigneeName : null,
+        private: draft.isPrivate,
+        archived_at: existing.archivedAt,
+        external_ref: existing instanceof TaskItem ? existing.externalRef : null,
+        metadata: cleanMeta,
+      });
+      const ch = existing.changeFrom(nextTask);
+      if (!ch.isEmpty()) changes.push(ch);
+
+      // If converting Folder -> TaskItem and Folder lobby had >1 agents, rescue extras
+      if (existing instanceof Folder) {
+        const lobbyAgents = store.agentsOf(existing.id);
+        if (lobbyAgents.length > 1) {
+          const rescueParent =
+            store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
+          const existingRescue = store.agentsOf(rescueParent);
+          let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
+          for (const extra of lobbyAgents.slice(1)) {
+            const updated = extra.copy();
+            updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
+            changes.push(extra.changeFrom(updated));
+            nextRank /= 2;
+          }
+        }
+      }
+    } else {
+      const nextText = joinNoteTitleAndBody(draft.title, draft.description);
+      const nextNote = Note.create({
+        id: existing.id,
+        parentId: existing.parentId,
+        rank: existing.rank,
+        created_at: existing.createdAt,
+        text: nextText,
+        url: existing instanceof Note ? existing.url : undefined,
+        style: existing instanceof Note ? existing.style : undefined,
+        private: draft.isPrivate,
+        archived_at: existing.archivedAt,
+        metadata: cleanMeta,
+      });
+      if (existing instanceof Note) {
+        nextNote.replace({ modified_at: new Date().toISOString() });
+      }
+      const ch = existing.changeFrom(nextNote);
+      if (!ch.isEmpty()) changes.push(ch);
+
+      // Rescue any agents if converting Folder/TaskItem -> Note
+      if (!(existing instanceof Note)) {
+        const existingAgents = store.agentsOf(existing.id);
+        if (existingAgents.length > 0) {
+          const rescueParent =
+            store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
+          const existingRescue = store.agentsOf(rescueParent);
+          let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
+          for (const ag of existingAgents) {
+            const updated = ag.copy();
+            updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
+            changes.push(ag.changeFrom(updated));
+            nextRank /= 2;
+          }
+        }
+      }
+    }
+
+    if (changes.length > 0) {
+      store.applyDelta(Delta.fromChanges(changes));
+    }
+
+    if (draft.isPrivate && state.hidePrivate) {
+      pruneHiddenPrivateUiState(state, prevIdx);
+    }
+    if (state.reviewMode) {
+      advanceReviewAfterMutation(state, prevIdx);
+    }
   }
 
   @action
