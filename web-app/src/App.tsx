@@ -69,7 +69,10 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         return;
       }
 
-      if (e.key === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Never intercept browser/OS modifier shortcuts (Ctrl+F, Ctrl+P, Ctrl+R, Alt+Arrow, etc.)
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === "r") {
         e.preventDefault();
         treeActions.setReviewMode(state, !state.reviewMode);
         return;
@@ -187,13 +190,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         } else {
           treeActions.startLinkingDep(state, targetId, "depends-on");
         }
-      } else if (
-        /^[0-9]$/.test(e.key) &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey &&
-        current
-      ) {
+      } else if (/^[0-9]$/.test(e.key) && current) {
         e.preventDefault();
         treeActions.setImportanceSelected(state, Number(e.key));
       } else if (
