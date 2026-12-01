@@ -770,11 +770,22 @@
 
 /* Quiet inline add row & tandem insertion slots */
 .tree-add-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
   display: flex;
   align-items: stretch;
   min-height: 36px;
+  margin-top: -1px;
+  background: var(--bg);
+  border-top: 1px solid var(--border-light);
   border-bottom: 1px solid var(--border-light);
+  box-shadow: 0 -2px 6px rgba(15, 23, 42, 0.04);
   color: var(--text-faded);
+}
+.tree-add-row .row-phase-col,
+.tree-add-row .row-importance-col {
+  cursor: default;
 }
 .tree-add-gutter {
   width: 46px;
