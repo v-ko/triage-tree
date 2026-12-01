@@ -1,32 +1,25 @@
+"""Note entity (Pamet-aligned text/URL notes in Buffer and Tree)."""
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
 import attrs
-from sivkit.libs.model import Entity, entity_type
+from sivkit.libs.model import entity_type
 
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from triage_tree_server.model.tree_node import TreeNode, _now_iso
 
 
 @entity_type
-class Note(Entity):
-    """Pamet-compatible note (content/style/metadata) for buffer notes and URI/T3 attachments.
-
-    Separate from TaskItem (does not inherit), structured for clean interop with Pamet CardNote:
-    - content: {"text": "...", "url": "..."}
-    - style: {"color_role": "...", "background_color_role": "..."}
-    - metadata: arbitrary flat key/value dict
-    """
+class Note(TreeNode):
+    """Lightweight note (content/style/metadata) for buffer jottings and pre-issue tree nodes."""
 
     content: dict[str, Any] = attrs.Factory(dict)
     style: dict[str, Any] = attrs.Factory(dict)
     metadata: dict[str, Any] = attrs.Factory(dict)
-    rank: float = 1.0
-    created: str = attrs.Factory(_now_iso)
-    modified: str = attrs.Factory(_now_iso)
+    modified_at: str = attrs.Factory(_now_iso)
+    private: bool = False
+    archived_at: str | None = None
 
     @property
     def text(self) -> str:

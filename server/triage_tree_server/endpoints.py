@@ -21,8 +21,11 @@ from triage_tree_server.mcp_server import handle_rpc
 from triage_tree_server.model import (
     BUFFER_ROOT_ID,
     TREE_ROOT_ID,
+    Agent,
     Note,
+    Project,
     Suggestion,
+    T3Thread,
     TaskItem,
 )
 from triage_tree_server.storage_service import StorageService
@@ -56,17 +59,46 @@ def _require_local_http(request: Request) -> None:
         )
 
 
+class CreateProjectRequest(BaseModel):
+    title: str
+    description: str = ""
+    parent_id: str | None = None
+    t3_project_id: str | None = None
+    private: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    prepend: bool = False
+
+
 class CreateItemRequest(BaseModel):
     title: str
+    description: str = ""
     notes: str = ""
     parent_id: str | None = None
+    status: str = ""
+    importance: float = 0.0
+    frozen: bool = False
+    frozen_until: str | None = None
+    period: str | None = None
+    depends_on: list[str] = Field(default_factory=list)
+    human_assignee: str | None = None
+    last_assignee_name: str | None = None
+    private: bool = False
+    archived_at: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     prepend: bool = True
+
+
+class MoveAgentRequest(BaseModel):
+    parent_id: str
+    name: str | None = None
+    pending_dispatch: bool | None = None
+    prepend: bool = False
 
 
 class AssignItemRequest(BaseModel):
     assignee: str | None = None
     assignee_title: str = ""
+    destination: str | None = None
     return_to_buffer: bool = False
     notify: bool = False
 
@@ -193,13 +225,14 @@ def _serialize_suggestion(s: Suggestion) -> dict[str, Any]:
     return s.to_api_dict()
 
 
-def _format_assignment_prompt(storage: StorageService, item: TaskItem) -> str:
+def _format_assignment_prompt(storage: StorageService, item: TaskItem | Project) -> str:
     chain = [*storage.get_ancestor_chain(item.parent_id), item.title]
-    lines = [f"You have been assigned to TriageTree issue `{item.id}`: **{item.title}**"]
+    kind = "project" if isinstance(item, Project) else "issue"
+    lines = [f"You have been assigned to TriageTree {kind} `{item.id}`: **{item.title}**"]
     if len(chain) > 1:
         lines.append(f"Path: {' › '.join(chain)}")
-    if item.notes.strip():
-        lines.extend(["", "Description:", item.notes.strip()])
+    if item.description.strip():
+        lines.extend(["", "Description:", item.description.strip()])
     return "\n".join(lines)
 
 
@@ -211,13 +244,42 @@ def build_router(
 
     @router.get("/api/health")
     async def health() -> dict[str, Any]:
+        projects = sum(1 for _ in storage.store.find(type=Project))
         items = sum(1 for _ in storage.store.find(type=TaskItem))
         notes = sum(1 for _ in storage.store.find(type=Note))
-        return {"ok": True, "items": items, "notes": notes}
+        agents = sum(1 for _ in storage.store.find(type=Agent))
+        return {"ok": True, "projects": projects, "items": items, "notes": notes, "agents": agents}
 
     @router.get("/api/tree")
     async def get_tree() -> dict[str, Any]:
         return storage.get_tree_summary()
+
+    @router.get("/api/projects")
+    async def list_projects() -> list[dict[str, Any]]:
+        return [
+            dump_to_dict(e)
+            for e in storage.store.find(type=Project)
+            if isinstance(e, Project)
+        ]
+
+    @router.post("/api/projects")
+    async def create_project(req: CreateProjectRequest) -> dict[str, Any]:
+        parent_id = req.parent_id or TREE_ROOT_ID
+        try:
+            proj = storage.add_project(
+                title=req.title,
+                parent_id=parent_id,
+                description=req.description,
+                t3_project_id=req.t3_project_id,
+                private=req.private,
+                metadata=req.metadata,
+                prepend=req.prepend,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return dump_to_dict(proj)
 
     @router.get("/api/items")
     async def list_items() -> list[dict[str, Any]]:
@@ -226,6 +288,28 @@ def build_router(
             for e in storage.store.find(type=TaskItem)
             if isinstance(e, TaskItem)
         ]
+
+    @router.get("/api/agents")
+    async def list_agents(parent_id: str | None = Query(default=None)) -> list[dict[str, Any]]:
+        return [storage.serialize_agent(a) for a in storage.list_agents(parent_id=parent_id)]
+
+    @router.post("/api/agents/{agent_id}/move")
+    async def move_agent(agent_id: str, req: MoveAgentRequest) -> dict[str, Any]:
+        local_env = t3_bridge.environment_id if t3_bridge is not None else None
+        try:
+            agent = storage.move_agent(
+                agent_id,
+                req.parent_id,
+                name=req.name,
+                pending_dispatch=req.pending_dispatch,
+                prepend=req.prepend,
+                local_environment_id=local_env,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return storage.serialize_agent(agent)
 
     @router.post("/api/buffer")
     async def push_to_buffer(req: CreateBufferNoteRequest) -> dict[str, Any]:
@@ -253,16 +337,28 @@ def build_router(
     @router.post("/api/items")
     async def push_item(req: CreateItemRequest) -> dict[str, Any]:
         parent_id = req.parent_id or TREE_ROOT_ID
-        if parent_id not in (TREE_ROOT_ID, BUFFER_ROOT_ID):
-            if storage.store.find_one(id=parent_id) is None:
-                raise HTTPException(status_code=404, detail=f"Parent {parent_id} not found")
-        item = storage.add_item(
-            title=req.title,
-            parent_id=parent_id,
-            notes=req.notes,
-            metadata=req.metadata,
-            prepend=False,
-        )
+        try:
+            item = storage.add_item(
+                title=req.title,
+                parent_id=parent_id,
+                description=req.description or req.notes,
+                status=req.status,
+                importance=req.importance,
+                frozen=req.frozen,
+                frozen_until=req.frozen_until,
+                period=req.period,
+                depends_on=req.depends_on,
+                human_assignee=req.human_assignee,
+                last_assignee_name=req.last_assignee_name,
+                private=req.private,
+                archived_at=req.archived_at,
+                metadata=req.metadata,
+                prepend=False,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
         return dump_to_dict(item)
 
     @router.post("/api/items/{item_id}/assign")
@@ -280,6 +376,7 @@ def build_router(
                 item_id,
                 raw_assignee or None,
                 assignee_title=title,
+                destination=req.destination,
                 return_to_buffer=req.return_to_buffer,
                 local_environment_id=local_env,
             )
@@ -288,19 +385,26 @@ def build_router(
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
 
+        assigned_agents = storage.list_agents(parent_id=item.id)
+        assigned_t3 = next((a for a in assigned_agents if isinstance(a, T3Thread)), None)
+
         if (
             req.notify
-            and ref is not None
+            and isinstance(item, TaskItem)
+            and assigned_t3 is not None
             and t3_bridge is not None
             and t3_bridge.connected
-            and (ref.environment_id is None or ref.environment_id == local_env)
+            and (assigned_t3.environment_id is None or assigned_t3.environment_id == local_env)
         ):
             with suppress(Exception):
                 await t3_bridge.send_prompt(
-                    ref.thread_id, _format_assignment_prompt(storage, item)
+                    assigned_t3.id, _format_assignment_prompt(storage, item)
                 )
 
-        return dump_to_dict(item)
+        out = dump_to_dict(item)
+        out["agents"] = [storage.serialize_agent(a) for a in assigned_agents]
+        out["agent"] = out["agents"][0] if assigned_agents else None
+        return out
 
     @router.post(
         "/api/items/{item_id}/assign-new-agent",
@@ -309,8 +413,8 @@ def build_router(
     async def assign_new_agent(item_id: str, req: AssignNewAgentRequest) -> dict[str, Any]:
         bridge = _require_t3_bridge()
         existing = storage.store.find_one(id=item_id)
-        if not isinstance(existing, TaskItem):
-            raise HTTPException(status_code=404, detail=f"TaskItem {item_id!r} not found")
+        if not isinstance(existing, (TaskItem, Project)):
+            raise HTTPException(status_code=404, detail=f"TaskItem or Project {item_id!r} not found")
         try:
             created = await bridge.create_thread(
                 project_id=req.project_id,
@@ -324,14 +428,20 @@ def build_router(
         except T3RpcError as err:
             raise HTTPException(status_code=502, detail=str(err))
 
-        item = storage.assign_item(
-            item_id,
-            created["uri"],
-            assignee_title=created["title"],
-            local_environment_id=bridge.environment_id,
-        )
+        try:
+            item = storage.assign_item(
+                item_id,
+                created["uri"],
+                assignee_title=created["title"],
+                local_environment_id=bridge.environment_id,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        agent_ent = storage.store.find_one(id=created["thread_id"])
 
-        if req.notify:
+        if req.notify and isinstance(item, TaskItem):
             with suppress(Exception):
                 await bridge.send_prompt(
                     created["thread_id"], _format_assignment_prompt(storage, item)
@@ -339,6 +449,7 @@ def build_router(
 
         return {
             "item": dump_to_dict(item),
+            "agent": storage.serialize_agent(agent_ent) if isinstance(agent_ent, Agent) else None,
             "thread_id": created["thread_id"],
             "uri": created["uri"],
             "title": created["title"],
@@ -549,21 +660,15 @@ def build_router(
 
         new_title = str(res["title"])
         local_env = bridge.environment_id
-        # Keep cached assignee titles & note text in sync with the renamed thread
-        for item in list(storage.store.find(type=TaskItem)):
-            if not isinstance(item, TaskItem):
-                continue
-            assignee_uri = str(item.metadata.get("assignee") or "")
-            ref = parse_t3_thread_uri(assignee_uri) if assignee_uri else None
-            if ref is not None and ref.thread_id == thread_id and (
-                ref.environment_id is None or ref.environment_id == local_env
-            ):
-                storage.assign_item(
-                    item.id,
-                    assignee_uri,
-                    assignee_title=new_title,
-                    local_environment_id=local_env,
-                )
+        # Keep stored T3Thread name & any bookmark Note text in sync with the renamed thread
+        existing_agent = storage.store.find_one(id=thread_id)
+        if isinstance(existing_agent, Agent):
+            storage.move_agent(
+                existing_agent.id,
+                existing_agent.parent_id,
+                name=new_title,
+                local_environment_id=local_env,
+            )
         for note in storage.list_notes(
             url=f"t3-thread://{thread_id}", local_environment_id=local_env
         ):
@@ -580,9 +685,9 @@ def build_router(
         target_item_id = (body.target_item_id or "").strip() or None
         if target_item_id is not None:
             existing = storage.store.find_one(id=target_item_id)
-            if not isinstance(existing, TaskItem):
+            if not isinstance(existing, (TaskItem, Project)):
                 raise HTTPException(
-                    status_code=404, detail=f"TaskItem {target_item_id!r} not found"
+                    status_code=404, detail=f"TaskItem or Project {target_item_id!r} not found"
                 )
         try:
             forked = await bridge.fork_thread(thread_id, title=body.title)
@@ -595,28 +700,37 @@ def build_router(
 
         result: dict[str, Any] = dict(forked)
         if target_item_id is not None:
-            item = storage.assign_item(
-                target_item_id,
-                forked["uri"],
-                assignee_title=forked["title"],
-                pending=not body.notify,
-                local_environment_id=bridge.environment_id,
-            )
-            if body.notify:
+            try:
+                item = storage.assign_item(
+                    target_item_id,
+                    forked["uri"],
+                    assignee_title=forked["title"],
+                    pending=not body.notify,
+                    local_environment_id=bridge.environment_id,
+                )
+            except KeyError as err:
+                raise HTTPException(status_code=404, detail=str(err))
+            except ValueError as err:
+                raise HTTPException(status_code=400, detail=str(err))
+            if body.notify and isinstance(item, TaskItem):
                 with suppress(Exception):
                     await bridge.send_prompt(
                         forked["thread_id"], _format_assignment_prompt(storage, item)
                     )
             result["item"] = dump_to_dict(item)
+            agent_ent = storage.store.find_one(id=forked["thread_id"])
+            if isinstance(agent_ent, Agent):
+                result["agent"] = storage.serialize_agent(agent_ent)
         elif body.add_to_buffer:
-            note = storage.add_note(
-                text=forked["title"],
-                url=forked["uri"],
-                parent_id=BUFFER_ROOT_ID,
+            agent = storage.move_agent(
+                forked["thread_id"],
+                BUFFER_ROOT_ID,
+                name=forked["title"],
+                pending_dispatch=False,
                 prepend=True,
                 local_environment_id=bridge.environment_id,
             )
-            result["note"] = storage.serialize_note(note)
+            result["agent"] = storage.serialize_agent(agent)
 
         return result
 

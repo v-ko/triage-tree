@@ -21,9 +21,14 @@ from triage_tree_server.model import (
     BUFFER_ROOT_ID,
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
+    UNPLACED_AGENTS_ROOT_ID,
+    Agent,
     Note,
+    Project,
     Suggestion,
+    T3Thread,
     TaskItem,
+    TreeNode,
 )
 from triage_tree_server.sqlite_persistence import SqlitePersistence
 from triage_tree_server.t3_uri import normalize_resource_uri, parse_t3_thread_uri
@@ -37,6 +42,21 @@ def _now_iso() -> str:
 
 def _is_human_assignee(uri: str | None) -> bool:
     return (uri or "").strip().lower() == "user:me"
+
+
+def _clean_str_metadata(raw: dict[str, Any] | None) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if v is not None}
+
+
+def _node_display_title(node: TreeNode) -> str:
+    if isinstance(node, (Project, TaskItem)):
+        return node.title
+    if isinstance(node, Note):
+        first = node.text.splitlines()[0].strip() if node.text else ""
+        return first or node.url or node.id
+    return node.id
 
 
 def _same_agent_uri(
@@ -84,8 +104,19 @@ class StorageService:
     def next_rank(self, parent_id: str, prepend: bool = False) -> float:
         siblings = [
             e
-            for e in self.store.find(type=TaskItem, parent_id=parent_id)
-            if isinstance(e, TaskItem)
+            for e in self.store.find(type=TreeNode, parent_id=parent_id)
+            if isinstance(e, TreeNode)
+        ]
+        if not siblings:
+            return 1.0
+        ranks = sorted(s.rank for s in siblings)
+        return ranks[0] / 2.0 if prepend else ranks[-1] + 1.0
+
+    def next_agent_rank(self, parent_id: str, prepend: bool = False) -> float:
+        siblings = [
+            e
+            for e in self.store.find(type=Agent, parent_id=parent_id)
+            if isinstance(e, Agent)
         ]
         if not siblings:
             return 1.0
@@ -104,34 +135,70 @@ class StorageService:
         return ranks[0] / 2.0 if prepend else ranks[-1] + 1.0
 
     def next_note_rank(self, parent_id: str, prepend: bool = False) -> float:
-        siblings = [
-            e
-            for e in self.store.find(type=Note, parent_id=parent_id)
-            if isinstance(e, Note)
-        ]
-        if not siblings:
-            return 1.0
-        ranks = sorted(s.rank for s in siblings)
-        return ranks[0] / 2.0 if prepend else ranks[-1] + 1.0
+        return self.next_rank(parent_id, prepend=prepend)
 
     def get_ancestor_chain(self, parent_id: str) -> list[str]:
-        """Return ordered ancestor TaskItem titles from tree root down to parent_id."""
+        """Return ordered ancestor TreeNode titles from tree root down to parent_id."""
         chain: list[str] = []
         seen: set[str] = set()
         cur_id = parent_id
         while cur_id and cur_id not in (TREE_ROOT_ID, BUFFER_ROOT_ID) and cur_id not in seen:
             seen.add(cur_id)
             entity = self.store.find_one(id=cur_id)
-            if not isinstance(entity, TaskItem):
+            if not isinstance(entity, TreeNode):
                 break
-            chain.append(entity.title)
+            chain.append(_node_display_title(entity))
             cur_id = entity.parent_id
         chain.reverse()
         return chain
 
+    def _is_effectively_archived(self, node_id: str) -> bool:
+        cur = self.store.find_one(id=node_id)
+        seen: set[str] = set()
+        while isinstance(cur, TreeNode) and cur.id not in seen:
+            seen.add(cur.id)
+            if getattr(cur, "archived_at", None):
+                return True
+            cur = self.store.find_one(id=cur.parent_id)
+        return False
+
+    def find_enclosing_project_id(
+        self,
+        start_id: str | None,
+        *,
+        exclude_ids: set[str] | None = None,
+    ) -> str | None:
+        """Walk up from `start_id` to find the nearest surviving non-archived Project."""
+        excluded = exclude_ids or set()
+        cur_id = start_id or ""
+        seen: set[str] = set()
+        while cur_id and cur_id not in (TREE_ROOT_ID, BUFFER_ROOT_ID) and cur_id not in seen:
+            seen.add(cur_id)
+            entity = self.store.find_one(id=cur_id)
+            if not isinstance(entity, TreeNode):
+                break
+            if (
+                isinstance(entity, Project)
+                and entity.id not in excluded
+                and not self._is_effectively_archived(entity.id)
+            ):
+                return entity.id
+            cur_id = entity.parent_id
+        return None
+
     def serialize_note(self, note: Note) -> dict[str, Any]:
         raw = dump_to_dict(note)
         raw["chain"] = self.get_ancestor_chain(note.parent_id)
+        return raw
+
+    def serialize_agent(self, agent: Agent) -> dict[str, Any]:
+        raw = dump_to_dict(agent)
+        if isinstance(agent, T3Thread):
+            raw["uri"] = agent.uri
+            raw["web_url"] = agent.web_url
+            raw["desktop_url"] = agent.desktop_url
+            raw["snoozed"] = agent.snoozed
+        raw["chain"] = self.get_ancestor_chain(agent.parent_id)
         return raw
 
     def list_notes(
@@ -170,16 +237,123 @@ class StorageService:
         notes.sort(key=lambda n: (n.rank, n.id))
         return notes
 
-    def _validate_note_parent(self, parent_id: str) -> None:
+    def list_agents(self, *, parent_id: str | None = None) -> list[Agent]:
+        if parent_id is not None:
+            agents = [
+                e for e in self.store.find(type=Agent, parent_id=parent_id) if isinstance(e, Agent)
+            ]
+        else:
+            agents = [e for e in self.store.find(type=Agent) if isinstance(e, Agent)]
+        agents.sort(key=lambda a: (a.rank, a.id))
+        return agents
+
+    def _validate_tree_parent(self, parent_id: str) -> None:
         if parent_id in (TREE_ROOT_ID, BUFFER_ROOT_ID):
             return
         parent = self.store.find_one(id=parent_id)
         if parent is None:
             raise KeyError(f"Parent {parent_id!r} not found")
-        if not isinstance(parent, TaskItem):
+        if not isinstance(parent, TreeNode):
             raise ValueError(
-                f"Parent {parent_id!r} must be a TaskItem, tree root, or buffer root"
+                f"Parent {parent_id!r} must be a TreeNode (Project, TaskItem, or Note), tree root, or buffer root"
             )
+
+    def _validate_agent_parent(self, parent_id: str) -> None:
+        if parent_id in (UNPLACED_AGENTS_ROOT_ID, BUFFER_ROOT_ID):
+            return
+        parent = self.store.find_one(id=parent_id)
+        if parent is None:
+            raise KeyError(f"Agent parent {parent_id!r} not found")
+        if not isinstance(parent, (Project, TaskItem)):
+            raise ValueError(
+                f"Agent parent {parent_id!r} must be a Project, TaskItem, buffer root, or unplaced root"
+            )
+
+    @action("triage.add_project", issuer="service")
+    def add_project(
+        self,
+        title: str,
+        *,
+        parent_id: str = TREE_ROOT_ID,
+        description: str = "",
+        t3_project_id: str | None = None,
+        private: bool = False,
+        archived_at: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        prepend: bool = False,
+        project_id: str | None = None,
+    ) -> Project:
+        self._validate_tree_parent(parent_id)
+        kwargs: dict[str, Any] = {
+            "parent_id": parent_id,
+            "title": title,
+            "description": description,
+            "t3_project_id": t3_project_id,
+            "private": private,
+            "archived_at": archived_at,
+            "rank": self.next_rank(parent_id, prepend=prepend),
+            "metadata": _clean_str_metadata(metadata),
+        }
+        if project_id:
+            kwargs["id"] = project_id
+        project = Project(**kwargs)
+        self.store.insert_one(project)
+        return project
+
+    @action("triage.add_item", issuer="service")
+    def add_item(
+        self,
+        title: str,
+        parent_id: str = TREE_ROOT_ID,
+        description: str = "",
+        notes: str = "",
+        status: str = "",
+        importance: float = 0.0,
+        frozen: bool = False,
+        frozen_until: str | None = None,
+        frozen_since: str | None = None,
+        period: str | None = None,
+        period_days: str | None = None,
+        next_due: str | None = None,
+        last_done: str | None = None,
+        depends_on: list[str] | None = None,
+        human_assignee: str | None = None,
+        last_assignee_name: str | None = None,
+        private: bool = False,
+        archived_at: str | None = None,
+        external_ref: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+        prepend: bool = False,
+        item_id: str | None = None,
+    ) -> TaskItem:
+        self._validate_tree_parent(parent_id)
+        kwargs: dict[str, Any] = {
+            "parent_id": parent_id,
+            "title": title,
+            "description": description or notes,
+            "status": status,
+            "importance": float(importance),
+            "frozen": bool(frozen),
+            "frozen_until": frozen_until,
+            "frozen_since": frozen_since,
+            "period": period,
+            "period_days": period_days,
+            "next_due": next_due,
+            "last_done": last_done,
+            "depends_on": list(depends_on) if depends_on else [],
+            "human_assignee": human_assignee,
+            "last_assignee_name": last_assignee_name,
+            "private": bool(private),
+            "archived_at": archived_at,
+            "external_ref": dict(external_ref) if isinstance(external_ref, dict) else None,
+            "rank": self.next_rank(parent_id, prepend=prepend),
+            "metadata": _clean_str_metadata(metadata),
+        }
+        if item_id:
+            kwargs["id"] = item_id
+        item = TaskItem(**kwargs)
+        self.store.insert_one(item)
+        return item
 
     @action("triage.add_note", issuer="service")
     def add_note(
@@ -195,7 +369,7 @@ class StorageService:
         local_environment_id: str | None = None,
     ) -> Note:
         resolved_parent = parent_id or BUFFER_ROOT_ID
-        self._validate_note_parent(resolved_parent)
+        self._validate_tree_parent(resolved_parent)
         content: dict[str, Any] = {}
         clean_text = text.strip()
         clean_url = url.strip()
@@ -213,9 +387,9 @@ class StorageService:
             "content": content,
             "style": dict(style) if style else {},
             "metadata": dict(metadata) if metadata else {},
-            "rank": self.next_note_rank(resolved_parent, prepend=prepend),
-            "created": now,
-            "modified": now,
+            "rank": self.next_rank(resolved_parent, prepend=prepend),
+            "created_at": now,
+            "modified_at": now,
         }
         if note_id:
             kwargs["id"] = note_id
@@ -240,10 +414,10 @@ class StorageService:
         if not isinstance(existing, Note):
             raise KeyError(f"Note {note_id!r} not found")
         if parent_id is not None and parent_id != existing.parent_id:
-            self._validate_note_parent(parent_id)
+            self._validate_tree_parent(parent_id)
             existing.parent_id = parent_id
             if rank is None:
-                existing.rank = self.next_note_rank(parent_id, prepend=False)
+                existing.rank = self.next_rank(parent_id, prepend=False)
         if text is not None:
             existing.text = text
         if url is not None:
@@ -258,7 +432,7 @@ class StorageService:
             existing.style = dict(style)
         if rank is not None:
             existing.rank = float(rank)
-        existing.modified = _now_iso()
+        existing.modified_at = _now_iso()
         self.store.update_one(existing)
         return existing
 
@@ -271,62 +445,131 @@ class StorageService:
         return True
 
     def get_tree_summary(self) -> dict[str, Any]:
-        """Return nested tree & buffer structure for LLM inspection."""
-        all_items = [e for e in self.store.find(type=TaskItem) if isinstance(e, TaskItem)]
-        by_parent: dict[str, list[TaskItem]] = {}
-        for item in all_items:
-            by_parent.setdefault(item.parent_id, []).append(item)
-        for lst in by_parent.values():
+        """Return nested tree (Projects, TaskItems, Notes, Agents) & Buffer structure for LLM inspection."""
+        nodes_by_parent: dict[str, list[TreeNode]] = {}
+        for node in self.store.find(type=TreeNode):
+            if isinstance(node, TreeNode):
+                nodes_by_parent.setdefault(node.parent_id, []).append(node)
+        for lst in nodes_by_parent.values():
             lst.sort(key=lambda x: (x.rank, x.id))
 
-        notes_by_parent: dict[str, list[Note]] = {}
-        for note in self.store.find(type=Note):
-            if isinstance(note, Note):
-                notes_by_parent.setdefault(note.parent_id, []).append(note)
-        for lst in notes_by_parent.values():
-            lst.sort(key=lambda x: (x.rank, x.id))
+        agents_by_parent: dict[str, list[Agent]] = {}
+        for agent in self.store.find(type=Agent):
+            if isinstance(agent, Agent):
+                agents_by_parent.setdefault(agent.parent_id, []).append(agent)
+        for lst in agents_by_parent.values():
+            lst.sort(key=lambda a: (a.rank, a.id))
 
-        def serialize_note_summary(note: Note) -> dict[str, Any]:
+        def serialize_agent_summary(agent: Agent) -> dict[str, Any]:
             out: dict[str, Any] = {
-                "id": note.id,
-                "parent_id": note.parent_id,
-                "type_name": "Note",
+                "id": agent.id,
+                "parent_id": agent.parent_id,
+                "type_name": type(agent).__name__,
+                "name": agent.name,
+                "display_state": agent.display_state,
             }
-            if note.text:
-                out["text"] = note.text
-            if note.url:
-                out["url"] = note.url
-            if note.metadata:
-                out["metadata"] = note.metadata
+            if agent.pending_dispatch:
+                out["pending_dispatch"] = True
+            if isinstance(agent, T3Thread):
+                out["uri"] = agent.uri
+                if agent.t3_project_id:
+                    out["t3_project_id"] = agent.t3_project_id
             return out
 
-        def serialize_node(item: TaskItem) -> dict[str, Any]:
-            node: dict[str, Any] = {
-                "id": item.id,
-                "parent_id": item.parent_id,
-                "title": item.title,
-            }
-            if item.notes:
-                node["notes"] = item.notes
-            if item.metadata:
-                node["metadata"] = item.metadata
-            attachments = notes_by_parent.get(item.id, [])
-            if attachments:
-                node["attachments"] = [serialize_note_summary(n) for n in attachments]
-            kids = by_parent.get(item.id, [])
-            if kids:
-                node["children"] = [serialize_node(k) for k in kids]
-            return node
+        def serialize_node(node: TreeNode) -> dict[str, Any]:
+            if isinstance(node, Project):
+                out: dict[str, Any] = {
+                    "id": node.id,
+                    "parent_id": node.parent_id,
+                    "type_name": "Project",
+                    "title": node.title,
+                }
+                if node.description:
+                    out["description"] = node.description
+                if node.t3_project_id:
+                    out["t3_project_id"] = node.t3_project_id
+                if node.private:
+                    out["private"] = True
+                if node.archived_at:
+                    out["archived_at"] = node.archived_at
+                if node.metadata:
+                    out["metadata"] = node.metadata
+                lobby_agents = agents_by_parent.get(node.id, [])
+                if lobby_agents:
+                    out["agents"] = [serialize_agent_summary(a) for a in lobby_agents]
+                kids = nodes_by_parent.get(node.id, [])
+                if kids:
+                    out["children"] = [serialize_node(k) for k in kids]
+                return out
 
-        summary: dict[str, Any] = {
+            if isinstance(node, TaskItem):
+                out = {
+                    "id": node.id,
+                    "parent_id": node.parent_id,
+                    "type_name": "TaskItem",
+                    "title": node.title,
+                }
+                if node.description:
+                    out["description"] = node.description
+                if node.status:
+                    out["status"] = node.status
+                if node.importance:
+                    out["importance"] = node.importance
+                if node.frozen:
+                    out["frozen"] = True
+                    if node.frozen_until:
+                        out["frozen_until"] = node.frozen_until
+                if node.period:
+                    out["period"] = node.period
+                if node.depends_on:
+                    out["depends_on"] = list(node.depends_on)
+                if node.human_assignee:
+                    out["human_assignee"] = node.human_assignee
+                if node.last_assignee_name:
+                    out["last_assignee_name"] = node.last_assignee_name
+                if node.private:
+                    out["private"] = True
+                if node.archived_at:
+                    out["archived_at"] = node.archived_at
+                if node.metadata:
+                    out["metadata"] = node.metadata
+                assigned_agents = agents_by_parent.get(node.id, [])
+                if assigned_agents:
+                    out["agent"] = serialize_agent_summary(assigned_agents[0])
+                kids = nodes_by_parent.get(node.id, [])
+                if kids:
+                    out["children"] = [serialize_node(k) for k in kids]
+                return out
+
+            assert isinstance(node, Note)
+            out = {
+                "id": node.id,
+                "parent_id": node.parent_id,
+                "type_name": "Note",
+            }
+            if node.text:
+                out["text"] = node.text
+            if node.url:
+                out["url"] = node.url
+            if node.private:
+                out["private"] = True
+            if node.archived_at:
+                out["archived_at"] = node.archived_at
+            if node.metadata:
+                out["metadata"] = node.metadata
+            kids = nodes_by_parent.get(node.id, [])
+            if kids:
+                out["children"] = [serialize_node(k) for k in kids]
+            return out
+
+        return {
             "tree_root_id": TREE_ROOT_ID,
-            "nodes": [serialize_node(n) for n in by_parent.get(TREE_ROOT_ID, [])],
-            "buffer": [serialize_note_summary(n) for n in notes_by_parent.get(BUFFER_ROOT_ID, [])],
+            "nodes": [serialize_node(n) for n in nodes_by_parent.get(TREE_ROOT_ID, [])],
+            "buffer": [serialize_node(n) for n in nodes_by_parent.get(BUFFER_ROOT_ID, [])],
+            "buffer_agents": [
+                serialize_agent_summary(a) for a in agents_by_parent.get(BUFFER_ROOT_ID, [])
+            ],
         }
-        root_attachments = notes_by_parent.get(TREE_ROOT_ID, [])
-        if root_attachments:
-            summary["attachments"] = [serialize_note_summary(n) for n in root_attachments]
-        return summary
 
     def build_tree_entity_delta(
         self,
@@ -338,10 +581,11 @@ class StorageService:
         """Convert ergonomic tree_items / tree_ops specs into raw SivKit DeltaData."""
         delta_data: dict[str, Any] = {}
         rank_cursor: dict[str, float] = {}
-        note_rank_cursor: dict[str, float] = {}
-        created_task_ids: set[str] = set()
+        agent_rank_cursor: dict[str, float] = {}
+        created_node_ids: set[str] = set()
         created_parents: dict[str, str] = {}
         updated_parents: dict[str, str] = {}
+        updated_agent_parents: dict[str, str] = {}
         deleted_ids: set[str] = set()
 
         def alloc_rank(parent_id: str) -> float:
@@ -351,12 +595,12 @@ class StorageService:
                 rank_cursor[parent_id] += 1.0
             return rank_cursor[parent_id]
 
-        def alloc_note_rank(parent_id: str) -> float:
-            if parent_id not in note_rank_cursor:
-                note_rank_cursor[parent_id] = self.next_note_rank(parent_id, prepend=False)
+        def alloc_agent_rank(parent_id: str) -> float:
+            if parent_id not in agent_rank_cursor:
+                agent_rank_cursor[parent_id] = self.next_agent_rank(parent_id, prepend=False)
             else:
-                note_rank_cursor[parent_id] += 1.0
-            return note_rank_cursor[parent_id]
+                agent_rank_cursor[parent_id] += 1.0
+            return agent_rank_cursor[parent_id]
 
         def parent_of(item_id: str) -> str | None:
             if item_id in updated_parents:
@@ -364,62 +608,142 @@ class StorageService:
             if item_id in created_parents:
                 return created_parents[item_id]
             ent = self.store.find_one(id=item_id)
-            return ent.parent_id if isinstance(ent, TaskItem) else None
+            return ent.parent_id if isinstance(ent, TreeNode) else None
 
-        def validate_parent(parent_id: str, *, moving_task_id: str | None = None) -> None:
-            if parent_id in (TREE_ROOT_ID, BUFFER_ROOT_ID):
-                return
+        def validate_parent(
+            parent_id: str,
+            *,
+            moving_node_id: str | None = None,
+            for_agent: bool = False,
+        ) -> None:
+            if for_agent:
+                if parent_id in (UNPLACED_AGENTS_ROOT_ID, BUFFER_ROOT_ID):
+                    return
+            else:
+                if parent_id in (TREE_ROOT_ID, BUFFER_ROOT_ID):
+                    return
             if parent_id in deleted_ids:
                 raise ValueError(f"Target parent {parent_id!r} is deleted in the same suggestion")
-            if parent_id not in created_task_ids:
+            if parent_id not in created_node_ids:
                 parent_ent = self.store.find_one(id=parent_id)
                 if parent_ent is None:
                     raise ValueError(f"Target parent {parent_id!r} not found")
-                if not isinstance(parent_ent, TaskItem):
+                if for_agent:
+                    if not isinstance(parent_ent, (Project, TaskItem)):
+                        raise ValueError(
+                            f"Target parent {parent_id!r} for an Agent must be a Project, TaskItem, buffer root, or unplaced root"
+                        )
+                elif not isinstance(parent_ent, TreeNode):
                     raise ValueError(
-                        f"Target parent {parent_id!r} must be a TaskItem, tree root, or buffer root"
+                        f"Target parent {parent_id!r} must be a TreeNode, tree root, or buffer root"
                     )
-            if moving_task_id is not None:
+            if moving_node_id is not None:
                 cur: str | None = parent_id
                 seen: set[str] = set()
                 while cur and cur not in (TREE_ROOT_ID, BUFFER_ROOT_ID) and cur not in seen:
-                    if cur == moving_task_id:
+                    if cur == moving_node_id:
                         raise ValueError(
-                            f"Cannot move TaskItem {moving_task_id!r} under itself or its descendant"
+                            f"Cannot move TreeNode {moving_node_id!r} under itself or its descendant"
                         )
                     seen.add(cur)
                     cur = parent_of(cur)
 
-        def create_task_tree(specs: list[dict[str, Any]], default_parent: str) -> None:
+        def create_tree_nodes(specs: list[dict[str, Any]], default_parent: str) -> None:
             for spec in specs:
                 parent_id = str(spec.get("parent_id") or default_parent)
                 validate_parent(parent_id)
-                kwargs: dict[str, Any] = {
-                    "parent_id": parent_id,
-                    "title": str(spec.get("title", "")).strip() or "Untitled item",
-                    "notes": str(spec.get("notes", "")),
-                    "rank": (
-                        float(spec["rank"])
-                        if "rank" in spec and spec["rank"] is not None
-                        else alloc_rank(parent_id)
-                    ),
-                    "metadata": dict(spec.get("metadata") or {}),
-                }
+                meta = dict(spec.get("metadata") or {})
+                raw_type = str(spec.get("type_name") or "").strip()
+                raw_kind = str(spec.get("kind") or meta.get("kind") or "").strip().lower()
+                is_project = raw_type == "Project" or raw_kind == "project"
+                is_note = raw_type == "Note" or raw_kind == "note"
+
+                explicit_id: str | None = None
                 if spec.get("id"):
                     explicit_id = str(spec["id"])
                     if explicit_id in delta_data or self.store.find_one(id=explicit_id) is not None:
                         raise ValueError(f"Item id {explicit_id!r} already exists")
-                    kwargs["id"] = explicit_id
-                entity = TaskItem(**kwargs)
+
+                rank_val = (
+                    float(spec["rank"])
+                    if "rank" in spec and spec["rank"] is not None
+                    else alloc_rank(parent_id)
+                )
+
+                entity: TreeNode
+                if is_project:
+                    meta.pop("kind", None)
+                    p_kwargs: dict[str, Any] = {
+                        "parent_id": parent_id,
+                        "title": str(spec.get("title", "")).strip() or "Untitled project",
+                        "description": str(spec.get("description") or spec.get("notes") or ""),
+                        "t3_project_id": spec.get("t3_project_id") or meta.pop("t3-project-id", None),
+                        "private": bool(spec.get("private", False)),
+                        "archived_at": spec.get("archived_at"),
+                        "rank": rank_val,
+                        "metadata": _clean_str_metadata(meta),
+                    }
+                    if explicit_id:
+                        p_kwargs["id"] = explicit_id
+                    entity = Project(**p_kwargs)
+                elif is_note:
+                    now = _now_iso()
+                    content: dict[str, Any] = {}
+                    txt = str(spec.get("text") or spec.get("title") or "").strip()
+                    url = str(spec.get("url") or spec.get("uri") or "").strip()
+                    if txt:
+                        content["text"] = txt
+                    if url:
+                        content["url"] = normalize_resource_uri(
+                            url, local_environment_id=local_environment_id
+                        )
+                    n_kwargs: dict[str, Any] = {
+                        "parent_id": parent_id,
+                        "content": content,
+                        "style": dict(spec.get("style") or {}),
+                        "metadata": meta,
+                        "rank": rank_val,
+                        "created_at": now,
+                        "modified_at": now,
+                    }
+                    if explicit_id:
+                        n_kwargs["id"] = explicit_id
+                    entity = Note(**n_kwargs)
+                else:
+                    meta.pop("kind", None)
+                    t_kwargs: dict[str, Any] = {
+                        "parent_id": parent_id,
+                        "title": str(spec.get("title", "")).strip() or "Untitled item",
+                        "description": str(spec.get("description") or spec.get("notes") or ""),
+                        "status": str(spec.get("status") or ""),
+                        "importance": float(spec.get("importance") or 0.0),
+                        "frozen": bool(spec.get("frozen", False)),
+                        "frozen_until": spec.get("frozen_until"),
+                        "frozen_since": spec.get("frozen_since"),
+                        "period": spec.get("period"),
+                        "period_days": spec.get("period_days"),
+                        "next_due": spec.get("next_due"),
+                        "last_done": spec.get("last_done"),
+                        "depends_on": list(spec.get("depends_on") or []),
+                        "human_assignee": spec.get("human_assignee"),
+                        "private": bool(spec.get("private", False)),
+                        "archived_at": spec.get("archived_at"),
+                        "rank": rank_val,
+                        "metadata": _clean_str_metadata(meta),
+                    }
+                    if explicit_id:
+                        t_kwargs["id"] = explicit_id
+                    entity = TaskItem(**t_kwargs)
+
                 delta_data[entity.id] = Change.create(entity).asdict()
-                created_task_ids.add(entity.id)
+                created_node_ids.add(entity.id)
                 created_parents[entity.id] = parent_id
                 children = spec.get("children") or []
                 if isinstance(children, list) and children:
-                    create_task_tree(children, entity.id)
+                    create_tree_nodes(children, entity.id)
 
         if tree_items:
-            create_task_tree(tree_items, TREE_ROOT_ID)
+            create_tree_nodes(tree_items, TREE_ROOT_ID)
 
         for spec in tree_ops or []:
             if not isinstance(spec, dict):
@@ -427,7 +751,7 @@ class StorageService:
             op = str(spec.get("op") or "").strip().lower()
 
             if op == "create":
-                create_task_tree([spec], TREE_ROOT_ID)
+                create_tree_nodes([spec], TREE_ROOT_ID)
                 continue
 
             if op in ("add_note", "attach_note"):
@@ -437,7 +761,7 @@ class StorageService:
                     raise ValueError(f"{op} op requires 'text' or 'url'")
                 parent_id = str(spec.get("parent_id") or TREE_ROOT_ID)
                 validate_parent(parent_id)
-                content: dict[str, Any] = {}
+                content = {}
                 if raw_text:
                     content["text"] = raw_text
                 if raw_url:
@@ -453,10 +777,10 @@ class StorageService:
                     "rank": (
                         float(spec["rank"])
                         if "rank" in spec and spec["rank"] is not None
-                        else alloc_note_rank(parent_id)
+                        else alloc_rank(parent_id)
                     ),
-                    "created": now,
-                    "modified": now,
+                    "created_at": now,
+                    "modified_at": now,
                 }
                 if spec.get("id"):
                     explicit_id = str(spec["id"])
@@ -465,10 +789,13 @@ class StorageService:
                     kwargs["id"] = explicit_id
                 note = Note(**kwargs)
                 delta_data[note.id] = Change.create(note).asdict()
+                created_node_ids.add(note.id)
+                created_parents[note.id] = parent_id
                 continue
 
             if op == "promote":
-                # Atomically convert a Note (e.g. from Buffer) into a TaskItem in the tree
+                # Atomically convert a Note into a TaskItem (or Project).
+                # Uses same-ID Change.update by default; delete+create only when explicit `new_id` is given.
                 source_id = str(spec.get("id") or "").strip()
                 if not source_id:
                     raise ValueError("promote op requires 'id'")
@@ -478,10 +805,19 @@ class StorageService:
                 if not isinstance(existing, Note):
                     raise ValueError(f"Note {source_id!r} not found")
                 parent_id = str(spec.get("parent_id") or TREE_ROOT_ID)
-                validate_parent(parent_id)
+                validate_parent(parent_id, moving_node_id=existing.id if not spec.get("new_id") else None)
 
-                title = str(spec.get("title") or existing.text or existing.url or "Untitled item").strip()
-                notes_val = str(spec.get("notes") or "")
+                lines = existing.text.splitlines() if existing.text else []
+                default_title = (lines[0].strip() if lines else "") or existing.url or "Untitled item"
+                default_desc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+                title = str(spec.get("title") or default_title).strip()
+                description = str(
+                    spec.get("description")
+                    if "description" in spec
+                    else spec.get("notes")
+                    if "notes" in spec
+                    else default_desc
+                )
                 meta = dict(existing.metadata)
                 if isinstance(spec.get("metadata"), dict):
                     for mk, mv in spec["metadata"].items():
@@ -489,28 +825,59 @@ class StorageService:
                             meta.pop(str(mk), None)
                         else:
                             meta[str(mk)] = mv
-                task_kwargs: dict[str, Any] = {
-                    "parent_id": parent_id,
-                    "title": title,
-                    "notes": notes_val,
-                    "rank": (
-                        float(spec["rank"])
-                        if "rank" in spec and spec["rank"] is not None
-                        else alloc_rank(parent_id)
-                    ),
-                    "metadata": meta,
-                }
+                rank_val = (
+                    float(spec["rank"])
+                    if "rank" in spec and spec["rank"] is not None
+                    else alloc_rank(parent_id)
+                )
+
+                target_type = str(spec.get("target_type") or spec.get("type_name") or "TaskItem").strip()
+                if target_type == "Project":
+                    promoted_kwargs: dict[str, Any] = {
+                        "parent_id": parent_id,
+                        "title": title,
+                        "description": description,
+                        "t3_project_id": spec.get("t3_project_id"),
+                        "private": existing.private,
+                        "archived_at": existing.archived_at,
+                        "rank": rank_val,
+                        "created_at": existing.created_at,
+                        "metadata": _clean_str_metadata(meta),
+                    }
+                    target_cls: type[TreeNode] = Project
+                else:
+                    promoted_kwargs = {
+                        "parent_id": parent_id,
+                        "title": title,
+                        "description": description,
+                        "status": str(spec.get("status") or ""),
+                        "importance": float(spec.get("importance") or 0.0),
+                        "frozen": bool(spec.get("frozen", False)),
+                        "frozen_until": spec.get("frozen_until"),
+                        "private": existing.private,
+                        "archived_at": existing.archived_at,
+                        "rank": rank_val,
+                        "created_at": existing.created_at,
+                        "metadata": _clean_str_metadata(meta),
+                    }
+                    target_cls = TaskItem
+
                 if spec.get("new_id"):
                     explicit_id = str(spec["new_id"])
                     if explicit_id in delta_data or self.store.find_one(id=explicit_id) is not None:
                         raise ValueError(f"Item id {explicit_id!r} already exists")
-                    task_kwargs["id"] = explicit_id
-                new_task = TaskItem(**task_kwargs)
-                delta_data[existing.id] = Change.delete(existing).asdict()
-                deleted_ids.add(existing.id)
-                delta_data[new_task.id] = Change.create(new_task).asdict()
-                created_task_ids.add(new_task.id)
-                created_parents[new_task.id] = parent_id
+                    promoted_kwargs["id"] = explicit_id
+                    new_node = target_cls(**promoted_kwargs)
+                    delta_data[existing.id] = Change.delete(existing).asdict()
+                    deleted_ids.add(existing.id)
+                    delta_data[new_node.id] = Change.create(new_node).asdict()
+                    created_node_ids.add(new_node.id)
+                    created_parents[new_node.id] = parent_id
+                else:
+                    promoted_kwargs["id"] = existing.id
+                    new_node = target_cls(**promoted_kwargs)
+                    delta_data[existing.id] = Change.update(existing, new_node).asdict()
+                    updated_parents[existing.id] = parent_id
                 continue
 
             if op in ("move", "update"):
@@ -520,8 +887,8 @@ class StorageService:
                 if target_id in delta_data:
                     raise ValueError(f"Duplicate mutation for entity {target_id!r} in same suggestion")
                 existing = self.store.find_one(id=target_id)
-                if not isinstance(existing, (TaskItem, Note)):
-                    raise ValueError(f"Item or note {target_id!r} not found")
+                if not isinstance(existing, (TreeNode, Agent)):
+                    raise ValueError(f"Entity {target_id!r} not found")
 
                 if op == "move" and not spec.get("parent_id"):
                     raise ValueError("move op requires 'parent_id'")
@@ -535,7 +902,8 @@ class StorageService:
                 if parent_changed:
                     validate_parent(
                         new_parent,
-                        moving_task_id=existing.id if isinstance(existing, TaskItem) else None,
+                        moving_node_id=existing.id if isinstance(existing, TreeNode) else None,
+                        for_agent=isinstance(existing, Agent),
                     )
 
                 updates: dict[str, Any] = {}
@@ -545,16 +913,24 @@ class StorageService:
                     updates["rank"] = float(spec["rank"])
                 elif parent_changed:
                     updates["rank"] = (
-                        alloc_rank(new_parent)
-                        if isinstance(existing, TaskItem)
-                        else alloc_note_rank(new_parent)
+                        alloc_agent_rank(new_parent)
+                        if isinstance(existing, Agent)
+                        else alloc_rank(new_parent)
                     )
 
-                if isinstance(existing, TaskItem):
+                if isinstance(existing, Project):
                     if "title" in spec and spec["title"] is not None:
                         updates["title"] = str(spec["title"])
-                    if "notes" in spec and spec["notes"] is not None:
-                        updates["notes"] = str(spec["notes"])
+                    if "description" in spec or "notes" in spec:
+                        desc = spec.get("description") if "description" in spec else spec.get("notes")
+                        if desc is not None:
+                            updates["description"] = str(desc)
+                    if "t3_project_id" in spec:
+                        updates["t3_project_id"] = spec["t3_project_id"]
+                    if "private" in spec and spec["private"] is not None:
+                        updates["private"] = bool(spec["private"])
+                    if "archived_at" in spec:
+                        updates["archived_at"] = spec["archived_at"]
                     if "metadata" in spec and spec["metadata"] is not None:
                         if not isinstance(spec["metadata"], dict):
                             raise ValueError("metadata must be an object")
@@ -564,9 +940,49 @@ class StorageService:
                             if mv is None:
                                 meta.pop(str(mk), None)
                             else:
-                                meta[str(mk)] = mv
+                                meta[str(mk)] = str(mv)
                         updates["metadata"] = meta
-                else:
+                elif isinstance(existing, TaskItem):
+                    if "title" in spec and spec["title"] is not None:
+                        updates["title"] = str(spec["title"])
+                    if "description" in spec or "notes" in spec:
+                        desc = spec.get("description") if "description" in spec else spec.get("notes")
+                        if desc is not None:
+                            updates["description"] = str(desc)
+                    for field_name in (
+                        "status",
+                        "frozen_until",
+                        "frozen_since",
+                        "period",
+                        "period_days",
+                        "next_due",
+                        "last_done",
+                        "human_assignee",
+                        "last_assignee_name",
+                        "archived_at",
+                    ):
+                        if field_name in spec:
+                            updates[field_name] = spec[field_name]
+                    if "importance" in spec and spec["importance"] is not None:
+                        updates["importance"] = float(spec["importance"])
+                    if "frozen" in spec and spec["frozen"] is not None:
+                        updates["frozen"] = bool(spec["frozen"])
+                    if "private" in spec and spec["private"] is not None:
+                        updates["private"] = bool(spec["private"])
+                    if "depends_on" in spec and spec["depends_on"] is not None:
+                        updates["depends_on"] = list(spec["depends_on"])
+                    if "metadata" in spec and spec["metadata"] is not None:
+                        if not isinstance(spec["metadata"], dict):
+                            raise ValueError("metadata must be an object")
+                        merge = bool(spec.get("merge_metadata", True))
+                        meta = dict(existing.metadata) if merge else {}
+                        for mk, mv in spec["metadata"].items():
+                            if mv is None:
+                                meta.pop(str(mk), None)
+                            else:
+                                meta[str(mk)] = str(mv)
+                        updates["metadata"] = meta
+                elif isinstance(existing, Note):
                     content = dict(existing.content)
                     content_changed = False
                     if "text" in spec or "title" in spec:
@@ -607,14 +1023,51 @@ class StorageService:
                             raise ValueError("style must be an object")
                         updates["style"] = dict(spec["style"])
                     if updates:
-                        updates["modified"] = _now_iso()
+                        updates["modified_at"] = _now_iso()
+                else:
+                    assert isinstance(existing, Agent)
+                    if "name" in spec and spec["name"] is not None:
+                        updates["name"] = str(spec["name"])
+                    if "pending_dispatch" in spec and spec["pending_dispatch"] is not None:
+                        updates["pending_dispatch"] = bool(spec["pending_dispatch"])
 
                 new_entity = attrs.evolve(existing, **updates)
                 change = Change.update(existing, new_entity)
                 if not change.reverse_component and not change.forward_component:
                     raise ValueError(f"No fields changed for {target_id!r}")
                 delta_data[existing.id] = change.asdict()
-                updated_parents[existing.id] = new_entity.parent_id
+                if isinstance(existing, TreeNode):
+                    updated_parents[existing.id] = new_entity.parent_id
+                elif isinstance(existing, Agent):
+                    updated_agent_parents[existing.id] = new_entity.parent_id
+                    if parent_changed:
+                        target_parent_ent = self.store.find_one(id=new_parent)
+                        if isinstance(target_parent_ent, TaskItem):
+                            if target_parent_ent.human_assignee and target_parent_ent.id not in delta_data:
+                                delta_data[target_parent_ent.id] = Change.update(
+                                    target_parent_ent,
+                                    attrs.evolve(target_parent_ent, human_assignee=None),
+                                ).asdict()
+                            displace_parent = (
+                                self.find_enclosing_project_id(
+                                    target_parent_ent.parent_id, exclude_ids=deleted_ids
+                                )
+                                or BUFFER_ROOT_ID
+                            )
+                            for other in self.store.find(type=Agent, parent_id=target_parent_ent.id):
+                                if not isinstance(other, Agent) or other.id == existing.id:
+                                    continue
+                                eff_parent = updated_agent_parents.get(other.id, other.parent_id)
+                                if eff_parent != target_parent_ent.id:
+                                    continue
+                                displaced = attrs.evolve(
+                                    other,
+                                    parent_id=displace_parent,
+                                    pending_dispatch=False,
+                                    rank=alloc_agent_rank(displace_parent),
+                                )
+                                delta_data[other.id] = Change.update(other, displaced).asdict()
+                                updated_agent_parents[other.id] = displace_parent
                 continue
 
             if op == "delete":
@@ -626,37 +1079,67 @@ class StorageService:
                 if target_id in delta_data:
                     raise ValueError(f"Entity {target_id!r} was already mutated in this suggestion")
                 existing = self.store.find_one(id=target_id)
-                if not isinstance(existing, (TaskItem, Note)):
-                    raise ValueError(f"Item or note {target_id!r} not found")
+                if not isinstance(existing, TreeNode):
+                    raise ValueError(f"TreeNode {target_id!r} not found")
 
-                if isinstance(existing, Note):
-                    delta_data[existing.id] = Change.delete(existing).asdict()
-                    deleted_ids.add(existing.id)
-                else:
-                    queue: list[TaskItem] = [existing]
-                    seen_tasks: set[str] = {existing.id}
-                    to_delete: list[TaskItem | Note] = []
-                    while queue:
-                        cur_task = queue.pop(0)
-                        to_delete.append(cur_task)
-                        for child in self.store.find(type=TaskItem, parent_id=cur_task.id):
-                            if not isinstance(child, TaskItem) or child.id in seen_tasks:
-                                continue
-                            if child.id in updated_parents and updated_parents[child.id] != cur_task.id:
-                                continue
-                            seen_tasks.add(child.id)
-                            queue.append(child)
-                        for note in self.store.find(type=Note, parent_id=cur_task.id):
-                            if not isinstance(note, Note):
-                                continue
-                            if note.id in updated_parents and updated_parents[note.id] != cur_task.id:
-                                continue
-                            to_delete.append(note)
-                    for ent in to_delete:
-                        if ent.id in deleted_ids or ent.id in delta_data:
+                queue: list[TreeNode] = [existing]
+                seen_nodes: set[str] = {existing.id}
+                to_delete: list[TreeNode] = []
+                while queue:
+                    cur_node = queue.pop(0)
+                    to_delete.append(cur_node)
+                    for child in self.store.find(type=TreeNode, parent_id=cur_node.id):
+                        if not isinstance(child, TreeNode) or child.id in seen_nodes:
                             continue
-                        delta_data[ent.id] = Change.delete(ent).asdict()
-                        deleted_ids.add(ent.id)
+                        if child.id in updated_parents and updated_parents[child.id] != cur_node.id:
+                            continue
+                        seen_nodes.add(child.id)
+                        queue.append(child)
+
+                subtree_ids = {n.id for n in to_delete}
+                rescue_parent = (
+                    self.find_enclosing_project_id(
+                        existing.parent_id, exclude_ids=deleted_ids | subtree_ids
+                    )
+                    or BUFFER_ROOT_ID
+                )
+                # Rescue both agents currently under the subtree AND agents moved/rescued into it earlier in this batch
+                agents_to_rescue: list[Agent] = []
+                seen_rescue_agents: set[str] = set()
+                for node in to_delete:
+                    for agent in self.store.find(type=Agent, parent_id=node.id):
+                        if not isinstance(agent, Agent) or agent.id in seen_rescue_agents:
+                            continue
+                        eff_parent = updated_agent_parents.get(agent.id, agent.parent_id)
+                        if eff_parent in subtree_ids:
+                            seen_rescue_agents.add(agent.id)
+                            agents_to_rescue.append(agent)
+                for aid, eff_parent in list(updated_agent_parents.items()):
+                    if eff_parent in subtree_ids and aid not in seen_rescue_agents:
+                        orig_agent = self.store.find_one(id=aid)
+                        if isinstance(orig_agent, Agent):
+                            seen_rescue_agents.add(aid)
+                            agents_to_rescue.append(orig_agent)
+
+                for agent in agents_to_rescue:
+                    rescued = attrs.evolve(
+                        agent,
+                        parent_id=rescue_parent,
+                        pending_dispatch=False,
+                        rank=alloc_agent_rank(rescue_parent),
+                    )
+                    change = Change.update(agent, rescued)
+                    if change.reverse_component or change.forward_component:
+                        delta_data[agent.id] = change.asdict()
+                    else:
+                        delta_data.pop(agent.id, None)
+                    updated_agent_parents[agent.id] = rescue_parent
+
+                for ent in to_delete:
+                    if ent.id in deleted_ids or ent.id in delta_data:
+                        continue
+                    delta_data[ent.id] = Change.delete(ent).asdict()
+                    deleted_ids.add(ent.id)
                 continue
 
             raise ValueError(
@@ -666,25 +1149,6 @@ class StorageService:
         if not delta_data:
             raise ValueError("tree_items/tree_ops produced an empty delta")
         return delta_data
-
-    @action("triage.add_item", issuer="service")
-    def add_item(
-        self,
-        title: str,
-        parent_id: str = TREE_ROOT_ID,
-        notes: str = "",
-        metadata: dict[str, Any] | None = None,
-        prepend: bool = False,
-    ) -> TaskItem:
-        item = TaskItem(
-            parent_id=parent_id,
-            title=title,
-            notes=notes,
-            rank=self.next_rank(parent_id, prepend=prepend),
-            metadata=dict(metadata) if metadata else {},
-        )
-        self.store.insert_one(item)
-        return item
 
     def _resolve_suggestion_delta(
         self,
@@ -769,200 +1233,385 @@ class StorageService:
         self.store.remove_one(existing)
         return True
 
-    @action("triage.assign_item", issuer="service")
-    def _is_effectively_archived(self, item_id: str) -> bool:
-        cur = self.store.find_one(id=item_id)
-        seen: set[str] = set()
-        while isinstance(cur, TaskItem) and cur.id not in seen:
-            seen.add(cur.id)
-            if cur.metadata.get("archived") == "true":
-                return True
-            cur = self.store.find_one(id=cur.parent_id)
-        return False
+    def _build_move_agent_changes(
+        self,
+        agent_id: str,
+        target_parent_id: str,
+        *,
+        name: str | None = None,
+        environment_id: str | None = None,
+        t3_project_id: str | None = None,
+        pending_dispatch: bool | None = None,
+        prepend: bool = False,
+        local_environment_id: str | None = None,
+    ) -> list[Change]:
+        """Validate and construct all atomic Changes to move (or create) an Agent."""
+        self._validate_agent_parent(target_parent_id)
+        changes: list[Change] = []
+        existing = self.store.find_one(id=agent_id)
+        if existing is not None and not isinstance(existing, Agent):
+            raise ValueError(f"Entity {agent_id!r} is not an Agent")
 
+        target_entity = (
+            self.store.find_one(id=target_parent_id)
+            if target_parent_id not in (UNPLACED_AGENTS_ROOT_ID, BUFFER_ROOT_ID)
+            else None
+        )
+
+        # Single-agent rule for TaskItem targets: displace existing agent & clear human_assignee
+        if isinstance(target_entity, TaskItem):
+            if target_entity.human_assignee:
+                changes.append(
+                    Change.update(
+                        target_entity, attrs.evolve(target_entity, human_assignee=None)
+                    )
+                )
+            displace_parent = (
+                self.find_enclosing_project_id(target_entity.parent_id) or BUFFER_ROOT_ID
+            )
+            displaced_rank = self.next_agent_rank(displace_parent, prepend=True)
+            for other in list(self.store.find(type=Agent, parent_id=target_entity.id)):
+                if not isinstance(other, Agent) or other.id == agent_id:
+                    continue
+                changes.append(
+                    Change.update(
+                        other,
+                        attrs.evolve(
+                            other,
+                            parent_id=displace_parent,
+                            pending_dispatch=False,
+                            rank=displaced_rank,
+                        ),
+                    )
+                )
+                displaced_rank /= 2.0
+
+        next_rank = (
+            1.0
+            if isinstance(target_entity, TaskItem)
+            else self.next_agent_rank(target_parent_id, prepend=prepend)
+        )
+
+        if existing is None:
+            agent: Agent = T3Thread(
+                id=agent_id,
+                parent_id=target_parent_id,
+                name=(name or "").strip(),
+                environment_id=environment_id or local_environment_id,
+                t3_project_id=t3_project_id,
+                pending_dispatch=bool(pending_dispatch) if pending_dispatch is not None else False,
+                rank=next_rank,
+            )
+            changes.append(Change.create(agent))
+        else:
+            updates: dict[str, Any] = {}
+            if existing.parent_id != target_parent_id:
+                updates["parent_id"] = target_parent_id
+                updates["rank"] = next_rank
+            if name is not None and name.strip() and name.strip() != existing.name:
+                updates["name"] = name.strip()
+            if pending_dispatch is not None and pending_dispatch != existing.pending_dispatch:
+                updates["pending_dispatch"] = pending_dispatch
+            elif (
+                existing.parent_id != target_parent_id
+                and not isinstance(target_entity, TaskItem)
+                and existing.pending_dispatch
+            ):
+                updates["pending_dispatch"] = False
+            if isinstance(existing, T3Thread):
+                resolved_env = environment_id or local_environment_id
+                if resolved_env and not existing.environment_id:
+                    updates["environment_id"] = resolved_env
+                if t3_project_id and not existing.t3_project_id:
+                    updates["t3_project_id"] = t3_project_id
+            if updates:
+                changes.append(Change.update(existing, attrs.evolve(existing, **updates)))
+
+        return changes
+
+    @action("triage.move_agent", issuer="service")
+    def move_agent(
+        self,
+        agent_id: str,
+        target_parent_id: str,
+        *,
+        name: str | None = None,
+        environment_id: str | None = None,
+        t3_project_id: str | None = None,
+        pending_dispatch: bool | None = None,
+        prepend: bool = False,
+        local_environment_id: str | None = None,
+    ) -> Agent:
+        """Move (or create) an Agent (`T3Thread`) to Buffer, a Project lobby, a TaskItem, or Unplaced."""
+        changes = self._build_move_agent_changes(
+            agent_id,
+            target_parent_id,
+            name=name,
+            environment_id=environment_id,
+            t3_project_id=t3_project_id,
+            pending_dispatch=pending_dispatch,
+            prepend=prepend,
+            local_environment_id=local_environment_id,
+        )
+        if changes:
+            self.store.apply_delta(Delta.from_changes(changes))
+        result = self.store.find_one(id=agent_id)
+        assert isinstance(result, Agent)
+        return result
+
+    @action("triage.assign_item", issuer="service")
     def assign_item(
         self,
         item_id: str,
         assignee: str | None,
         *,
         assignee_title: str = "",
-        return_displaced_to_buffer: bool = True,
+        destination: str | None = None,
         return_to_buffer: bool = False,
         pending: bool = False,
         local_environment_id: str | None = None,
-    ) -> TaskItem:
-        """Set or clear the single assignee on a TaskItem atomically."""
+    ) -> TaskItem | Project:
+        """Assign or unassign a human (`user:me`) or T3 Agent on a TaskItem (or park in a Project lobby)."""
         target = self.store.find_one(id=item_id)
-        if not isinstance(target, TaskItem):
-            raise KeyError(f"TaskItem {item_id!r} not found")
+        if not isinstance(target, (TaskItem, Project)):
+            raise KeyError(f"TaskItem or Project {item_id!r} not found")
 
         raw_assignee = (assignee or "").strip()
         changes: list[Change] = []
-        now = _now_iso()
 
         # Unassign
         if not raw_assignee:
-            prev_uri = str(target.metadata.get("assignee") or "")
-            if not prev_uri:
-                return target
-            prev_title = str(target.metadata.get("assignee-title") or "")
-            next_meta = dict(target.metadata)
-            next_meta.pop("assignee", None)
-            next_meta.pop("assignee-title", None)
-            next_meta.pop("assignee-pending", None)
-            updated = attrs.evolve(target, metadata=next_meta)
-            changes.append(Change.update(target, updated))
-            if return_to_buffer and not _is_human_assignee(prev_uri):
-                already_in_buf = any(
-                    isinstance(n, Note)
-                    and n.url
-                    and _same_agent_uri(
-                        n.url, prev_uri, local_environment_id=local_environment_id
-                    )
-                    for n in self.store.find(type=Note, parent_id=BUFFER_ROOT_ID)
-                )
-                if not already_in_buf:
-                    content: dict[str, Any] = {"url": prev_uri}
-                    if prev_title:
-                        content["text"] = prev_title
-                    changes.append(
-                        Change.create(
-                            Note(
-                                parent_id=BUFFER_ROOT_ID,
-                                content=content,
-                                rank=self.next_note_rank(BUFFER_ROOT_ID, prepend=True),
-                                created=now,
-                                modified=now,
-                            )
+            if destination is not None:
+                if destination not in (UNPLACED_AGENTS_ROOT_ID, BUFFER_ROOT_ID):
+                    dest_ent = self.store.find_one(id=destination)
+                    if dest_ent is None:
+                        raise KeyError(f"Destination {destination!r} not found")
+                    if not isinstance(dest_ent, Project):
+                        raise ValueError(
+                            f"Unassign destination {destination!r} must be a Project, buffer root, or unplaced root"
                         )
+            if isinstance(target, TaskItem) and target.human_assignee:
+                changes.append(Change.update(target, attrs.evolve(target, human_assignee=None)))
+            dest_parent = (
+                destination
+                or (BUFFER_ROOT_ID if return_to_buffer else None)
+                or self.find_enclosing_project_id(target.parent_id)
+                or UNPLACED_AGENTS_ROOT_ID
+            )
+            dest_rank = self.next_agent_rank(dest_parent, prepend=True)
+            for agent in list(self.store.find(type=Agent, parent_id=target.id)):
+                if not isinstance(agent, Agent):
+                    continue
+                changes.append(
+                    Change.update(
+                        agent,
+                        attrs.evolve(
+                            agent,
+                            parent_id=dest_parent,
+                            pending_dispatch=False,
+                            rank=dest_rank,
+                        ),
                     )
-            self.store.apply_delta(Delta.from_changes(changes))
+                )
+                dest_rank /= 2.0
+            if changes:
+                self.store.apply_delta(Delta.from_changes(changes))
             result = self.store.find_one(id=item_id)
-            assert isinstance(result, TaskItem)
+            assert isinstance(result, (TaskItem, Project))
             return result
 
-        norm_uri = normalize_resource_uri(
-            raw_assignee, local_environment_id=local_environment_id
-        )
-        is_human = _is_human_assignee(norm_uri)
-        clean_title = assignee_title.strip()
-
-        # Remove duplicate buffer notes for T3 agents
-        if not is_human:
-            for buf_note in list(self.store.find(type=Note, parent_id=BUFFER_ROOT_ID)):
-                if (
-                    isinstance(buf_note, Note)
-                    and buf_note.url
-                    and _same_agent_uri(
-                        buf_note.url, norm_uri, local_environment_id=local_environment_id
+        # Human assignment ("user:me") — only applies to TaskItem
+        if _is_human_assignee(raw_assignee):
+            if not isinstance(target, TaskItem):
+                raise ValueError("Human assignment is only supported on TaskItem issues")
+            displace_parent = self.find_enclosing_project_id(target.parent_id) or BUFFER_ROOT_ID
+            displaced_rank = self.next_agent_rank(displace_parent, prepend=True)
+            for agent in list(self.store.find(type=Agent, parent_id=target.id)):
+                if not isinstance(agent, Agent):
+                    continue
+                changes.append(
+                    Change.update(
+                        agent,
+                        attrs.evolve(
+                            agent,
+                            parent_id=displace_parent,
+                            pending_dispatch=False,
+                            rank=displaced_rank,
+                        ),
                     )
-                ):
-                    changes.append(Change.delete(buf_note))
-
-        prev_uri = str(target.metadata.get("assignee") or "")
-        if prev_uri and _same_agent_uri(
-            prev_uri, norm_uri, local_environment_id=local_environment_id
-        ):
-            if clean_title and target.metadata.get("assignee-title") != clean_title:
-                next_meta = dict(target.metadata)
-                next_meta["assignee"] = norm_uri
-                next_meta["assignee-title"] = clean_title
-                changes.append(Change.update(target, attrs.evolve(target, metadata=next_meta)))
+                )
+                displaced_rank /= 2.0
+            if target.human_assignee != "user:me":
+                changes.append(
+                    Change.update(target, attrs.evolve(target, human_assignee="user:me"))
+                )
             if changes:
                 self.store.apply_delta(Delta.from_changes(changes))
             result = self.store.find_one(id=item_id)
             assert isinstance(result, TaskItem)
             return result
 
-        # Clear T3 agent from any other active issue (archived issues keep historical assignee;
-        # human "user:me" may own multiple issues)
-        if not is_human:
-            for other in list(self.store.find(type=TaskItem)):
-                if not isinstance(other, TaskItem) or other.id == target.id:
-                    continue
-                if self._is_effectively_archived(other.id):
-                    continue
-                other_uri = str(other.metadata.get("assignee") or "")
-                if other_uri and _same_agent_uri(
-                    other_uri, norm_uri, local_environment_id=local_environment_id
-                ):
-                    other_meta = dict(other.metadata)
-                    other_meta.pop("assignee", None)
-                    other_meta.pop("assignee-title", None)
-                    other_meta.pop("assignee-pending", None)
-                    changes.append(Change.update(other, attrs.evolve(other, metadata=other_meta)))
-
-        # Return displaced T3 agent assignee (if any) to Buffer
-        if prev_uri and return_displaced_to_buffer and not _is_human_assignee(prev_uri):
-            prev_title = str(target.metadata.get("assignee-title") or "")
-            content = {"url": prev_uri}
-            if prev_title:
-                content["text"] = prev_title
-            changes.append(
-                Change.create(
-                    Note(
-                        parent_id=BUFFER_ROOT_ID,
-                        content=content,
-                        rank=self.next_note_rank(BUFFER_ROOT_ID, prepend=True),
-                        created=now,
-                        modified=now,
-                    )
-                )
+        # Agent assignment (T3 URI or bare thread/agent id) — build ONE atomic Delta
+        existing_by_raw_id = self.store.find_one(id=raw_assignee)
+        if isinstance(existing_by_raw_id, Agent):
+            agent_id = existing_by_raw_id.id
+            env_id = (
+                existing_by_raw_id.environment_id
+                if isinstance(existing_by_raw_id, T3Thread)
+                else local_environment_id
             )
-
-        next_meta = dict(target.metadata)
-        next_meta["assignee"] = norm_uri
-        if clean_title:
-            next_meta["assignee-title"] = clean_title
+            norm_uri = (
+                existing_by_raw_id.uri if isinstance(existing_by_raw_id, T3Thread) else raw_assignee
+            )
         else:
-            next_meta.pop("assignee-title", None)
-        if pending and not is_human:
-            next_meta["assignee-pending"] = "true"
-        else:
-            next_meta.pop("assignee-pending", None)
-        changes.append(Change.update(target, attrs.evolve(target, metadata=next_meta)))
+            norm_uri = normalize_resource_uri(
+                raw_assignee, local_environment_id=local_environment_id
+            )
+            ref = parse_t3_thread_uri(norm_uri)
+            if ref is None:
+                raise ValueError(f"Unsupported assignee URI: {raw_assignee!r}")
+            agent_id = ref.thread_id
+            env_id = ref.environment_id or local_environment_id
 
-        self.store.apply_delta(Delta.from_changes(changes))
+        # Validate & prepare agent move BEFORE adding stale bookmark deletions so nothing mutates on error
+        changes.extend(
+            self._build_move_agent_changes(
+                agent_id,
+                target.id,
+                name=assignee_title or None,
+                environment_id=env_id,
+                pending_dispatch=pending if isinstance(target, TaskItem) else False,
+                local_environment_id=local_environment_id,
+            )
+        )
+        for buf_note in list(self.store.find(type=Note, parent_id=BUFFER_ROOT_ID)):
+            if (
+                isinstance(buf_note, Note)
+                and buf_note.url
+                and _same_agent_uri(
+                    buf_note.url, norm_uri, local_environment_id=local_environment_id
+                )
+            ):
+                changes.append(Change.delete(buf_note))
+        if changes:
+            self.store.apply_delta(Delta.from_changes(changes))
+
         result = self.store.find_one(id=item_id)
-        assert isinstance(result, TaskItem)
+        assert isinstance(result, (TaskItem, Project))
         return result
 
     @action("triage.import_prototype_json", issuer="service")
     def import_prototype_json(self, payload: dict[str, Any], replace: bool = False) -> int:
-        """Import nested {nodes, buffer} prototype JSON into TaskItem + buffer Note entities."""
+        """Import nested {nodes, buffer} prototype JSON into Project, TaskItem, and buffer Note entities."""
         changes: list[Change] = []
+        removed_node_ids: set[str] = set()
         if replace:
+            for existing in list(self.store.find(type=Project)):
+                changes.append(Change.delete(existing))
+                removed_node_ids.add(existing.id)
             for existing in list(self.store.find(type=TaskItem)):
                 changes.append(Change.delete(existing))
+                removed_node_ids.add(existing.id)
 
-        imported_tasks: list[TaskItem] = []
+        imported_nodes: list[TreeNode] = []
         imported_notes: list[Note] = []
+        now = _now_iso()
 
-        def walk_tasks(items: list[dict[str, Any]], parent_id: str) -> None:
+        def walk_nodes(items: list[dict[str, Any]], parent_id: str) -> None:
             for idx, raw in enumerate(items, start=1):
                 item_id = raw.get("id")
-                kwargs: dict[str, Any] = {
-                    "parent_id": parent_id,
-                    "title": str(raw.get("title", "")),
-                    "notes": str(raw.get("notes", "")),
-                    "rank": float(idx),
-                    "collapsed": bool(raw.get("collapsed", False)),
-                    "metadata": dict(raw.get("meta") or raw.get("metadata") or {}),
-                }
-                if item_id:
-                    kwargs["id"] = str(item_id)
-                entity = TaskItem(**kwargs)
-                imported_tasks.append(entity)
+                raw_meta = dict(raw.get("meta") or raw.get("metadata") or {})
+                is_project = (
+                    raw.get("type_name") == "Project"
+                    or str(raw_meta.get("kind") or "").lower() == "project"
+                    or str(raw_meta.get("container") or "").lower() == "true"
+                )
+                raw_meta.pop("kind", None)
+                raw_meta.pop("container", None)
+                desc = str(raw.get("description") if "description" in raw else raw.get("notes") or "")
+                private = bool(raw.get("private", False)) or str(raw_meta.pop("private", "")).strip().lower() == "true"
+                archived_raw = raw_meta.pop("archived", None)
+                archived_at = (
+                    raw.get("archived_at")
+                    or str(raw_meta.pop("archived-at", "") or "").strip()
+                    or (now if (archived_raw is True or str(archived_raw).strip().lower() == "true") else None)
+                )
+                entity: TreeNode
+                if is_project:
+                    p_kwargs: dict[str, Any] = {
+                        "parent_id": parent_id,
+                        "title": str(raw.get("title", "")),
+                        "description": desc,
+                        "t3_project_id": raw.get("t3_project_id") or raw_meta.pop("t3-project-id", None),
+                        "private": private,
+                        "archived_at": archived_at,
+                        "rank": float(idx),
+                        "metadata": _clean_str_metadata(raw_meta),
+                    }
+                    if item_id:
+                        p_kwargs["id"] = str(item_id)
+                    entity = Project(**p_kwargs)
+                else:
+                    status = str(raw.get("status") if "status" in raw else raw_meta.pop("status", "") or "").strip()
+                    if status not in ("", "ready", "in-progress", "done", "rejected"):
+                        status = ""
+                    raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
+                    try:
+                        importance = max(0.0, min(10.0, round(float(raw_imp), 1)))
+                    except (TypeError, ValueError):
+                        importance = 0.0
+                    frozen_until = raw.get("frozen_until") or str(raw_meta.pop("frozen-until", "") or "").strip() or None
+                    frozen_since = raw.get("frozen_since") or str(raw_meta.pop("frozen-since", "") or "").strip() or None
+                    raw_frozen = raw.get("frozen") if "frozen" in raw else raw_meta.pop("frozen", False)
+                    frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
+                    period = raw.get("period") or str(raw_meta.pop("period", "") or "").strip() or None
+                    period_days = raw.get("period_days") or str(raw_meta.pop("period-days", "") or "").strip() or None
+                    next_due = raw.get("next_due") or str(raw_meta.pop("next-due", "") or "").strip() or None
+                    last_done = raw.get("last_done") or str(raw_meta.pop("last-done", "") or "").strip() or None
+                    raw_deps = raw.get("depends_on") if "depends_on" in raw else raw_meta.pop("depends-on", None)
+                    if isinstance(raw_deps, list):
+                        depends_on = [str(d).strip() for d in raw_deps if str(d).strip()]
+                    elif isinstance(raw_deps, str):
+                        depends_on = [d.strip() for d in raw_deps.split(",") if d.strip()]
+                    else:
+                        depends_on = []
+                    raw_assignee = str(raw_meta.pop("assignee", "") or "").strip()
+                    raw_meta.pop("assignee-title", None)
+                    raw_meta.pop("assignee-pending", None)
+                    human_assignee = raw.get("human_assignee") or ("user:me" if raw_assignee.lower() == "user:me" else None)
+
+                    t_kwargs: dict[str, Any] = {
+                        "parent_id": parent_id,
+                        "title": str(raw.get("title", "")),
+                        "description": desc,
+                        "status": status,
+                        "importance": importance,
+                        "frozen": frozen,
+                        "frozen_until": frozen_until,
+                        "frozen_since": frozen_since,
+                        "period": period,
+                        "period_days": period_days,
+                        "next_due": next_due,
+                        "last_done": last_done,
+                        "depends_on": depends_on,
+                        "human_assignee": human_assignee,
+                        "private": private,
+                        "archived_at": archived_at,
+                        "rank": float(idx),
+                        "metadata": _clean_str_metadata(raw_meta),
+                    }
+                    if item_id:
+                        t_kwargs["id"] = str(item_id)
+                    entity = TaskItem(**t_kwargs)
+                imported_nodes.append(entity)
                 children = raw.get("children") or []
                 if isinstance(children, list) and children:
-                    walk_tasks(children, entity.id)
+                    walk_nodes(children, entity.id)
 
-        walk_tasks(payload.get("nodes") or [], TREE_ROOT_ID)
-
-        now = _now_iso()
+        walk_nodes(payload.get("nodes") or [], TREE_ROOT_ID)
         for idx, raw in enumerate(payload.get("buffer") or [], start=1):
             text = str(raw.get("text") or raw.get("title") or "").strip()
-            extra = str(raw.get("notes") or "").strip()
+            extra = str(raw.get("notes") or raw.get("description") or "").strip()
             full_text = f"{text}\n\n{extra}" if (text and extra) else (text or extra)
             url = str(raw.get("url") or raw.get("uri") or "").strip()
             content: dict[str, Any] = {}
@@ -970,32 +1619,52 @@ class StorageService:
                 content["text"] = full_text
             if url:
                 content["url"] = url
-            kwargs = {
+            kwargs: dict[str, Any] = {
                 "parent_id": BUFFER_ROOT_ID,
                 "content": content,
                 "style": dict(raw.get("style") or {}),
                 "metadata": dict(raw.get("meta") or raw.get("metadata") or {}),
                 "rank": float(idx),
-                "created": now,
-                "modified": now,
+                "created_at": now,
+                "modified_at": now,
             }
             if raw.get("id"):
                 kwargs["id"] = str(raw["id"])
             imported_notes.append(Note(**kwargs))
 
         if replace:
-            surviving_task_ids = {entity.id for entity in imported_tasks}
+            surviving_node_ids = {entity.id for entity in imported_nodes}
             for note in list(self.store.find(type=Note)):
                 if isinstance(note, Note) and note.parent_id not in (
                     TREE_ROOT_ID,
-                    *surviving_task_ids,
+                    *surviving_node_ids,
                 ):
                     changes.append(Change.delete(note))
+            # Rescue any Agent whose parent was removed to BUFFER_ROOT_ID
+            rescue_rank = self.next_agent_rank(BUFFER_ROOT_ID, prepend=True)
+            for agent in list(self.store.find(type=Agent)):
+                if (
+                    isinstance(agent, Agent)
+                    and agent.parent_id in removed_node_ids
+                    and agent.parent_id not in surviving_node_ids
+                ):
+                    changes.append(
+                        Change.update(
+                            agent,
+                            attrs.evolve(
+                                agent,
+                                parent_id=BUFFER_ROOT_ID,
+                                pending_dispatch=False,
+                                rank=rescue_rank,
+                            ),
+                        )
+                    )
+                    rescue_rank /= 2.0
 
-        for entity in imported_tasks:
+        for entity in imported_nodes:
             changes.append(Change.create(entity))
         for note in imported_notes:
             changes.append(Change.create(note))
         if changes:
             self.store.apply_delta(Delta.from_changes(changes))
-        return len(imported_tasks) + len(imported_notes)
+        return len(imported_nodes) + len(imported_notes)

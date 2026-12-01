@@ -1,4 +1,4 @@
-"""Workflow tests for Triage Tree SivKit storage, Pamet-compatible Notes, delta Suggestions, SQLite migration, and MCP."""
+"""Workflow tests for Triage Tree SivKit storage, TreeNode/Project/TaskItem/Note/T3Thread, SQLite migration, and MCP."""
 
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ from triage_tree_server.model import (
     KanbanCard,
     KanbanColumn,
     Note,
+    Project,
     Suggestion,
+    T3Thread,
     TaskItem,
 )
 from triage_tree_server.server import create_app
@@ -47,7 +49,7 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         assert resp.status_code == 200
         assert resp.json()["imported"] == 3
 
-        # 2. Push a new buffer note via REST API (creates Pamet-compatible Note prepended in buffer)
+        # 2. Push a new buffer note via REST API (creates Note(TreeNode) prepended in buffer)
         pushed = client.post("/api/buffer", json={"text": "Urgent incoming"})
         assert pushed.status_code == 200
         pushed_data = pushed.json()
@@ -57,10 +59,11 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         assert pushed_data["rank"] < 1.0
 
         health = client.get("/api/health").json()
-        assert health == {"ok": True, "items": 2, "notes": 2}
+        assert health == {"ok": True, "projects": 0, "items": 2, "notes": 2, "agents": 0}
 
-    # 3. Inject legacy MarkdownDoc, ResourceNote, buffer TaskItem, and TandemSuggestion rows
-    #    plus Kanban entities into SQLite and verify startup migration handles all of them cleanly
+    # 3. Inject legacy MarkdownDoc, ResourceNote (T3), buffer TaskItem, TandemSuggestions,
+    #    legacy container TaskItem, legacy typed-metadata TaskItem (active + archived),
+    #    legacy Note (created/modified), plus Kanban entities into SQLite
     col = KanbanColumn(parent_id=KANBAN_ROOT_ID, title="Doing", rank=1.0)
     card = KanbanCard(parent_id=col.id, title="Ship Kanban", rank=1.0)
 
@@ -108,7 +111,104 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
             ),
         ),
     )
-    # Pure-tree TandemSuggestion moving old-rn -> p1 should migrate into Suggestion
+    conn.execute(
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
+        (
+            "legacy-plain-note",
+            "Note",
+            json.dumps(
+                {
+                    "id": "legacy-plain-note",
+                    "parent_id": BUFFER_ROOT_ID,
+                    "content": {"text": "Old plain note"},
+                    "style": {},
+                    "metadata": {},
+                    "rank": 7.0,
+                    "created": "2026-11-28T00:00:00Z",
+                    "modified": "2026-11-28T01:00:00Z",
+                    "type_name": "Note",
+                }
+            ),
+        ),
+    )
+    # Legacy container TaskItem p1 -> Project
+    conn.execute(
+        "UPDATE entities SET data_json = ? WHERE id = 'p1'",
+        (
+            json.dumps(
+                {
+                    "id": "p1",
+                    "parent_id": TREE_ROOT_ID,
+                    "title": "Pamet",
+                    "notes": "Project desc",
+                    "rank": 1.0,
+                    "collapsed": False,
+                    "metadata": {"container": "true", "t3-project-id": "t3-proj-1"},
+                    "created_at": "2026-11-29T00:00:00Z",
+                    "type_name": "TaskItem",
+                }
+            ),
+        ),
+    )
+    # Legacy active TaskItem with typed metadata & active T3 assignee -> typed TaskItem + T3Thread
+    conn.execute(
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
+        (
+            "legacy-active",
+            "TaskItem",
+            json.dumps(
+                {
+                    "id": "legacy-active",
+                    "parent_id": "p1",
+                    "title": "Active task",
+                    "notes": "Task details",
+                    "rank": 2.0,
+                    "collapsed": False,
+                    "metadata": {
+                        "status": "ready",
+                        "importance": "7.5",
+                        "frozen": "true",
+                        "frozen-until": "2027-01-01",
+                        "depends-on": "c1, other",
+                        "assignee": "t3-thread://v2/env-1/th-active",
+                        "assignee-title": "Borislav",
+                        "assignee-pending": "true",
+                        "custom": "keepme",
+                    },
+                    "created_at": "2026-11-29T00:00:00Z",
+                    "type_name": "TaskItem",
+                }
+            ),
+        ),
+    )
+    # Legacy archived TaskItem -> preserves last_assignee_name, does NOT create live T3Thread
+    conn.execute(
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
+        (
+            "legacy-archived",
+            "TaskItem",
+            json.dumps(
+                {
+                    "id": "legacy-archived",
+                    "parent_id": "p1",
+                    "title": "Archived task",
+                    "notes": "",
+                    "rank": 3.0,
+                    "collapsed": False,
+                    "metadata": {
+                        "status": "done",
+                        "archived": "true",
+                        "archived-at": "2026-11-20T00:00:00Z",
+                        "assignee": "t3-thread://v2/env-1/th-dead",
+                        "assignee-title": "OldAgent",
+                    },
+                    "created_at": "2026-11-19T00:00:00Z",
+                    "type_name": "TaskItem",
+                }
+            ),
+        ),
+    )
+    # Pure-tree TandemSuggestion should migrate into Suggestion; external-md should drop
     conn.execute(
         "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
         (
@@ -118,17 +218,17 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
                 {
                     "id": "old-sugg-keep",
                     "parent_id": SUGGESTIONS_ROOT_ID,
-                    "title": "Move old thread",
-                    "note": "Attach to Pamet",
+                    "title": "Move c1",
+                    "note": "Reparent c1",
                     "rank": 1.0,
                     "left_delta_json": json.dumps(
                         {
                             "kind": "entity_delta",
                             "delta": {
-                                "old-rn": [
-                                    "old-rn",
-                                    {"parent_id": BUFFER_ROOT_ID, "rank": 5.0},
+                                "c1": [
+                                    "c1",
                                     {"parent_id": "p1", "rank": 1.0},
+                                    {"parent_id": TREE_ROOT_ID, "rank": 2.0},
                                 ]
                             },
                         }
@@ -140,7 +240,6 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
             ),
         ),
     )
-    # External-md TandemSuggestion should be dropped
     conn.execute(
         "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
         (
@@ -169,43 +268,58 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
         (card.id, "KanbanCard", json.dumps(dump_to_dict(card))),
     )
-    # Seed legacy container=true metadata on p1 to verify migration to kind=project
-    p1_raw = json.loads(
-        conn.execute("SELECT data_json FROM entities WHERE id = 'p1'").fetchone()[0]
-    )
-    p1_raw["metadata"] = {"container": "true"}
-    conn.execute(
-        "UPDATE entities SET data_json = ? WHERE id = 'p1'",
-        (json.dumps(p1_raw),),
-    )
     conn.commit()
     conn.close()
 
+    # 4. Restart app and verify all migrations landed cleanly
     app2 = create_app(data_dir=tmp_path, enable_t3_bridge=False)
     with TestClient(app2) as client2:
+        projects = {p["id"]: p for p in client2.get("/api/projects").json()}
+        assert set(projects.keys()) == {"p1"}
+        assert projects["p1"]["title"] == "Pamet"
+        assert projects["p1"]["description"] == "Project desc"
+        assert projects["p1"]["t3_project_id"] == "t3-proj-1"
+
         items = {item["id"]: item for item in client2.get("/api/items").json()}
-        assert set(items.keys()) == {"p1", "c1"}
-        assert items["p1"]["parent_id"] == TREE_ROOT_ID
-        assert items["p1"]["metadata"] == {"kind": "project"}
+        assert set(items.keys()) == {"c1", "legacy-active", "legacy-archived"}
         assert items["c1"]["parent_id"] == "p1"
         assert items["c1"]["metadata"] == {"repo": "pamet"}
 
+        act = items["legacy-active"]
+        assert act["description"] == "Task details"
+        assert act["status"] == "ready"
+        assert act["importance"] == 7.5
+        assert act["frozen"] is True
+        assert act["frozen_until"] == "2027-01-01"
+        assert act["depends_on"] == ["c1", "other"]
+        assert act["metadata"] == {"custom": "keepme"}
+
+        arch = items["legacy-archived"]
+        assert arch["archived_at"] == "2026-11-20T00:00:00Z"
+        assert arch["last_assignee_name"] == "OldAgent"
+
+        agents = {a["id"]: a for a in client2.get("/api/agents").json()}
+        assert set(agents.keys()) == {"th-active", "th-old"}
+        assert agents["th-active"]["parent_id"] == "legacy-active"
+        assert agents["th-active"]["name"] == "Borislav"
+        assert agents["th-active"]["pending_dispatch"] is True
+        assert agents["th-old"]["parent_id"] == BUFFER_ROOT_ID
+        assert agents["th-old"]["name"] == "Old thread"
+        assert "th-dead" not in agents
+
         notes = {n["id"]: n for n in client2.get("/api/notes").json()}
-        assert {"b1", pushed_data["id"], "old-rn", "old-buf-task"} == set(notes.keys())
-        assert notes["old-rn"]["content"] == {
-            "text": "Old thread",
-            "url": "t3-thread://v2/env-1/th-old",
-        }
-        assert notes["old-rn"]["metadata"] == {"notes": "Some hint"}
+        assert {"b1", pushed_data["id"], "old-buf-task", "legacy-plain-note"} == set(notes.keys())
         assert notes["old-buf-task"]["content"] == {"text": "Legacy buffer task\n\nExtra details"}
         assert notes["old-buf-task"]["metadata"] == {"source": "quick"}
+        assert notes["legacy-plain-note"]["created_at"] == "2026-11-28T00:00:00Z"
+        assert notes["legacy-plain-note"]["modified_at"] == "2026-11-28T01:00:00Z"
 
         suggs = client2.get("/api/suggestions").json()
         assert [s["id"] for s in suggs] == ["old-sugg-keep"]
         assert suggs[0]["type_name"] == "Suggestion"
-        assert suggs[0]["note"] == "Attach to Pamet"
-        assert "old-rn" in suggs[0]["delta"]
+        assert suggs[0]["note"] == "Reparent c1"
 
+    # 5. Reopen a third time to verify idempotency and Kanban persistence
     storage_check = StorageService(tmp_path)
     storage_check.start()
     try:
@@ -213,6 +327,8 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         loaded_card = storage_check.store.find_one(id=card.id)
         assert isinstance(loaded_col, KanbanColumn) and loaded_col.title == "Doing"
         assert isinstance(loaded_card, KanbanCard) and loaded_card.parent_id == col.id
+        assert isinstance(storage_check.store.find_one(id="p1"), Project)
+        assert isinstance(storage_check.store.find_one(id="th-active"), T3Thread)
     finally:
         storage_check.stop()
 
@@ -224,30 +340,36 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
     assert legacy_left == 0
 
 
-def test_suggestions_tree_ops_promote_move_delete_and_mcp(tmp_path: Path) -> None:
-    # 1. Seed a tree parent/child pair, a plain buffer Note, and a T3 thread buffer Note
+def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Path) -> None:
+    # 1. Seed a Project > TaskItem hierarchy, an Agent on the TaskItem, and a plain buffer Note
     app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
     with TestClient(app) as client:
-        parent = client.post("/api/items", json={"title": "Existing Project"}).json()
+        proj = client.post("/api/projects", json={"title": "Existing Project"}).json()
         child = client.post(
-            "/api/items", json={"title": "Existing Child", "parent_id": parent["id"]}
+            "/api/items", json={"title": "Existing Child", "parent_id": proj["id"]}
         ).json()
+        client.post(
+            f"/api/items/{child['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-1/th-rescue", "assignee_title": "Rescued"},
+        )
         buf_note = client.post(
             "/api/buffer",
-            json={"text": "Raw buffer thought", "metadata": {"source": "quick"}},
+            json={"text": "Raw buffer thought\nBody detail", "metadata": {"source": "quick"}},
         ).json()
-        t3_note = client.post(
+        url_note = client.post(
             "/api/notes",
             json={
                 "parent_id": BUFFER_ROOT_ID,
-                "url": "t3-thread://v2/env-1/th-999",
-                "text": "Chat UI thread",
+                "url": "https://example.com/chat-spec",
+                "text": "Chat UI spec",
             },
         ).json()
 
-        # 2. Verify triage_get_tree surfaces both buffer notes under `buffer`
+        # 2. Verify triage_get_tree surfaces projects, agents, and buffer notes
         tree = client.get("/api/tree").json()
-        assert {b["id"] for b in tree["buffer"]} == {buf_note["id"], t3_note["id"]}
+        assert tree["nodes"][0]["type_name"] == "Project"
+        assert tree["nodes"][0]["children"][0]["agent"]["id"] == "th-rescue"
+        assert {b["id"] for b in tree["buffer"]} == {buf_note["id"], url_note["id"]}
 
         # 3. Verify Streamable HTTP /mcp endpoint, tool list, and security headers
         mcp_init = client.post(
@@ -276,8 +398,8 @@ def test_suggestions_tree_ops_promote_move_delete_and_mcp(tmp_path: Path) -> Non
             "triage_list_notes",
         }.issubset(tool_names)
 
-        # 4. Create one atomic Suggestion via MCP that creates a project, promotes the plain
-        #    buffer Note into a TaskItem, and moves the T3 thread Note into the project
+        # 4. Create one atomic Suggestion via MCP that creates a Project, promotes the plain
+        #    buffer Note IN-PLACE (same ID!) into a TaskItem, and moves the URL Note under the Project
         mcp_add = client.post(
             "/mcp",
             json={
@@ -289,27 +411,26 @@ def test_suggestions_tree_ops_promote_move_delete_and_mcp(tmp_path: Path) -> Non
                     "arguments": {
                         "suggestions": [
                             {
-                                "note": "Create Chat UI project and place buffer items",
+                                "note": "Create Chat UI project and promote buffer note",
                                 "tree_ops": [
                                     {
                                         "op": "create",
-                                        "id": "cat-chat-ui",
+                                        "type_name": "Project",
+                                        "id": "proj-chat-ui",
                                         "parent_id": TREE_ROOT_ID,
                                         "title": "Chat UI",
-                                        "metadata": {"kind": "project"},
                                     },
                                     {
                                         "op": "promote",
                                         "id": buf_note["id"],
-                                        "new_id": "promoted-task",
-                                        "parent_id": "cat-chat-ui",
+                                        "parent_id": "proj-chat-ui",
                                         "title": "Clean buffer thought",
                                         "metadata": {"repo": "chat-ui"},
                                     },
                                     {
                                         "op": "move",
-                                        "id": t3_note["id"],
-                                        "parent_id": "cat-chat-ui",
+                                        "id": url_note["id"],
+                                        "parent_id": "proj-chat-ui",
                                     },
                                 ],
                             }
@@ -324,22 +445,22 @@ def test_suggestions_tree_ops_promote_move_delete_and_mcp(tmp_path: Path) -> Non
         sugg = json.loads(mcp_body["content"][0]["text"])["added"][0]
         assert sugg["type_name"] == "Suggestion"
         delta_data = sugg["delta"]
-        assert set(delta_data.keys()) == {"cat-chat-ui", buf_note["id"], "promoted-task", t3_note["id"]}
+        # Same-ID promotion means only 3 entities in the delta (no delete+create pair)
+        assert set(delta_data.keys()) == {"proj-chat-ui", buf_note["id"], url_note["id"]}
 
-        # 5. Edit suggestion note via PATCH, reject cyclic move, and cascade-delete subtree
+        # 5. Edit suggestion note via PATCH, reject cyclic move, and verify delete rescues Agent to Project lobby
         patched = client.patch(
             f"/api/suggestions/{sugg['id']}",
             json={"note": "Refined rationale"},
         )
         assert patched.status_code == 200
         assert patched.json()["note"] == "Refined rationale"
-        assert set(patched.json()["delta"].keys()) == set(delta_data.keys())
 
         bad_cycle = client.post(
             "/api/suggestions",
             json={
                 "note": "Bad cycle",
-                "tree_ops": [{"op": "move", "id": parent["id"], "parent_id": child["id"]}],
+                "tree_ops": [{"op": "move", "id": proj["id"], "parent_id": child["id"]}],
             },
         )
         assert bad_cycle.status_code == 400
@@ -347,14 +468,15 @@ def test_suggestions_tree_ops_promote_move_delete_and_mcp(tmp_path: Path) -> Non
         del_sugg = client.post(
             "/api/suggestions",
             json={
-                "note": "Delete project subtree",
-                "tree_ops": [{"op": "delete", "id": parent["id"]}],
+                "note": "Delete child issue (rescues agent to project lobby)",
+                "tree_ops": [{"op": "delete", "id": child["id"]}],
             },
         )
         assert del_sugg.status_code == 200
-        assert set(del_sugg.json()["delta"].keys()) == {parent["id"], child["id"]}
+        del_delta_data = del_sugg.json()["delta"]
+        assert set(del_delta_data.keys()) == {child["id"], "th-rescue"}
 
-    # 6. Apply the persisted Suggestion delta atomically and verify full undo roundtrip
+    # 6. Apply both deltas atomically and verify same-ID Note->TaskItem promotion + undo + Agent rescue
     storage = StorageService(tmp_path)
     storage.start()
     try:
@@ -363,25 +485,34 @@ def test_suggestions_tree_ops_promote_move_delete_and_mcp(tmp_path: Path) -> Non
         move_delta = Delta.from_data(stored_sugg.delta)
         storage.store.apply_delta(move_delta)
 
-        assert storage.store.find_one(id=buf_note["id"]) is None
-        promoted = storage.store.find_one(id="promoted-task")
-        moved_t3 = storage.store.find_one(id=t3_note["id"])
+        new_proj = storage.store.find_one(id="proj-chat-ui")
+        promoted = storage.store.find_one(id=buf_note["id"])
+        moved_url = storage.store.find_one(id=url_note["id"])
+        assert isinstance(new_proj, Project)
         assert isinstance(promoted, TaskItem)
-        assert promoted.parent_id == "cat-chat-ui"
+        assert promoted.parent_id == "proj-chat-ui"
         assert promoted.title == "Clean buffer thought"
+        assert promoted.description == "Body detail"
         assert promoted.metadata == {"source": "quick", "repo": "chat-ui"}
-        assert isinstance(moved_t3, Note) and moved_t3.parent_id == "cat-chat-ui"
+        assert isinstance(moved_url, Note) and moved_url.parent_id == "proj-chat-ui"
 
-        # Undo restores original buffer Note, removes promoted TaskItem and container
+        # Undo restores original buffer Note with the exact same ID!
         storage.store.apply_delta(move_delta.reversed())
         restored_buf = storage.store.find_one(id=buf_note["id"])
-        restored_t3 = storage.store.find_one(id=t3_note["id"])
+        restored_url = storage.store.find_one(id=url_note["id"])
         assert isinstance(restored_buf, Note)
         assert restored_buf.parent_id == BUFFER_ROOT_ID
-        assert restored_buf.text == "Raw buffer thought"
+        assert restored_buf.text == "Raw buffer thought\nBody detail"
         assert restored_buf.metadata == {"source": "quick"}
-        assert isinstance(restored_t3, Note) and restored_t3.parent_id == BUFFER_ROOT_ID
-        assert storage.store.find_one(id="promoted-task") is None
-        assert storage.store.find_one(id="cat-chat-ui") is None
+        assert isinstance(restored_url, Note) and restored_url.parent_id == BUFFER_ROOT_ID
+        assert storage.store.find_one(id="proj-chat-ui") is None
+
+        # Apply child deletion and verify agent is rescued to parent Project lobby (not deleted!)
+        del_delta = Delta.from_data(del_delta_data)
+        storage.store.apply_delta(del_delta)
+        assert storage.store.find_one(id=child["id"]) is None
+        rescued_agent = storage.store.find_one(id="th-rescue")
+        assert isinstance(rescued_agent, T3Thread)
+        assert rescued_agent.parent_id == proj["id"]
     finally:
         storage.stop()

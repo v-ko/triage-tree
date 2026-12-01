@@ -87,19 +87,25 @@ def test_resource_note_lifecycle_t3_uri_normalization_and_persistence(tmp_path: 
             client.post("/api/notes", json={"parent_id": "missing", "uri": "t3://thread/x"}).status_code
             == 404
         )
+        # Non-TreeNode (e.g. an Agent) cannot parent a Note
+        agent_move = client.post(
+            "/api/agents/th-not-tree/move", json={"parent_id": "__buffer_root__"}
+        )
+        assert agent_move.status_code == 200
         assert (
-            client.post("/api/notes", json={"parent_id": note["id"], "uri": "t3://thread/x"}).status_code
+            client.post("/api/notes", json={"parent_id": "th-not-tree", "uri": "https://example.com"}).status_code
             == 400
         )
 
-        # 4. Verify filtering, tree summary attachments, PATCH reparenting, and MCP tools
+        # 4. Verify filtering, tree summary children, PATCH reparenting, and MCP tools
         by_uri = client.get("/api/notes", params={"uri": "t3://thread/th-abc-123"}).json()
         assert [n["id"] for n in by_uri] == [note["id"]]
 
         tree_summary = client.get("/api/tree").json()
         leaf_node = tree_summary["nodes"][0]["children"][0]["children"][0]
-        assert len(leaf_node["attachments"]) == 2
-        assert leaf_node["attachments"][0]["url"] == "t3-thread://v2/env-local-1/th-abc-123"
+        assert len(leaf_node["children"]) == 2
+        assert leaf_node["children"][0]["type_name"] == "Note"
+        assert leaf_node["children"][0]["url"] == "t3-thread://v2/env-local-1/th-abc-123"
 
         patched = client.patch(
             f"/api/notes/{note['id']}",
@@ -650,7 +656,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert cat["providers"][0]["id"] == "antigravity"
 
                 issue = client.post(
-                    "/api/items", json={"title": "Spawned issue", "notes": "Do the thing"}
+                    "/api/items", json={"title": "Spawned issue", "description": "Do the thing"}
                 ).json()
                 spawn = client.post(f"/api/items/{issue['id']}/assign-new-agent", json={})
                 assert spawn.status_code == 200
@@ -658,8 +664,9 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert len(set(BULGARIAN_NAMES)) == 100
                 assert spawn_data["title"] in BULGARIAN_NAMES
                 assert pick_bulgarian_name(BULGARIAN_NAMES[:-1]) == BULGARIAN_NAMES[-1]
-                assert spawn_data["item"]["metadata"]["assignee"] == spawn_data["uri"]
-                assert spawn_data["item"]["metadata"]["assignee-title"] == spawn_data["title"]
+                assert spawn_data["agent"]["id"] == spawn_data["thread_id"]
+                assert spawn_data["agent"]["parent_id"] == issue["id"]
+                assert spawn_data["agent"]["name"] == spawn_data["title"]
                 assert spawn_data["model_selection"]["model"] == "gemini-4-neon"
 
                 # 5. Verify thread rename (explicit title + random Bulgarian name) updates T3 and local cache
@@ -682,7 +689,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert ev_rand["state"]["title"] == ren_rand.json()["title"]
 
                 # 6. Verify Ctrl+drag fork: assign fork to a target issue (keeps source assigned, marks pending,
-                #    displaces previous target assignee to Buffer), fork directly to Buffer, and reject missing target early
+                #    displaces previous target agent to Buffer), fork directly to Buffer, and reject missing target early
                 src_issue = client.post("/api/items", json={"title": "Source issue"}).json()
                 client.post(
                     f"/api/items/{src_issue['id']}/assign",
@@ -705,16 +712,15 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert fork_data["source_thread_id"] == "th-live-1"
                 assert fork_data["thread_id"] != "th-live-1"
                 assert fork_data["title"] == f"{ren_rand.json()['title']} fork"
-                assert fork_data["item"]["metadata"]["assignee"] == fork_data["uri"]
-                assert fork_data["item"]["metadata"]["assignee-pending"] == "true"
+                assert fork_data["agent"]["parent_id"] == issue["id"]
+                assert fork_data["agent"]["pending_dispatch"] is True
                 ev_forked = _recv_json_timeout(state_ws)
                 assert ev_forked["thread_id"] == fork_data["thread_id"]
 
-                items_after_fork = {it["id"]: it for it in client.get("/api/items").json()}
+                agents_after_fork = {a["id"]: a for a in client.get("/api/agents").json()}
                 # Original agent stays assigned to src_issue; displaced spawn agent moved to Buffer
-                assert items_after_fork[src_issue["id"]]["metadata"]["assignee"].endswith("/th-live-1") or items_after_fork[src_issue["id"]]["metadata"]["assignee"] == "t3-thread://th-live-1"
-                buf_urls_after_issue_fork = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
-                assert spawn_data["uri"] in buf_urls_after_issue_fork
+                assert agents_after_fork["th-live-1"]["parent_id"] == src_issue["id"]
+                assert agents_after_fork[spawn_data["thread_id"]]["parent_id"] == "__buffer_root__"
 
                 fork_to_buf = client.post(
                     "/api/t3/threads/th-live-1/fork",
@@ -722,9 +728,9 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 )
                 assert fork_to_buf.status_code == 200
                 fork_buf_data = fork_to_buf.json()
-                assert fork_buf_data["note"]["content"]["url"] == fork_buf_data["uri"]
-                buf_urls_after_buf_fork = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
-                assert fork_buf_data["uri"] in buf_urls_after_buf_fork
+                assert fork_buf_data["agent"]["parent_id"] == "__buffer_root__"
+                buf_agent_ids = {a["id"] for a in client.get("/api/tree").json()["buffer_agents"]}
+                assert fork_buf_data["thread_id"] in buf_agent_ids
                 _recv_json_timeout(state_ws)
 
             cmd_types = [c["type"] for c in fake.commands]
@@ -762,7 +768,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
 
 
 def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any) -> None:
-    # 1. Seed two issues and a buffered agent note
+    # 1. Seed a Project > Issue A, root Issue B, and a buffered agent
     t3_home = tmp_path / "t3home"
     (t3_home / "userdata").mkdir(parents=True)
     (t3_home / "userdata" / "environment-id").write_text("env-local-1\n", encoding="utf-8")
@@ -770,34 +776,39 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
     bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
     app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
     with TestClient(app) as client:
-        a = client.post("/api/items", json={"title": "Issue A", "notes": "First issue"}).json()
+        proj = client.post("/api/projects", json={"title": "Proj Alpha"}).json()
+        a = client.post(
+            "/api/items", json={"title": "Issue A", "description": "First issue", "parent_id": proj["id"]}
+        ).json()
         b = client.post("/api/items", json={"title": "Issue B"}).json()
         client.post(
-            "/api/buffer",
-            json={"url": "t3://thread/agent-1", "text": "Agent One"},
+            "/api/agents/agent-1/move",
+            json={"parent_id": "__buffer_root__", "name": "Agent One"},
         )
 
-        # 2. Assigning Agent One to Issue A normalizes URI and consumes the buffer note
+        # 2. Assigning Agent One to Issue A moves the T3Thread out of Buffer onto Issue A
         r1 = client.post(
             f"/api/items/{a['id']}/assign",
             json={"assignee": "t3://thread/agent-1", "assignee_title": "Agent One"},
         )
         assert r1.status_code == 200
-        assert r1.json()["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-1"
-        assert r1.json()["metadata"]["assignee-title"] == "Agent One"
-        assert client.get("/api/tree").json()["buffer"] == []
+        assert r1.json()["agent"]["id"] == "agent-1"
+        assert r1.json()["agent"]["parent_id"] == a["id"]
+        assert r1.json()["agent"]["uri"] == "t3-thread://v2/env-local-1/agent-1"
+        assert client.get("/api/tree").json()["buffer_agents"] == []
 
-        # 3. Assigning Agent Two to Issue A displaces Agent One back into the Buffer (single assignee)
+        # 3. Assigning Agent Two to Issue A displaces Agent One to enclosing Project Alpha's lobby!
         r2 = client.post(
             f"/api/items/{a['id']}/assign",
             json={"assignee": "t3://thread/agent-2", "assignee_title": "Agent Two"},
         )
         assert r2.status_code == 200
-        assert r2.json()["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-2"
-        buf_after_displace = client.get("/api/tree").json()["buffer"]
-        assert [n["url"] for n in buf_after_displace] == ["t3-thread://v2/env-local-1/agent-1"]
+        assert r2.json()["agent"]["id"] == "agent-2"
+        agents_after_displace = {ag["id"]: ag for ag in client.get("/api/agents").json()}
+        assert agents_after_displace["agent-1"]["parent_id"] == proj["id"]
+        assert agents_after_displace["agent-2"]["parent_id"] == a["id"]
 
-        # 4. Moving Agent Two to Issue B via MCP clears Issue A automatically
+        # 4. Moving Agent Two to Issue B via MCP clears Issue A automatically (single parent_id)
         mcp_res = client.post(
             "/mcp",
             json={
@@ -816,44 +827,42 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
         )
         assert mcp_res.status_code == 200
         assert mcp_res.json()["result"]["isError"] is False
-        items = {it["id"]: it for it in client.get("/api/items").json()}
-        assert "assignee" not in items[a["id"]]["metadata"]
-        assert items[b["id"]]["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-2"
+        agents_after_mcp = {ag["id"]: ag for ag in client.get("/api/agents").json()}
+        assert agents_after_mcp["agent-2"]["parent_id"] == b["id"]
+        assert client.get("/api/agents", params={"parent_id": a["id"]}).json() == []
 
-        # 5. Unassigning Issue B with return_to_buffer=True restores Agent Two to Buffer
+        # 5. Unassigning Issue B with return_to_buffer=True moves Agent Two to Buffer;
+        #    parking a second agent in Project Alpha's lobby keeps both agents there (0..N lobby)
         r3 = client.post(
             f"/api/items/{b['id']}/assign",
             json={"assignee": "", "return_to_buffer": True},
         )
         assert r3.status_code == 200
-        assert "assignee" not in r3.json()["metadata"]
-        buf_urls = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
-        assert buf_urls == {
-            "t3-thread://v2/env-local-1/agent-1",
-            "t3-thread://v2/env-local-1/agent-2",
-        }
+        assert r3.json()["agent"] is None
+        buf_agent_ids = {ag["id"] for ag in client.get("/api/tree").json()["buffer_agents"]}
+        assert buf_agent_ids == {"agent-2"}
 
-        # 6. Human assignee ("user:me") may be assigned to multiple issues and is never returned to Buffer
+        client.post("/api/agents/agent-3/move", json={"parent_id": proj["id"], "name": "Agent Three"})
+        lobby_ids = {ag["id"] for ag in client.get("/api/agents", params={"parent_id": proj["id"]}).json()}
+        assert lobby_ids == {"agent-1", "agent-3"}
+
+        # 6. Human assignee ("user:me") may be assigned to multiple issues and is never placed as an Agent
         client.post(f"/api/items/{a['id']}/assign", json={"assignee": "user:me", "assignee_title": "Me"})
         client.post(f"/api/items/{b['id']}/assign", json={"assignee": "user:me", "assignee_title": "Me"})
         items_human = {it["id"]: it for it in client.get("/api/items").json()}
-        assert items_human[a["id"]]["metadata"]["assignee"] == "user:me"
-        assert items_human[b["id"]]["metadata"]["assignee"] == "user:me"
+        assert items_human[a["id"]]["human_assignee"] == "user:me"
+        assert items_human[b["id"]]["human_assignee"] == "user:me"
         client.post(f"/api/items/{b['id']}/assign", json={"assignee": "", "return_to_buffer": True})
-        buf_after_human = {n["url"] for n in client.get("/api/tree").json()["buffer"]}
-        assert "user:me" not in buf_after_human
+        assert {ag["id"] for ag in client.get("/api/tree").json()["buffer_agents"]} == {"agent-2"}
 
-        # 7. Archived issues keep their historical assignee and do not block reassigning that agent
+        # 7. Archived issues keep historical last_assignee_name while live agent is free to reassign
         c = client.post(
             "/api/items",
             json={
                 "title": "Archived Issue C",
-                "metadata": {
-                    "status": "done",
-                    "archived": "true",
-                    "assignee": "t3-thread://v2/env-local-1/agent-1",
-                    "assignee-title": "Agent One",
-                },
+                "status": "done",
+                "archived_at": "2026-11-29T00:00:00Z",
+                "last_assignee_name": "Agent One",
             },
         ).json()
         r_reassign = client.post(
@@ -861,9 +870,10 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
             json={"assignee": "t3-thread://v2/env-local-1/agent-1", "assignee_title": "Agent One"},
         )
         assert r_reassign.status_code == 200
+        assert r_reassign.json()["agent"]["parent_id"] == a["id"]
+        assert r_reassign.json()["human_assignee"] is None
         items_after_arch = {it["id"]: it for it in client.get("/api/items").json()}
-        assert items_after_arch[a["id"]]["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-1"
-        assert items_after_arch[c["id"]]["metadata"]["assignee"] == "t3-thread://v2/env-local-1/agent-1"
+        assert items_after_arch[c["id"]]["last_assignee_name"] == "Agent One"
 
         # 8. Opening a T3 thread invokes the desktop deep link via CLI/scheme handler
         opened_links: list[str] = []

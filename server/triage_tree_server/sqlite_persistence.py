@@ -15,17 +15,75 @@ from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
 from sivkit.storage.origin import Origin
 
-from triage_tree_server.model import BUFFER_ROOT_ID, SUGGESTIONS_ROOT_ID
+from triage_tree_server.model import (
+    BUFFER_ROOT_ID,
+    SUGGESTIONS_ROOT_ID,
+    TREE_ROOT_ID,
+)
+from triage_tree_server.t3_uri import parse_t3_thread_uri
 
 log = logging.getLogger(__name__)
 
 
+def _parse_float(raw: Any, default: float = 0.0) -> float:
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return val if val == val else default
+
+
+def _parse_depends_on(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    if isinstance(raw, str):
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    return []
+
+
+def _make_t3_thread_dict(
+    *,
+    thread_id: str,
+    parent_id: str,
+    environment_id: str | None,
+    name: str,
+    rank: float,
+    pending_dispatch: bool,
+    created_at: str,
+) -> dict[str, Any]:
+    return {
+        "id": thread_id,
+        "parent_id": parent_id,
+        "name": name,
+        "display_state": "regular",
+        "pending_dispatch": pending_dispatch,
+        "rank": float(rank),
+        "metadata": {},
+        "created_at": created_at,
+        "environment_id": environment_id,
+        "t3_project_id": None,
+        "raw_status": "idle",
+        "settled": False,
+        "unread": False,
+        "archived": False,
+        "pinned": False,
+        "is_subagent": False,
+        "is_running": False,
+        "snoozed_until": None,
+        "pending_request": None,
+        "updated_at": "",
+        "type_name": "T3Thread",
+    }
+
+
 def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
-    """One-shot brittle migration for local working-dir DBs:
-    - Drop legacy MarkdownDoc rows.
-    - Convert ResourceNote -> Pamet-compatible Note.
-    - Convert buffer TaskItem (parent_id == __buffer_root__) -> Note.
-    - Convert pure-tree TandemSuggestion -> Suggestion (dropping external-md or stale buffer-item updates).
+    """One-shot idempotent migrations for local SQLite DBs up to the reworked entity model:
+    1. Purge legacy MarkdownDoc rows.
+    2. Convert ResourceNote -> Note (then T3-URI Notes become T3Thread in step 5).
+    3. Convert buffer TaskItem (parent_id == __buffer_root__) -> Note.
+    4. Convert TandemSuggestion -> Suggestion (dropping legacy markdown suggestions).
+    5. Migrate legacy TaskItem -> Project or typed TaskItem (+ T3Thread for active T3 assignees).
+    6. Migrate legacy Note -> T3Thread (for T3 URIs) or Note(TreeNode) (created_at/modified_at).
     """
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -34,6 +92,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         log.info("Purged %d legacy MarkdownDoc rows from %s", cur.rowcount, db_path)
 
     # 1. ResourceNote -> Note
+    migrated_rn_ids: set[str] = set()
     rn_rows = conn.execute(
         "SELECT id, data_json FROM entities WHERE type_name = 'ResourceNote'"
     ).fetchall()
@@ -60,14 +119,17 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             "style": {},
             "metadata": metadata,
             "rank": float(old.get("rank", 1.0)),
-            "created": created,
-            "modified": created,
+            "created_at": created,
+            "modified_at": created,
+            "private": False,
+            "archived_at": None,
             "type_name": "Note",
         }
         conn.execute(
             "UPDATE entities SET type_name = 'Note', data_json = ? WHERE id = ?",
             (json.dumps(migrated, ensure_ascii=False), ent_id),
         )
+        migrated_rn_ids.add(ent_id)
     if rn_rows:
         log.info("Migrated %d ResourceNote rows to Note in %s", len(rn_rows), db_path)
 
@@ -81,7 +143,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         if old.get("parent_id") != BUFFER_ROOT_ID:
             continue
         title = str(old.get("title") or "").strip()
-        notes = str(old.get("notes") or "").strip()
+        notes = str(old.get("notes") or old.get("description") or "").strip()
         text = f"{title}\n\n{notes}" if (title and notes) else (title or notes)
         content = {"text": text} if text else {}
         created = str(old.get("created_at") or now_iso)
@@ -92,8 +154,10 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             "style": {},
             "metadata": dict(old.get("metadata") or {}),
             "rank": float(old.get("rank", 1.0)),
-            "created": created,
-            "modified": created,
+            "created_at": created,
+            "modified_at": created,
+            "private": False,
+            "archived_at": None,
             "type_name": "Note",
         }
         conn.execute(
@@ -116,7 +180,6 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
     dropped_suggs = 0
     for ent_id, raw_json in ts_rows:
         old = json.loads(raw_json)
-        # Drop legacy external-markdown tandem suggestions
         if old.get("right_delta_json"):
             conn.execute("DELETE FROM entities WHERE id = ?", (ent_id,))
             dropped_suggs += 1
@@ -141,7 +204,6 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             conn.execute("DELETE FROM entities WHERE id = ?", (ent_id,))
             dropped_suggs += 1
             continue
-        # Drop suggestions whose updates targeted now-migrated buffer TaskItems (field shapes changed)
         touches_migrated_buf = any(
             (isinstance(c, list) and len(c) == 3 and c[0] in migrated_buffer_task_ids)
             for c in delta.values()
@@ -176,29 +238,277 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
-    # 4. TaskItem metadata.container -> metadata.kind = "project"
+    # Track all existing entity IDs so we never overwrite an unrelated entity on T3Thread creation
+    all_entity_ids: set[str] = set()
+    existing_t3_ids: set[str] = set()
+    for row_id, row_type in conn.execute("SELECT id, type_name FROM entities").fetchall():
+        all_entity_ids.add(row_id)
+        if row_type == "T3Thread":
+            existing_t3_ids.add(row_id)
+
+    # 4. Legacy TaskItem (notes/collapsed/untyped metadata) -> Project or typed TaskItem + T3Thread
     migrated_projects = 0
+    migrated_tasks = 0
+    created_agents_from_tasks = 0
     ti_rows_post = conn.execute(
-        "SELECT id, data_json FROM entities WHERE type_name = 'TaskItem'"
+        "SELECT id, data_json FROM entities WHERE type_name = 'TaskItem' ORDER BY id"
     ).fetchall()
+
+    # Pre-scan parent & archived state across all TreeNodes so archived subtrees don't spawn live agents
+    parent_by_id: dict[str, str] = {}
+    directly_archived_ids: set[str] = set()
+    for row_id, row_type, row_json in conn.execute(
+        "SELECT id, type_name, data_json FROM entities WHERE type_name IN ('Project', 'TaskItem', 'Note')"
+    ).fetchall():
+        d = json.loads(row_json)
+        parent_by_id[row_id] = str(d.get("parent_id") or "")
+        meta_d = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
+        if (
+            d.get("archived_at")
+            or meta_d.get("archived-at")
+            or meta_d.get("archived") is True
+            or str(meta_d.get("archived") or "").strip().lower() == "true"
+        ):
+            directly_archived_ids.add(row_id)
+
+    def _is_archived_in_db(node_id: str) -> bool:
+        cur_id = node_id
+        seen: set[str] = set()
+        while cur_id and cur_id not in seen:
+            seen.add(cur_id)
+            if cur_id in directly_archived_ids:
+                return True
+            cur_id = parent_by_id.get(cur_id, "")
+        return False
+
     for ent_id, raw_json in ti_rows_post:
-        data = json.loads(raw_json)
-        meta = data.get("metadata")
-        if not isinstance(meta, dict) or "container" not in meta:
+        old = json.loads(raw_json)
+        if "description" in old and "notes" not in old and "collapsed" not in old:
             continue
-        raw_val = meta.pop("container")
-        if raw_val is True or str(raw_val).strip().lower() == "true":
-            meta.setdefault("kind", "project")
-        data["metadata"] = meta
-        conn.execute(
-            "UPDATE entities SET data_json = ? WHERE id = ?",
-            (json.dumps(data, ensure_ascii=False), ent_id),
-        )
-        migrated_projects += 1
-    if migrated_projects:
+
+        meta_in = old.get("metadata")
+        meta: dict[str, Any] = dict(meta_in) if isinstance(meta_in, dict) else {}
+        created_at = str(old.get("created_at") or now_iso)
+        parent_id = str(old.get("parent_id") or TREE_ROOT_ID)
+        rank = float(old.get("rank", 1.0))
+        title = str(old.get("title") or "")
+        description = str(old.get("description") if "description" in old else old.get("notes") or "")
+
+        raw_kind = str(meta.pop("kind", "") or "").strip().lower()
+        raw_container = meta.pop("container", None)
+        is_project = raw_kind == "project" or raw_container is True or str(raw_container).strip().lower() == "true"
+
+        raw_archived = meta.pop("archived", None)
+        archived_at_raw = str(meta.pop("archived-at", "") or "").strip()
+        is_archived = bool(archived_at_raw) or raw_archived is True or str(raw_archived).strip().lower() == "true"
+        effectively_archived = is_archived or _is_archived_in_db(ent_id)
+        archived_at = archived_at_raw or (now_iso if is_archived else None)
+
+        private = str(meta.pop("private", "") or "").strip().lower() == "true"
+        t3_project_id = str(meta.pop("t3-project-id", "") or "").strip() or None
+
+        assignee_uri = str(meta.pop("assignee", "") or "").strip()
+        assignee_title = str(meta.pop("assignee-title", "") or "").strip()
+        assignee_pending = str(meta.pop("assignee-pending", "") or "").strip().lower() == "true"
+        assignee_ref = parse_t3_thread_uri(assignee_uri) if assignee_uri else None
+
+        if is_project:
+            clean_meta = {str(k): str(v) for k, v in meta.items() if v is not None}
+            proj_dict = {
+                "id": old.get("id", ent_id),
+                "parent_id": parent_id,
+                "rank": rank,
+                "created_at": created_at,
+                "title": title,
+                "description": description,
+                "t3_project_id": t3_project_id,
+                "private": private,
+                "archived_at": archived_at,
+                "metadata": clean_meta,
+                "type_name": "Project",
+            }
+            conn.execute(
+                "UPDATE entities SET type_name = 'Project', data_json = ? WHERE id = ?",
+                (json.dumps(proj_dict, ensure_ascii=False), ent_id),
+            )
+            migrated_projects += 1
+        else:
+            raw_status = str(meta.pop("status", "") or "").strip()
+            if raw_status not in ("", "ready", "in-progress", "done", "rejected"):
+                raw_status = ""
+            importance = max(0.0, min(10.0, round(_parse_float(meta.pop("importance", 0.0), 0.0), 1)))
+            frozen_until = str(meta.pop("frozen-until", "") or "").strip() or None
+            frozen_since = str(meta.pop("frozen-since", "") or "").strip() or None
+            raw_frozen = meta.pop("frozen", None)
+            frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
+
+            period = str(meta.pop("period", "") or "").strip() or None
+            period_days = str(meta.pop("period-days", "") or "").strip() or None
+            next_due = str(meta.pop("next-due", "") or "").strip() or None
+            last_done = str(meta.pop("last-done", "") or "").strip() or None
+            # Drop retired legacy active-* metadata keys
+            meta.pop("active", None)
+            meta.pop("active-until", None)
+            meta.pop("active-since", None)
+
+            depends_on = _parse_depends_on(meta.pop("depends-on", None))
+            human_assignee = "user:me" if assignee_uri.lower() == "user:me" else None
+            last_assignee_name = (assignee_title or None) if (effectively_archived and assignee_uri) else None
+            clean_meta = {str(k): str(v) for k, v in meta.items() if v is not None}
+
+            task_dict = {
+                "id": old.get("id", ent_id),
+                "parent_id": parent_id,
+                "rank": rank,
+                "created_at": created_at,
+                "title": title,
+                "description": description,
+                "status": raw_status,
+                "importance": importance,
+                "frozen": frozen,
+                "frozen_until": frozen_until,
+                "frozen_since": frozen_since,
+                "period": period,
+                "period_days": period_days,
+                "next_due": next_due,
+                "last_done": last_done,
+                "depends_on": depends_on,
+                "human_assignee": human_assignee,
+                "last_assignee_name": last_assignee_name,
+                "private": private,
+                "archived_at": archived_at,
+                "external_ref": None,
+                "metadata": clean_meta,
+                "type_name": "TaskItem",
+            }
+            conn.execute(
+                "UPDATE entities SET type_name = 'TaskItem', data_json = ? WHERE id = ?",
+                (json.dumps(task_dict, ensure_ascii=False), ent_id),
+            )
+            migrated_tasks += 1
+
+        if assignee_ref is not None and not effectively_archived and assignee_ref.thread_id not in existing_t3_ids:
+            if assignee_ref.thread_id in all_entity_ids:
+                log.warning(
+                    "Skipping T3Thread migration for %r: id collides with existing non-T3Thread entity",
+                    assignee_ref.thread_id,
+                )
+            else:
+                t3_dict = _make_t3_thread_dict(
+                    thread_id=assignee_ref.thread_id,
+                    parent_id=old.get("id", ent_id),
+                    environment_id=assignee_ref.environment_id,
+                    name=assignee_title,
+                    rank=1.0,
+                    pending_dispatch=assignee_pending,
+                    created_at=created_at,
+                )
+                conn.execute(
+                    "INSERT INTO entities (id, type_name, data_json) VALUES (?, 'T3Thread', ?)",
+                    (assignee_ref.thread_id, json.dumps(t3_dict, ensure_ascii=False)),
+                )
+                all_entity_ids.add(assignee_ref.thread_id)
+                existing_t3_ids.add(assignee_ref.thread_id)
+                created_agents_from_tasks += 1
+
+    if migrated_projects or migrated_tasks:
         log.info(
-            "Migrated %d legacy container TaskItem rows to kind=project in %s",
+            "Migrated %d Projects, %d TaskItems, %d active T3Thread placements in %s",
             migrated_projects,
+            migrated_tasks,
+            created_agents_from_tasks,
+            db_path,
+        )
+
+    # 5. Legacy Notes -> T3Thread (for legacy T3 URIs) or Note(TreeNode) (created_at/modified_at)
+    migrated_t3_notes = 0
+    migrated_plain_notes = 0
+    note_rows = conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Note' ORDER BY id"
+    ).fetchall()
+    for ent_id, raw_json in note_rows:
+        old = json.loads(raw_json)
+        is_legacy_note = (
+            "created" in old
+            or "modified" in old
+            or "created_at" not in old
+            or ent_id in migrated_rn_ids
+        )
+        if not is_legacy_note:
+            continue
+
+        content = dict(old.get("content") or {}) if isinstance(old.get("content"), dict) else {}
+        url = str(content.get("url") or "").strip()
+        ref = parse_t3_thread_uri(url) if url else None
+        created_at = str(old.get("created_at") or old.get("created") or now_iso)
+        modified_at = str(old.get("modified_at") or old.get("modified") or created_at)
+        raw_parent = str(old.get("parent_id") or BUFFER_ROOT_ID)
+
+        if ref is not None and not _is_archived_in_db(raw_parent):
+            t3_parent = BUFFER_ROOT_ID if raw_parent == TREE_ROOT_ID else raw_parent
+            if ref.thread_id in existing_t3_ids:
+                # Agent already exists from an active issue or earlier migration; remove duplicate T3 note
+                if ent_id != ref.thread_id:
+                    conn.execute("DELETE FROM entities WHERE id = ?", (ent_id,))
+                    all_entity_ids.discard(ent_id)
+                migrated_t3_notes += 1
+                continue
+            if ref.thread_id not in all_entity_ids or ent_id == ref.thread_id:
+                t3_dict = _make_t3_thread_dict(
+                    thread_id=ref.thread_id,
+                    parent_id=t3_parent,
+                    environment_id=ref.environment_id,
+                    name=str(content.get("text") or "").strip(),
+                    rank=float(old.get("rank", 1.0)),
+                    pending_dispatch=False,
+                    created_at=created_at,
+                )
+                if ent_id == ref.thread_id:
+                    conn.execute(
+                        "UPDATE entities SET type_name = 'T3Thread', data_json = ? WHERE id = ?",
+                        (json.dumps(t3_dict, ensure_ascii=False), ent_id),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO entities (id, type_name, data_json) VALUES (?, 'T3Thread', ?)",
+                        (ref.thread_id, json.dumps(t3_dict, ensure_ascii=False)),
+                    )
+                    conn.execute("DELETE FROM entities WHERE id = ?", (ent_id,))
+                    all_entity_ids.discard(ent_id)
+                all_entity_ids.add(ref.thread_id)
+                existing_t3_ids.add(ref.thread_id)
+                migrated_t3_notes += 1
+                continue
+            log.warning(
+                "Keeping legacy T3 Note %r as Note: thread id %r collides with existing non-T3Thread entity",
+                ent_id,
+                ref.thread_id,
+            )
+
+        note_dict = {
+            "id": old.get("id", ent_id),
+            "parent_id": str(old.get("parent_id") or BUFFER_ROOT_ID),
+            "rank": float(old.get("rank", 1.0)),
+            "created_at": created_at,
+            "content": content,
+            "style": dict(old.get("style") or {}) if isinstance(old.get("style"), dict) else {},
+            "metadata": dict(old.get("metadata") or {}) if isinstance(old.get("metadata"), dict) else {},
+            "modified_at": modified_at,
+            "private": bool(old.get("private", False)),
+            "archived_at": old.get("archived_at", None),
+            "type_name": "Note",
+        }
+        conn.execute(
+            "UPDATE entities SET type_name = 'Note', data_json = ? WHERE id = ?",
+            (json.dumps(note_dict, ensure_ascii=False), ent_id),
+        )
+        migrated_plain_notes += 1
+
+    if migrated_t3_notes or migrated_plain_notes:
+        log.info(
+            "Migrated %d T3 Notes -> T3Thread and %d Notes -> Note(TreeNode) in %s",
+            migrated_t3_notes,
+            migrated_plain_notes,
             db_path,
         )
 

@@ -1,21 +1,36 @@
-from datetime import datetime, timezone
+"""TaskItem (issue) entity with typed top-level fields."""
+
+from __future__ import annotations
+
+from typing import Any
 
 import attrs
-from sivkit.libs.model import Entity, entity_type
+from sivkit.libs.model import entity_type
 
-TREE_ROOT_ID = "__tree_root__"
-BUFFER_ROOT_ID = "__buffer_root__"
+from triage_tree_server.model.tree_node import BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode
 
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+__all__ = ["BUFFER_ROOT_ID", "TREE_ROOT_ID", "TaskItem"]
 
 
 @entity_type
-class TaskItem(Entity):
+class TaskItem(TreeNode):
+    """An actionable issue / task node in the tree."""
+
     title: str = ""
-    notes: str = ""
-    rank: float = 1.0
-    collapsed: bool = False
-    metadata: dict = attrs.Factory(dict)
-    created_at: str = attrs.Factory(_now_iso)
+    description: str = ""
+    status: str = ""  # "" | "ready" | "in-progress" | "done" | "rejected"
+    importance: float = 0.0
+    frozen: bool = False
+    frozen_until: str | None = None
+    frozen_since: str | None = None
+    period: str | None = None
+    period_days: str | None = None
+    next_due: str | None = None
+    last_done: str | None = None
+    depends_on: list[str] = attrs.Factory(list)
+    human_assignee: str | None = None
+    last_assignee_name: str | None = None
+    private: bool = False
+    archived_at: str | None = None
+    external_ref: dict[str, Any] | None = None
+    metadata: dict[str, str] = attrs.Factory(dict)
