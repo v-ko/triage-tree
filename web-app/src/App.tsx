@@ -290,6 +290,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
             />
           )}
           <TreePane state={state} dragRef={dragRef} />
+          <DetailPane state={state} />
         </section>
 
         {state.activeChatThreadId && (
@@ -316,7 +317,6 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         />
 
         <BufferPane state={state} dragRef={dragRef} />
-        <DetailPane state={state} />
 
         <LinkOverlay
           service={triage.linkOverlay}

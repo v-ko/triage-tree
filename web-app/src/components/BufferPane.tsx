@@ -32,18 +32,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
   const [cardDrop, setCardDrop] = useState<{ id: string; position: "before" | "after" } | null>(
     null
   );
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [editingNoteText, setEditingNoteText] = useState("");
   const [editingSugg, setEditingSugg] = useState<SuggestionEditDraft | null>(null);
-
-  const commitNoteEdit = () => {
-    if (!editingNoteId) return;
-    if (editingNoteText.trim()) {
-      noteActions.updateNoteText(state, editingNoteId, editingNoteText);
-    }
-    setEditingNoteId(null);
-    setEditingNoteText("");
-  };
 
   const commitSuggEdit = () => {
     if (!editingSugg) return;
@@ -478,7 +467,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
             : {};
 
           if (isPlainTextNote) {
-            const isEditingNote = editingNoteId === note.id;
             return (
               <div
                 key={`buf-note-${note.id}`}
@@ -488,15 +476,21 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   "buf-card",
                   inlineSugg ? "has-suggestion" : "",
                   isSuggActive ? "sugg-active" : "",
-                  isSuggSelected ? "selected" : "",
-                  isEditingNote ? "editing" : "",
+                  isSuggSelected || state.detailId === note.id ? "selected" : "",
                   dropCls,
                 ]
                   .filter(Boolean)
                   .join(" ")}
-                draggable={!isEditingNote}
+                draggable
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest("button, a")) return;
+                  if (inlineSugg) {
+                    selectSuggestion(inlineSugg.suggestion.id);
+                    return;
+                  }
+                  treeActions.openDetail(state, note.id);
+                }}
                 onDragStart={(e) => {
-                  if (isEditingNote) return;
                   dragRef.current = { source: "buffer-note", ids: [note.id] };
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData("text/plain", note.id);
@@ -541,90 +535,41 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   setCardDrop(null);
                 }}
               >
-                {isEditingNote ? (
-                  <div className="sugg-inline-editor" onClick={(e) => e.stopPropagation()}>
-                    <textarea
-                      className="sugg-edit-textarea"
-                      value={editingNoteText}
-                      rows={Math.min(8, Math.max(2, editingNoteText.split("\n").length + 1))}
-                      autoFocus
-                      onChange={(e) => setEditingNoteText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          setEditingNoteId(null);
-                          setEditingNoteText("");
-                        } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                          e.preventDefault();
-                          commitNoteEdit();
-                        }
-                      }}
-                    />
-                    <div className="sugg-edit-bar">
-                      <div className="spacer" />
-                      <button
-                        type="button"
-                        className="tandem-btn secondary compact"
-                        onClick={() => {
-                          setEditingNoteId(null);
-                          setEditingNoteText("");
-                        }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="tandem-btn primary compact"
-                        onClick={commitNoteEdit}
-                      >
-                        Save
-                      </button>
-                    </div>
+                <div className="buf-card-top">
+                  <div
+                    className="buf-card-title editable"
+                    title="Click to edit note"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      treeActions.openDetail(state, note.id);
+                    }}
+                  >
+                    {note.title || note.text}
                   </div>
-                ) : (
-                  <div className="buf-card-top">
-                    <div
-                      className="buf-card-title editable"
-                      title="Click to edit note"
-                      onClick={(e) => {
-                        if (inlineSugg) return;
-                        e.stopPropagation();
-                        setEditingNoteId(note.id);
-                        setEditingNoteText(note.text);
-                      }}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        setEditingNoteId(note.id);
-                        setEditingNoteText(note.text);
-                      }}
-                    >
-                      {note.text}
-                    </div>
-                    <button
-                      type="button"
-                      className="buf-card-del"
-                      title="Edit note"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditingNoteId(note.id);
-                        setEditingNoteText(note.text);
-                      }}
-                    >
-                      ✎
-                    </button>
-                    <button
-                      type="button"
-                      className="buf-card-del"
-                      title="Remove note from buffer"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        noteActions.deleteNote(state, note.id);
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                )}
+                  <button
+                    type="button"
+                    className="buf-card-del"
+                    title="Edit note"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      treeActions.openDetail(state, note.id);
+                    }}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
+                    className="buf-card-del"
+                    title="Remove note from buffer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      noteActions.deleteNote(state, note.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+                {note.description && <div className="buf-card-notes">{note.description}</div>}
                 {inlineSugg && (
                   <InlineSuggestionBar
                     state={state}
@@ -648,7 +593,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                 "buf-card buf-note-card",
                 inlineSugg ? "has-suggestion" : "",
                 isSuggActive ? "sugg-active" : "",
-                isSuggSelected ? "selected" : "",
+                isSuggSelected || state.detailId === note.id ? "selected" : "",
                 dropCls,
               ]
                 .filter(Boolean)
@@ -676,6 +621,17 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   onClick={handleOpenNote}
                 >
                   {displayTitle}
+                </button>
+                <button
+                  type="button"
+                  className="buf-card-del"
+                  title="Edit bookmark"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.openDetail(state, note.id);
+                  }}
+                >
+                  ✎
                 </button>
                 <button
                   type="button"

@@ -6,7 +6,12 @@ import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
 import { Folder } from "../model/Folder";
-import { joinNoteTitleAndBody, Note, splitNoteTitleAndBody } from "../model/Note";
+import {
+  joinNoteTitleAndBody,
+  normalizeResourceUri,
+  Note,
+  splitNoteTitleAndBody,
+} from "../model/Note";
 import {
   addPeriodIso,
   BUFFER_ROOT_ID,
@@ -36,6 +41,7 @@ export type DropPosition = "before" | "into" | "after";
 export interface DetailDraft {
   title: string;
   description: string;
+  url: string;
   kind: ItemKind | "project";
   status: IssueStatus;
   done: boolean;
@@ -1105,13 +1111,15 @@ class TreeActions {
       }
     } else {
       const nextText = joinNoteTitleAndBody(draft.title, draft.description);
+      const rawUrl = draft.url.trim();
+      const nextUrl = rawUrl ? normalizeResourceUri(rawUrl, state.t3EnvironmentId) : "";
       const nextNote = Note.create({
         id: existing.id,
         parentId: existing.parentId,
         rank: existing.rank,
         created_at: existing.createdAt,
         text: nextText,
-        url: existing instanceof Note ? existing.url : undefined,
+        url: nextUrl || undefined,
         style: existing instanceof Note ? existing.style : undefined,
         private: draft.isPrivate,
         archived_at: existing.archivedAt,

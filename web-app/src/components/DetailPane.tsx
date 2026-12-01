@@ -10,6 +10,7 @@ import {
   type IssueStatus,
   type ItemKind,
 } from "../model/TaskItem";
+import { splitNoteTitleAndBody } from "../model/Note";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
@@ -18,9 +19,13 @@ import { PeriodicControl } from "./PeriodicControl";
 function draftFromItem(item: TreeNodeViewState): DetailDraft {
   const isFolder = item.nodeKind === "folder";
   const isProject = isFolder && item.isProject;
+  const isNote = item.nodeKind === "note";
+  const noteUrl = isNote ? item.url : "";
+  const title = isNote && noteUrl ? splitNoteTitleAndBody(item.text).title : item.title;
   return {
-    title: item.title,
+    title,
     description: item.description,
+    url: noteUrl,
     kind: isProject ? "project" : item.nodeKind,
     status: item.status,
     done: item.isDone,
@@ -50,6 +55,7 @@ function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
   return (
     a.title === b.title &&
     a.description === b.description &&
+    a.url === b.url &&
     a.kind === b.kind &&
     a.status === b.status &&
     a.done === b.done &&
@@ -73,9 +79,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [attachTitle, setAttachTitle] = useState("");
   const [blockerQuery, setBlockerQuery] = useState("");
 
+  const paneRef = useRef<HTMLElement | null>(null);
   const draftItemIdRef = useRef<string | null>(null);
   const prevBaselineRef = useRef<DetailDraft | null>(null);
   const saveRef = useRef<() => void>(() => {});
+  const closeRef = useRef<() => void>(() => {});
 
   const item = state.detailItem;
   const baseline = item ? draftFromItem(item) : null;
@@ -144,9 +152,17 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     setMetaVal("");
   };
 
-  saveRef.current = handleSave;
+  const handleClose = () => {
+    setDraft(null);
+    setMetaKey("");
+    setMetaVal("");
+    treeActions.closeDetail(state);
+  };
 
-  // Ctrl+S / Cmd+S shortcut to save while DetailPane is open
+  saveRef.current = handleSave;
+  closeRef.current = handleClose;
+
+  // Ctrl+S / Cmd+S to save & close, and Esc to cancel/close (even while editing inputs in DetailPane)
   useEffect(() => {
     if (!item) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -154,11 +170,24 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         e.preventDefault();
         e.stopPropagation();
         saveRef.current();
+        return;
+      }
+      if (e.key === "Escape") {
+        if (state.linkingDep) return;
+        const target = e.target as HTMLElement | null;
+        const insidePane = Boolean(paneRef.current && target && paneRef.current.contains(target));
+        const tag = target?.tagName;
+        const inExternalInput =
+          !insidePane && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT");
+        if (inExternalInput) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [Boolean(item)]);
+  }, [Boolean(item), state]);
 
   if (!item || !activeDraft) return null;
 
@@ -278,7 +307,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   };
 
   return (
-    <aside className="detail-pane" aria-label="Item properties">
+    <aside ref={paneRef} className="detail-pane" aria-label="Item properties">
       <div className="detail-header">
         <span className="detail-header-title">
           {draftIsProject ? "Project" : draftIsFolder ? "Folder" : draftIsNote ? "Note" : "Issue"}
@@ -289,7 +318,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           className="panel-close-btn"
           type="button"
           title="Close panel (Esc)"
-          onClick={() => treeActions.closeDetail(state)}
+          onClick={handleClose}
         >
           ×
         </button>
@@ -306,7 +335,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             type="text"
             value={activeDraft.title}
             placeholder={
-              draftIsProject ? "Project title…" : draftIsFolder ? "Folder title…" : "Item title…"
+              draftIsProject
+                ? "Project title…"
+                : draftIsFolder
+                  ? "Folder title…"
+                  : draftIsNote && activeDraft.url
+                    ? "Optional title…"
+                    : "Item title…"
             }
             onChange={(e) => {
               const val = e.target.value;
@@ -314,6 +349,25 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             }}
           />
         </div>
+
+        {draftIsNote && (activeDraft.url || (item.nodeKind === "note" && item.url)) && (
+          <div>
+            <label className="detail-label" htmlFor="detailUrl">
+              URL
+            </label>
+            <input
+              id="detailUrl"
+              className="detail-title-input"
+              type="text"
+              value={activeDraft.url}
+              placeholder="https://… or URI"
+              onChange={(e) => {
+                const val = e.target.value;
+                updateDraft((cur) => ({ ...cur, url: val }));
+              }}
+            />
+          </div>
+        )}
 
         <div>
           <label className="detail-label" htmlFor="detailNotes">

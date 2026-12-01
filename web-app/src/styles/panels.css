@@ -498,7 +498,7 @@
 .tandem-btn.primary:hover:not(:disabled) { background: #26704e; }
 .tandem-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-/* Item Detail Overlay Pane */
+/* Item Detail Overlay Pane (docked over right side of Tree column, leaving Buffer visible) */
 .detail-pane {
   position: absolute;
   top: 0;
@@ -506,7 +506,7 @@
   bottom: 0;
   width: 360px;
   min-width: 280px;
-  max-width: 48vw;
+  max-width: min(420px, 100%);
   background: var(--bg);
   border-left: 1px solid var(--border);
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.1);
