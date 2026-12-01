@@ -912,54 +912,142 @@
   max-width: 100%;
   min-width: 0;
   border-radius: 999px;
-  background: #eef3fa;
-  border: 1px solid #cddbee;
-  color: #2b3e56;
+  background: #f4f6f9;
+  border: 1px solid #cbd4e1;
+  color: #3f4d61;
   position: relative;
   overflow: visible;
-  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+  transition:
+    opacity 130ms ease,
+    background 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease,
+    box-shadow 110ms ease;
 }
 .agent-pill.fill-width {
   flex: 1;
   display: flex;
 }
 .agent-pill:hover {
-  background: #e4eefb;
-  border-color: #aec7e8;
+  background: #eaeff6;
+  border-color: #aebccb;
 }
-.agent-pill.is-chat-open {
-  background: #dceafd;
-  border-color: #7caee8;
-  color: #163a66;
-  box-shadow: 0 0 0 1px rgba(61, 128, 214, 0.16);
+
+/* Distinct per-state pill palettes */
+.agent-pill.state-running {
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: #075985;
 }
-.agent-pill.state-settled {
-  background: #edf7f1;
-  border-color: #bde2cc;
-  color: #2d5a42;
+.agent-pill.state-running:hover {
+  background: #cce9fc;
+  border-color: #0ea5e9;
 }
-.agent-pill.state-frozen {
-  background: #eef5fc;
-  border-color: #b7d2ec;
-  color: #2c5b8f;
+.agent-pill.state-running .agent-pill-avatar {
+  border-color: #38bdf8;
 }
+
 .agent-pill.state-done {
-  background: #e9f2fe;
-  border-color: #aacbf4;
-  color: #183a66;
+  background: #ede9fe;
+  border-color: #8b5cf6;
+  color: #3b1d8c;
 }
+.agent-pill.state-done:hover {
+  background: #e2dafd;
+  border-color: #7c3aed;
+}
+.agent-pill.state-done .agent-pill-avatar {
+  border-color: #8b5cf6;
+}
+
 .agent-pill.state-waiting {
-  background: #fef6e6;
-  border-color: #ebd099;
-  color: #6e4406;
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #78350f;
 }
+.agent-pill.state-waiting:hover {
+  background: #fde68a;
+  border-color: #d97706;
+}
+.agent-pill.state-waiting .agent-pill-avatar {
+  border-color: #f59e0b;
+}
+.agent-pill.state-waiting .agent-pill-title {
+  font-weight: 600;
+}
+
 .agent-pill.state-error {
-  background: #fdf0ef;
-  border-color: #eab9b7;
-  color: #7e2323;
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #7f1d1d;
+}
+.agent-pill.state-error:hover {
+  background: #fecaca;
+  border-color: #dc2626;
+}
+.agent-pill.state-error .agent-pill-avatar {
+  border-color: #ef4444;
+}
+.agent-pill.state-error .agent-pill-title {
+  font-weight: 600;
+}
+
+.agent-pill.state-settled {
+  background: #ecfdf5;
+  border-color: #86d5ad;
+  color: #1f5c3d;
+}
+.agent-pill.state-settled:hover {
+  background: #d9f7e8;
+  border-color: #52b886;
+}
+.agent-pill.state-settled .agent-pill-avatar {
+  border-color: #86d5ad;
+}
+
+/* Frozen agents stay faint like frozen issues, becoming clearly visible on hover/selection/active chat */
+.agent-pill.state-frozen {
+  background: #f2f7fc;
+  border-color: #cbdced;
+  color: #6b85a3;
+  opacity: 0.44;
+}
+.agent-pill.state-frozen .agent-pill-avatar {
+  border-color: #c8d9eb;
+}
+.agent-pill.state-frozen:hover,
+.agent-pill.state-frozen:focus-within,
+.agent-pill.state-frozen.is-chat-open,
+.agent-pill.state-frozen:has(.menu-open),
+.row:hover .agent-pill.state-frozen,
+.row.selected .agent-pill.state-frozen,
+.row.review-current .agent-pill.state-frozen,
+.buffer-card:hover .agent-pill.state-frozen {
+  opacity: 1;
+  background: #e6f0fb;
+  border-color: #8fb8e3;
+  color: #234d7a;
+}
+.agent-pill.state-frozen:hover .agent-pill-avatar,
+.agent-pill.state-frozen:focus-within .agent-pill-avatar,
+.agent-pill.state-frozen.is-chat-open .agent-pill-avatar,
+.row:hover .agent-pill.state-frozen .agent-pill-avatar,
+.row.selected .agent-pill.state-frozen .agent-pill-avatar,
+.row.review-current .agent-pill.state-frozen .agent-pill-avatar,
+.buffer-card:hover .agent-pill.state-frozen .agent-pill-avatar {
+  border-color: #7aa9d8;
+}
+
+.agent-pill.is-chat-open {
+  box-shadow: 0 0 0 2px rgba(47, 111, 235, 0.32);
 }
 .agent-pill.is-archived {
-  opacity: 0.68;
+  opacity: 0.62;
+}
+.agent-pill.is-archived:hover,
+.row:hover .agent-pill.is-archived,
+.row.selected .agent-pill.is-archived {
+  opacity: 0.92;
 }
 
 .agent-pill-avatar {
@@ -1311,29 +1399,34 @@ button.agent-pill-state:disabled {
   height: 10px;
 }
 .agent-state-menu-dot.state-settled {
-  background: #e3f6ec;
-  border-color: #6bc294;
-  color: #1f7a49;
+  background: #d1fae5;
+  border-color: #34a86e;
+  color: #166534;
 }
 .agent-state-menu-dot.state-frozen {
-  background: #dceaf8;
-  border-color: #8ab4df;
-  color: #2c5b8f;
+  background: #e5f0fa;
+  border-color: #8fb8e3;
+  color: #2b5c8f;
 }
 .agent-state-menu-dot.state-done {
-  background: #e0eeff;
-  border-color: #6ca6eb;
-  color: #1c5ca8;
+  background: #7c3aed;
+  border-color: #6d28d9;
+  color: #ffffff;
+}
+.agent-state-menu-dot.state-running {
+  background: #bae6fd;
+  border-color: #0284c7;
+  color: #0369a1;
 }
 .agent-state-menu-dot.state-waiting {
-  background: #fef3dc;
-  border-color: #e3b159;
-  color: #9a5a05;
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
 }
 .agent-state-menu-dot.state-error {
-  background: #fdeaea;
-  border-color: #e28989;
-  color: #b52e2e;
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
 }
 .agent-state-menu-label {
   flex: 1;
@@ -1597,53 +1690,62 @@ button.agent-pill-state:disabled {
   height: 13px;
 }
 .agent-pill-state.state-regular {
-  background: #f6f8fb;
-  border-color: #c5d2e2;
+  background: #f8fafc;
+  border-color: #c5d0de;
+  color: #64748b;
 }
 .agent-pill-state.state-settled {
-  background: #e3f6ec;
-  border-color: #6bc294;
-  color: #1f7a49;
+  background: #d1fae5;
+  border-color: #34a86e;
+  color: #166534;
 }
 .agent-pill-state.state-settled:hover:not(:disabled) {
-  background: #d2f0e0;
+  background: #b7f5d8;
 }
 .agent-pill-state.state-frozen {
-  background: #dceaf8;
-  border-color: #8ab4df;
-  color: #2c5b8f;
+  background: #e5f0fa;
+  border-color: #9bbcd9;
+  color: #4a749e;
 }
 .agent-pill-state.state-frozen:hover:not(:disabled) {
-  background: #cae0f5;
+  background: #d1e5f7;
+  border-color: #689ed4;
+  color: #1f4f80;
 }
 .agent-pill-state.state-done {
-  background: #e0eeff;
-  border-color: #6ca6eb;
-  color: #1c5ca8;
+  background: #7c3aed;
+  border-color: #6d28d9;
+  color: #ffffff;
 }
 .agent-pill-state.state-done:hover:not(:disabled) {
-  background: #cfe3fd;
+  background: #6d28d9;
 }
 .agent-pill-state.state-running {
-  background: #eaf3ff;
-  border-color: #77b0ee;
-  color: #1c5ca8;
+  background: #bae6fd;
+  border-color: #0284c7;
+  color: #0369a1;
+}
+.agent-pill-state.state-running:hover:not(:disabled) {
+  background: #9ad8fb;
 }
 .agent-pill-state.state-running svg {
   animation: agent-state-spin 1.1s linear infinite;
 }
 .agent-pill-state.state-waiting {
-  background: #fef3dc;
-  border-color: #e3b159;
-  color: #9a5a05;
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
 }
 .agent-pill-state.state-waiting:hover:not(:disabled) {
-  background: #fde9bf;
+  background: #b45309;
 }
 .agent-pill-state.state-error {
-  background: #fdeaea;
-  border-color: #e28989;
-  color: #b52e2e;
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+.agent-pill-state.state-error:hover:not(:disabled) {
+  background: #b91c1c;
 }
 @keyframes agent-state-spin {
   from { transform: rotate(0deg); }
