@@ -413,8 +413,8 @@ def build_router(
     async def assign_new_agent(item_id: str, req: AssignNewAgentRequest) -> dict[str, Any]:
         bridge = _require_t3_bridge()
         existing = storage.store.find_one(id=item_id)
-        if not isinstance(existing, (TaskItem, Project)):
-            raise HTTPException(status_code=404, detail=f"TaskItem or Project {item_id!r} not found")
+        if not isinstance(existing, (TaskItem, Project, Note)):
+            raise HTTPException(status_code=404, detail=f"TreeNode {item_id!r} not found")
         try:
             created = await bridge.create_thread(
                 project_id=req.project_id,
@@ -685,9 +685,9 @@ def build_router(
         target_item_id = (body.target_item_id or "").strip() or None
         if target_item_id is not None:
             existing = storage.store.find_one(id=target_item_id)
-            if not isinstance(existing, (TaskItem, Project)):
+            if not isinstance(existing, (TaskItem, Project, Note)):
                 raise HTTPException(
-                    status_code=404, detail=f"TaskItem or Project {target_item_id!r} not found"
+                    status_code=404, detail=f"TreeNode {target_item_id!r} not found"
                 )
         try:
             forked = await bridge.fork_thread(thread_id, title=body.title)

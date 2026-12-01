@@ -1423,7 +1423,7 @@ export class AppViewState {
   }
 
   get focalItemId(): string | null {
-    if (this.linkingDep && this.itemsById.has(this.linkingDep.itemId)) {
+    if (this.linkingDep && this.getTreeNode(this.linkingDep.itemId)) {
       return this.linkingDep.itemId;
     }
     if (this.reviewMode && this.reviewId && this.getTreeNode(this.reviewId)) {

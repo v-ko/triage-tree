@@ -1244,18 +1244,24 @@ class StorageService:
         pending_dispatch: bool | None = None,
         prepend: bool = False,
         local_environment_id: str | None = None,
+        target_override: TaskItem | Project | None = None,
     ) -> list[Change]:
         """Validate and construct all atomic Changes to move (or create) an Agent."""
-        self._validate_agent_parent(target_parent_id)
+        if target_override is None:
+            self._validate_agent_parent(target_parent_id)
         changes: list[Change] = []
         existing = self.store.find_one(id=agent_id)
         if existing is not None and not isinstance(existing, Agent):
             raise ValueError(f"Entity {agent_id!r} is not an Agent")
 
         target_entity = (
-            self.store.find_one(id=target_parent_id)
-            if target_parent_id not in (UNPLACED_AGENTS_ROOT_ID, BUFFER_ROOT_ID)
-            else None
+            target_override
+            if target_override is not None
+            else (
+                self.store.find_one(id=target_parent_id)
+                if target_parent_id not in (UNPLACED_AGENTS_ROOT_ID, BUFFER_ROOT_ID)
+                else None
+            )
         )
 
         # Single-agent rule for TaskItem targets: displace existing agent & clear human_assignee
@@ -1372,13 +1378,37 @@ class StorageService:
         pending: bool = False,
         local_environment_id: str | None = None,
     ) -> TaskItem | Project:
-        """Assign or unassign a human (`user:me`) or T3 Agent on a TaskItem (or park in a Project lobby)."""
-        target = self.store.find_one(id=item_id)
-        if not isinstance(target, (TaskItem, Project)):
-            raise KeyError(f"TaskItem or Project {item_id!r} not found")
+        """Assign or unassign a human (`user:me`) or T3 Agent on a TaskItem (auto-promoting a Note) or Project lobby."""
+        raw_target = self.store.find_one(id=item_id)
+        if not isinstance(raw_target, (TaskItem, Project, Note)):
+            raise KeyError(f"TreeNode {item_id!r} not found")
 
         raw_assignee = (assignee or "").strip()
         changes: list[Change] = []
+
+        # Auto-promote a Note in-place (same ID!) to TaskItem when assigning an agent or human
+        target: TaskItem | Project
+        if isinstance(raw_target, Note):
+            if not raw_assignee:
+                raise KeyError(f"TaskItem or Project {item_id!r} not found")
+            lines = raw_target.text.splitlines() if raw_target.text else []
+            title = (lines[0].strip() if lines else "") or raw_target.url or "Untitled item"
+            desc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+            promoted = TaskItem(
+                id=raw_target.id,
+                parent_id=raw_target.parent_id,
+                rank=raw_target.rank,
+                created_at=raw_target.created_at,
+                title=title,
+                description=desc,
+                private=raw_target.private,
+                archived_at=raw_target.archived_at,
+                metadata=_clean_str_metadata(raw_target.metadata),
+            )
+            changes.append(Change.update(raw_target, promoted))
+            target = promoted
+        else:
+            target = raw_target
 
         # Unassign
         if not raw_assignee:
@@ -1443,9 +1473,15 @@ class StorageService:
                 )
                 displaced_rank /= 2.0
             if target.human_assignee != "user:me":
-                changes.append(
-                    Change.update(target, attrs.evolve(target, human_assignee="user:me"))
-                )
+                if isinstance(raw_target, Note):
+                    # Combine Note->TaskItem promotion with human_assignee in a single Change
+                    changes[0] = Change.update(
+                        raw_target, attrs.evolve(target, human_assignee="user:me")
+                    )
+                else:
+                    changes.append(
+                        Change.update(target, attrs.evolve(target, human_assignee="user:me"))
+                    )
             if changes:
                 self.store.apply_delta(Delta.from_changes(changes))
             result = self.store.find_one(id=item_id)
@@ -1484,6 +1520,7 @@ class StorageService:
                 t3_project_id=t3_project_id,
                 pending_dispatch=pending if isinstance(target, TaskItem) else False,
                 local_environment_id=local_environment_id,
+                target_override=target if isinstance(raw_target, Note) else None,
             )
         )
         for buf_note in list(self.store.find(type=Note, parent_id=BUFFER_ROOT_ID)):

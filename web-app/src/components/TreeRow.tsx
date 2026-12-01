@@ -440,7 +440,9 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 className="inline-input"
                 autoFocus
                 value={inlineDraft}
-                placeholder={isProject ? "Project title…" : "Item title…"}
+                placeholder={
+                  isProject ? "Project title…" : isNote ? "Note or item…" : "Item title…"
+                }
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setInlineDraft(e.target.value)}
                 onKeyDown={(e) => {

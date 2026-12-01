@@ -632,11 +632,6 @@ class NoteActions {
       );
       return;
     }
-    // If target is a tree Note, promote it to TaskItem first so the server accepts target_item_id
-    const targetNode = triage.storage.store.getNode(targetItemId);
-    if (targetNode instanceof Note) {
-      this._promoteForFork(targetItemId);
-    }
     this.setStatusBanner(state, { kind: "info", message: "Forking agent…" });
     try {
       await triage.t3.forkThread(sourceThreadId, { targetItemId, notify: false });
@@ -645,11 +640,6 @@ class NoteActions {
       const msg = err instanceof Error ? err.message : String(err);
       this.setStatusBanner(state, { kind: "error", message: `Fork failed: ${msg}` }, 6000);
     }
-  }
-
-  @action
-  private _promoteForFork(noteId: string): void {
-    ensureTaskItemInStore(triage.storage.store, noteId);
   }
 
   async forkAgentToBuffer(

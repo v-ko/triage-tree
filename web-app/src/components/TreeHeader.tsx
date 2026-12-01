@@ -12,7 +12,7 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
   const rev = state.reviewableRows;
   const pos = state.reviewMode ? rev.findIndex((r) => r.item.id === state.reviewId) : -1;
   const linking = state.linkingDep;
-  const linkingItem = linking ? state.itemsById.get(linking.itemId) : null;
+  const linkingItem = linking ? state.getTreeNode(linking.itemId) : null;
   const settledCount = state.archivableSettledItems.length;
   const archivedCount = state.archivedTreeRows.filter((r) => r.isRootArchived).length;
 

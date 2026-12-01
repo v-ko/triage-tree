@@ -34,7 +34,9 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   const isVisibleDep = (id: string) => !(state.hidePrivate && state.isEffectivelyPrivate(id));
   const blockerIds = state.getDependsOnIds(item.id).filter(isVisibleDep);
-  const allItems = Array.from(state.itemsById.values()).filter((cand) => isVisibleDep(cand.id));
+  const allItems = Array.from(state.treeNodesById.values()).filter(
+    (cand) => cand.nodeKind !== "project" && isVisibleDep(cand.id)
+  );
 
   const blockerCandidates = blockerQuery.trim()
     ? allItems

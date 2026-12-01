@@ -476,6 +476,31 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
         del_delta_data = del_sugg.json()["delta"]
         assert set(del_delta_data.keys()) == {child["id"], "th-rescue"}
 
+        # 5b. Assigning a T3 agent to a tree Note auto-promotes it in-place (same ID, children intact)
+        tree_note = client.post(
+            "/api/notes",
+            json={"parent_id": proj["id"], "text": "Light note\nMore context"},
+        ).json()
+        sub_note = client.post(
+            "/api/notes",
+            json={"parent_id": tree_note["id"], "text": "Sub-thought"},
+        ).json()
+        assigned_note = client.post(
+            f"/api/items/{tree_note['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-1/th-auto", "assignee_title": "AutoPromoter"},
+        )
+        assert assigned_note.status_code == 200
+        promoted_body = assigned_note.json()
+        assert promoted_body["id"] == tree_note["id"]
+        assert promoted_body["type_name"] == "TaskItem"
+        assert promoted_body["title"] == "Light note"
+        assert promoted_body["description"] == "More context"
+        assert promoted_body["agent"]["id"] == "th-auto"
+        assert promoted_body["agent"]["parent_id"] == tree_note["id"]
+        notes_after = {n["id"]: n for n in client.get("/api/notes").json()}
+        assert tree_note["id"] not in notes_after
+        assert notes_after[sub_note["id"]]["parent_id"] == tree_note["id"]
+
     # 6. Apply both deltas atomically and verify same-ID Note->TaskItem promotion + undo + Agent rescue
     storage = StorageService(tmp_path)
     storage.start()

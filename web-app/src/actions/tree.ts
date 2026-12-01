@@ -343,7 +343,7 @@ class TreeActions {
 
     const siblings = store.treeChildrenOf(parentId).filter((s) => !(s instanceof Note && s.url));
     const rank = TreeNode.getNewRankAt(siblings, insertIdx);
-    const created = TaskItem.create(parentId, title, rank);
+    const created = Note.create({ parentId, rank, text: title });
     store.insertOne(created);
 
     if (selectCreated) {
