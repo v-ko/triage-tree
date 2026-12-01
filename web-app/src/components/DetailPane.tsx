@@ -118,21 +118,24 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   );
 
   const handleSave = () => {
-    if (!item || !activeDraft || !isDirty) return;
-    let nextDraft = activeDraft;
-    if (metaKey.trim()) {
-      nextDraft = {
-        ...activeDraft,
-        metadata: {
-          ...activeDraft.metadata,
-          [metaKey.trim()]: metaVal.trim() || "true",
-        },
-      };
-      setMetaKey("");
-      setMetaVal("");
+    if (!item || !activeDraft) return;
+    if (isDirty) {
+      let nextDraft = activeDraft;
+      if (metaKey.trim()) {
+        nextDraft = {
+          ...activeDraft,
+          metadata: {
+            ...activeDraft.metadata,
+            [metaKey.trim()]: metaVal.trim() || "true",
+          },
+        };
+        setMetaKey("");
+        setMetaVal("");
+      }
+      treeActions.saveDetailDraft(state, item.id, nextDraft);
     }
-    treeActions.saveDetailDraft(state, item.id, nextDraft);
     setDraft(null);
+    treeActions.closeDetail(state);
   };
 
   const handleDiscard = () => {
