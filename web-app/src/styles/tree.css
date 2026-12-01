@@ -948,29 +948,29 @@
 }
 
 .agent-pill.state-done {
-  background: #ede9fe;
-  border-color: #8b5cf6;
-  color: #3b1d8c;
+  background: #fff1e6;
+  border-color: #f97316;
+  color: #7c2d12;
 }
 .agent-pill.state-done:hover {
-  background: #e2dafd;
-  border-color: #7c3aed;
+  background: #ffe4cf;
+  border-color: #ea580c;
 }
 .agent-pill.state-done .agent-pill-avatar {
-  border-color: #8b5cf6;
+  border-color: #f97316;
 }
 
 .agent-pill.state-waiting {
-  background: #fef3c7;
-  border-color: #f59e0b;
-  color: #78350f;
+  background: #f3e8ff;
+  border-color: #a855f7;
+  color: #4c1d95;
 }
 .agent-pill.state-waiting:hover {
-  background: #fde68a;
-  border-color: #d97706;
+  background: #e9d5ff;
+  border-color: #9333ea;
 }
 .agent-pill.state-waiting .agent-pill-avatar {
-  border-color: #f59e0b;
+  border-color: #a855f7;
 }
 .agent-pill.state-waiting .agent-pill-title {
   font-weight: 600;
@@ -1409,8 +1409,8 @@ button.agent-pill-state:disabled {
   color: #2b5c8f;
 }
 .agent-state-menu-dot.state-done {
-  background: #7c3aed;
-  border-color: #6d28d9;
+  background: #ea580c;
+  border-color: #c2410c;
   color: #ffffff;
 }
 .agent-state-menu-dot.state-running {
@@ -1419,8 +1419,8 @@ button.agent-pill-state:disabled {
   color: #0369a1;
 }
 .agent-state-menu-dot.state-waiting {
-  background: #d97706;
-  border-color: #b45309;
+  background: #9333ea;
+  border-color: #7e22ce;
   color: #ffffff;
 }
 .agent-state-menu-dot.state-error {
@@ -1713,12 +1713,12 @@ button.agent-pill-state:disabled {
   color: #1f4f80;
 }
 .agent-pill-state.state-done {
-  background: #7c3aed;
-  border-color: #6d28d9;
+  background: #ea580c;
+  border-color: #c2410c;
   color: #ffffff;
 }
 .agent-pill-state.state-done:hover:not(:disabled) {
-  background: #6d28d9;
+  background: #c2410c;
 }
 .agent-pill-state.state-running {
   background: #bae6fd;
@@ -1732,12 +1732,12 @@ button.agent-pill-state:disabled {
   animation: agent-state-spin 1.1s linear infinite;
 }
 .agent-pill-state.state-waiting {
-  background: #d97706;
-  border-color: #b45309;
+  background: #9333ea;
+  border-color: #7e22ce;
   color: #ffffff;
 }
 .agent-pill-state.state-waiting:hover:not(:disabled) {
-  background: #b45309;
+  background: #7e22ce;
 }
 .agent-pill-state.state-error {
   background: #dc2626;
