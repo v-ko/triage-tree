@@ -5,6 +5,7 @@ import { TreeNode, TreeNodeData } from "./TreeNode";
 export interface FolderData extends TreeNodeData {
   title: string;
   description: string;
+  is_project: boolean;
   done: boolean;
   importance: number;
   frozen: boolean;
@@ -24,6 +25,7 @@ export class Folder extends TreeNode<FolderData> {
     title: string;
     rank: number;
     description?: string;
+    isProject?: boolean;
     done?: boolean;
     importance?: number;
     frozen?: boolean;
@@ -44,6 +46,7 @@ export class Folder extends TreeNode<FolderData> {
       created_at: opts.createdAt ?? new Date().toISOString(),
       title: opts.title,
       description: opts.description ?? "",
+      is_project: opts.isProject ?? false,
       done: opts.done ?? false,
       importance: opts.importance ?? 0,
       frozen: opts.frozen ?? Boolean(opts.frozenUntil),
@@ -62,6 +65,9 @@ export class Folder extends TreeNode<FolderData> {
   }
   get description(): string {
     return this._data.description;
+  }
+  get isProject(): boolean {
+    return Boolean(this._data.is_project);
   }
   get done(): boolean {
     return Boolean(this._data.done);

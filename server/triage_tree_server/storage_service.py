@@ -378,6 +378,7 @@ class StorageService:
         *,
         parent_id: str = TREE_ROOT_ID,
         description: str = "",
+        is_project: bool = False,
         done: bool = False,
         importance: float = 0.0,
         frozen: bool = False,
@@ -396,6 +397,7 @@ class StorageService:
             "parent_id": parent_id,
             "title": title,
             "description": description,
+            "is_project": is_project,
             "done": done,
             "importance": max(0.0, min(10.0, round(float(importance), 1))),
             "frozen": frozen or bool(frozen_until),
@@ -600,6 +602,8 @@ class StorageService:
                 }
                 if node.description:
                     out["description"] = node.description
+                if node.is_project:
+                    out["is_project"] = True
                 if node.done:
                     out["done"] = True
                 if node.importance:
@@ -801,6 +805,7 @@ class StorageService:
                         "parent_id": parent_id,
                         "title": str(spec.get("title", "")).strip() or "Untitled folder",
                         "description": str(spec.get("description") or spec.get("notes") or ""),
+                        "is_project": bool(spec.get("is_project", False)) or raw_type == "Project" or raw_kind == "project",
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
                         "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
@@ -973,6 +978,7 @@ class StorageService:
                         "parent_id": parent_id,
                         "title": title,
                         "description": description,
+                        "is_project": bool(spec.get("is_project", False)) or target_type == "Project",
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
                         "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
@@ -1066,6 +1072,8 @@ class StorageService:
                         desc = spec.get("description") if "description" in spec else spec.get("notes")
                         if desc is not None:
                             updates["description"] = str(desc)
+                    if "is_project" in spec and spec["is_project"] is not None:
+                        updates["is_project"] = bool(spec["is_project"])
                     if "done" in spec and spec["done"] is not None:
                         updates["done"] = bool(spec["done"])
                     elif "status" in spec and spec["status"] is not None:
@@ -1756,6 +1764,7 @@ class StorageService:
                         "parent_id": parent_id,
                         "title": str(raw.get("title", "")),
                         "description": desc,
+                        "is_project": bool(raw.get("is_project", False)) or raw.get("type_name") == "Project",
                         "done": done,
                         "importance": importance,
                         "frozen": frozen,

@@ -814,7 +814,7 @@ class TreeActions {
    * between `Folder`, `TaskItem`, and `Note` via SivKit same-ID `Change.update`.
    */
   @action
-  setItemKind(state: AppViewState, id: string, kind: ItemKind): void {
+  setItemKind(state: AppViewState, id: string, kind: ItemKind | "project"): void {
     const store = triage.storage.store;
     const existing = store.getNode(id);
     if (!existing) return;
@@ -822,7 +822,15 @@ class TreeActions {
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    if (kind === "folder" && existing instanceof Folder) return;
+    const wantsFolder = kind === "folder" || kind === "project";
+    const wantsProjectFlag = kind === "project";
+
+    if (wantsFolder && existing instanceof Folder) {
+      if (existing.isProject === wantsProjectFlag) return;
+      existing.replace({ is_project: wantsProjectFlag });
+      store.updateOne(existing);
+      return;
+    }
     if (kind === "issue" && existing instanceof TaskItem) return;
     if (kind === "note" && existing instanceof Note) return;
 
@@ -842,7 +850,7 @@ class TreeActions {
     }
 
     const changes: Change[] = [];
-    if (kind === "folder") {
+    if (wantsFolder) {
       const folder = Folder.create({
         id: existing.id,
         parentId: existing.parentId,
@@ -850,6 +858,7 @@ class TreeActions {
         rank: existing.rank,
         createdAt: existing.createdAt,
         description,
+        isProject: wantsProjectFlag,
         done: existing instanceof TaskItem ? existing.status === "done" : false,
         importance: existing instanceof TaskItem ? existing.importance : 0,
         frozen: existing instanceof TaskItem ? existing.frozen : false,
@@ -1255,7 +1264,7 @@ class TreeActions {
       this.setItemKind(
         state,
         id,
-        k === "folder" || k === "project" ? "folder" : k === "note" ? "note" : "issue"
+        k === "project" ? "project" : k === "folder" ? "folder" : k === "note" ? "note" : "issue"
       );
       return;
     }

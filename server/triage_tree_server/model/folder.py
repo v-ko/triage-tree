@@ -14,6 +14,7 @@ class Folder(TreeNode):
 
     title: str = ""
     description: str = ""
+    is_project: bool = False
     done: bool = False
     importance: float = 0.0
     frozen: bool = False

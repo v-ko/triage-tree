@@ -27,8 +27,10 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   if (!item) return null;
 
   const isFolder = item.nodeKind === "folder";
+  const isProject = isFolder && item.isProject;
   const isNote = item.nodeKind === "note";
   const isIssue = item.nodeKind === "issue";
+  const uiKind: ItemKind | "project" = isProject ? "project" : item.nodeKind;
 
   const extraMeta = Object.entries(item.metadata);
 
@@ -126,7 +128,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     <aside className="detail-pane" aria-label="Item properties">
       <div className="detail-header">
         <span className="detail-header-title">
-          {isFolder ? "Folder" : isNote ? "Note" : "Issue"}
+          {isProject ? "Project" : isFolder ? "Folder" : isNote ? "Note" : "Issue"}
         </span>
         <div className="spacer" />
         <button
@@ -149,7 +151,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             className="detail-title-input"
             type="text"
             value={item.title}
-            placeholder={isFolder ? "Folder title…" : "Item title…"}
+            placeholder={isProject ? "Project title…" : isFolder ? "Folder title…" : "Item title…"}
             onChange={(e) => treeActions.renameItem(state, item.id, e.target.value)}
           />
         </div>
@@ -519,12 +521,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 ["note", "Note"],
                 ["issue", "Issue"],
                 ["folder", "Folder"],
-              ] as [ItemKind, string][]
+                ["project", "Project"],
+              ] as [ItemKind | "project", string][]
             ).map(([k, label]) => (
               <button
                 key={k}
                 type="button"
-                className={`ctx-chip ${item.nodeKind === k ? "chosen" : ""}`}
+                className={`ctx-chip ${uiKind === k ? "chosen" : ""}`}
                 onClick={() => treeActions.setItemKind(state, item.id, k)}
               >
                 {label}

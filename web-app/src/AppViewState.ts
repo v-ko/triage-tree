@@ -159,6 +159,9 @@ export class FolderViewState extends ProjectedViewState {
   get isFolderSelf(): boolean {
     return true;
   }
+  get isProject(): boolean {
+    return Boolean(this._data.is_project);
+  }
   get isNoteSelf(): boolean {
     return false;
   }

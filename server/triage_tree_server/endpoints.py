@@ -63,6 +63,7 @@ class CreateFolderRequest(BaseModel):
     title: str
     description: str = ""
     parent_id: str | None = None
+    is_project: bool = False
     done: bool = False
     importance: float = 0.0
     frozen: bool = False
@@ -275,6 +276,7 @@ def build_router(
                 title=req.title,
                 parent_id=parent_id,
                 description=req.description,
+                is_project=req.is_project,
                 done=req.done,
                 importance=req.importance,
                 frozen=req.frozen,

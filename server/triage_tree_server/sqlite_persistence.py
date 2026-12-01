@@ -251,6 +251,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             "created_at": str(old.get("created_at") or now_iso),
             "title": str(old.get("title") or ""),
             "description": str(old.get("description") or ""),
+            "is_project": bool(old.get("is_project", True)),
             "done": bool(old.get("done", False)),
             "importance": max(0.0, min(10.0, round(_parse_float(old.get("importance", 0.0), 0.0), 1))),
             "frozen": bool(old.get("frozen", False)),
@@ -269,6 +270,24 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         )
     if proj_rows:
         log.info("Migrated %d Project rows to Folder in %s", len(proj_rows), db_path)
+
+    # Backfill is_project on any existing Folder rows missing the field
+    folder_rows_check = conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Folder'"
+    ).fetchall()
+    backfilled_folders = 0
+    for ent_id, raw_json in folder_rows_check:
+        old = json.loads(raw_json)
+        if "is_project" in old:
+            continue
+        old["is_project"] = False
+        conn.execute(
+            "UPDATE entities SET data_json = ? WHERE id = ?",
+            (json.dumps(old, ensure_ascii=False), ent_id),
+        )
+        backfilled_folders += 1
+    if backfilled_folders:
+        log.info("Backfilled is_project on %d Folder rows in %s", backfilled_folders, db_path)
 
     # Track all existing entity IDs so we never overwrite an unrelated entity on T3Thread creation
     all_entity_ids: set[str] = set()
@@ -365,6 +384,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
                 "created_at": created_at,
                 "title": title,
                 "description": description,
+                "is_project": raw_kind == "project",
                 "done": done,
                 "importance": importance,
                 "frozen": frozen,
