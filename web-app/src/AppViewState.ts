@@ -15,6 +15,7 @@ import {
   KanbanCardData,
   KanbanColumn,
   KanbanColumnData,
+  parseLinkedTaskId,
 } from "./model/Kanban";
 import {
   Note,
@@ -37,6 +38,7 @@ import {
   computeDerivedNodeStates,
   computePeriodPhase,
   DerivedNodeState,
+  horizonCutoffIso,
   isFrozenRipenedTask,
   isFrozenTask,
   isPeriodicDueTask,
@@ -49,16 +51,37 @@ import {
   normalizePeriodSpec,
   PeriodPhaseInfo,
   PhaseScale,
+  PriorityHorizon,
   RollupNodeInput,
   TaskItem,
   TaskItemData,
+  todayIso,
   TREE_ROOT_ID,
 } from "./model/TaskItem";
 import { TreeNode } from "./model/TreeNode";
 import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
-import { loadUiState } from "./services/UiStatePersistence";
+import { loadUiState, type PrioritySkipEntry, type RightPaneMode } from "./services/UiStatePersistence";
 
+export type { RightPaneMode };
+export const PRIORITY_SKIP_PENALTY = 2.0;
 export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewState;
+
+export interface PriorityQueueEntry {
+  item: TaskItemViewState;
+  chain: string[];
+  hot: boolean;
+  inProgress: boolean;
+  ready: boolean;
+  periodicDue: boolean;
+  periodicUpcoming: boolean;
+  dueNow: boolean;
+  dueUpcoming: boolean;
+  dependantCount: number;
+  agents: AgentViewState[];
+  skipCount: number;
+  effectiveImportance: number;
+  treeOrder: number;
+}
 
 export interface VisibleTreeRow {
   item: TreeNodeViewState;
@@ -198,6 +221,9 @@ export class FolderViewState extends ProjectedViewState {
       frozenUntil: this._data.frozen_until ?? null,
     });
   }
+  get isHotSelf(): boolean {
+    return this._data.metadata?.hot === "true";
+  }
   get isPeriodicSelf(): boolean {
     return false;
   }
@@ -310,6 +336,9 @@ export class TaskItemViewState extends ProjectedViewState {
       status: this.status,
       frozenUntil: this._data.frozen_until,
     });
+  }
+  get isHotSelf(): boolean {
+    return this._data.metadata?.hot === "true";
   }
   get isPeriodicSelf(): boolean {
     return isPeriodicTask({ period: this._data.period });
@@ -498,6 +527,9 @@ export class NoteViewState extends ProjectedViewState {
     return "";
   }
   get isFrozenRipened(): boolean {
+    return false;
+  }
+  get isHotSelf(): boolean {
     return false;
   }
   get isPeriodicSelf(): boolean {
@@ -702,6 +734,9 @@ export class KanbanCardViewState extends ProjectedViewState {
   get notes(): string {
     return this._data.notes;
   }
+  get linkedTaskItemId(): string | null {
+    return parseLinkedTaskId(this._data.notes);
+  }
   get rank(): number {
     return this._data.rank;
   }
@@ -769,11 +804,13 @@ export class AppViewState {
   phaseScale: PhaseScale = "1m";
   kanbanCollapsed: boolean = false;
   kanbanHeight: number = 230;
-  bufferCollapsed: boolean = false;
+  sidePane: RightPaneMode = "buffer";
   bufferWidth: number = 340;
   selfName: string = "Me";
   collapsedIds: ObservableSet<string> = observable.set();
   hasPersistedCollapsedIds: boolean = false;
+  prioritySkips: ObservableMap<string, PrioritySkipEntry> = observable.map();
+  priorityHorizon: PriorityHorizon = "today";
 
   detailId: string | null = null;
 
@@ -795,13 +832,23 @@ export class AppViewState {
     if (v.phaseScale !== undefined) this.phaseScale = v.phaseScale;
     if (v.kanbanCollapsed !== undefined) this.kanbanCollapsed = v.kanbanCollapsed;
     if (v.kanbanHeight !== undefined) this.kanbanHeight = v.kanbanHeight;
-    if (v.bufferCollapsed !== undefined) this.bufferCollapsed = v.bufferCollapsed;
+    if (v.sidePane !== undefined) this.sidePane = v.sidePane;
+    else if (v.bufferCollapsed !== undefined) this.sidePane = v.bufferCollapsed ? null : "buffer";
     if (v.bufferWidth !== undefined) this.bufferWidth = v.bufferWidth;
     if (v.chatWidth !== undefined) this.chatWidth = v.chatWidth;
     if (v.selfName !== undefined) this.selfName = v.selfName;
     if (v.collapsedIds) {
       for (const id of v.collapsedIds) this.collapsedIds.add(id);
     }
+    if (v.prioritySkips) {
+      const today = todayIso();
+      for (const [id, entry] of Object.entries(v.prioritySkips)) {
+        if (entry.day === today && entry.count > 0) {
+          this.prioritySkips.set(id, entry);
+        }
+      }
+    }
+    if (v.priorityHorizon !== undefined) this.priorityHorizon = v.priorityHorizon;
     this.hasPersistedCollapsedIds = loaded.hasCollapsedIds;
 
     makeObservable(this, {
@@ -829,10 +876,15 @@ export class AppViewState {
       phaseScale: observable,
       kanbanCollapsed: observable,
       kanbanHeight: observable,
-      bufferCollapsed: observable,
+      sidePane: observable,
       bufferWidth: observable,
+      bufferCollapsed: computed,
+      priorityCollapsed: computed,
+      sidePaneCollapsed: computed,
       selfName: observable,
       collapsedIds: observable,
+      prioritySkips: observable,
+      priorityHorizon: observable,
       detailId: observable,
       linkingDep: observable,
       hoveredDepId: observable,
@@ -849,6 +901,9 @@ export class AppViewState {
       derivedNodeStates: computed,
       dependantsById: computed,
       visibleTreeRows: computed,
+      priorityQueueItems: computed,
+      activePrioritySkipCount: computed,
+      kanbanLinkedTaskIds: computed,
       archivableSettledItems: computed,
       archivedTreeRows: computed,
       bufferItems: computed,
@@ -864,6 +919,18 @@ export class AppViewState {
       kanbanColumns: computed,
       kanbanCardsByColumnId: computed,
     });
+  }
+
+  get bufferCollapsed(): boolean {
+    return this.sidePane !== "buffer";
+  }
+
+  get priorityCollapsed(): boolean {
+    return this.sidePane !== "priority";
+  }
+
+  get sidePaneCollapsed(): boolean {
+    return this.sidePane === null;
   }
 
   getTreeNode(id: string): TreeNodeViewState | undefined {
@@ -1282,6 +1349,145 @@ export class AppViewState {
 
     walk(TREE_ROOT_ID, 0, false, false);
     return rows;
+  }
+
+  get kanbanLinkedTaskIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const card of this.kanbanCardsById.values()) {
+      const taskId = card.linkedTaskItemId;
+      if (taskId) ids.add(taskId);
+    }
+    return ids;
+  }
+
+  getPrioritySkipCount(itemId: string): number {
+    const entry = this.prioritySkips.get(itemId);
+    if (!entry || entry.day !== todayIso()) return 0;
+    return entry.count;
+  }
+
+  get activePrioritySkipCount(): number {
+    const today = todayIso();
+    let count = 0;
+    for (const entry of this.prioritySkips.values()) {
+      if (entry.day === today && entry.count > 0) count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Active, actionable issues from the tree ordered by:
+   * hot (🔥 first) -> effective importance (importance - skips * 2.0, desc)
+   * -> status/urgency tier (in-progress > ready > due now > upcoming in horizon > open)
+   * -> earliest due/tick date -> unblocks count (desc) -> tree order.
+   */
+  get priorityQueueItems(): PriorityQueueEntry[] {
+    const byParent = this.childrenByParentId;
+    const derivedMap = this.derivedNodeStates;
+    const dependants = this.dependantsById;
+    const kanbanTaskIds = this.kanbanLinkedTaskIds;
+    const today = todayIso();
+    const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
+    const entries: PriorityQueueEntry[] = [];
+    const visited = new Set<string>();
+    let order = 0;
+
+    const walk = (
+      parentId: string,
+      chain: string[],
+      ancFrozen: boolean,
+      ancPrivate: boolean
+    ) => {
+      const children = byParent.get(parentId) || [];
+      for (const node of children) {
+        if (visited.has(node.id)) continue;
+        visited.add(node.id);
+        if (node.isArchivedSelf) continue;
+        const effPrivate = ancPrivate || node.isPrivateSelf;
+        if (this.hidePrivate && effPrivate) continue;
+
+        const derived = derivedMap.get(node.id);
+        const closed = node.isDone || node.isRejected;
+        const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
+
+        if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
+          const periodicDue = node.isPeriodicSelf && (!node.nextDue || node.nextDue <= today);
+          const periodicUpcoming =
+            node.isPeriodicSelf &&
+            !periodicDue &&
+            Boolean(node.nextDue && node.nextDue <= horizonCutoff);
+          const periodicSleeping = node.isPeriodicSelf && !periodicDue && !periodicUpcoming;
+
+          const dueDateStr = !node.isPeriodicSelf ? node.frozenUntil : "";
+          const dueNow = Boolean(dueDateStr && dueDateStr <= today);
+          const dueUpcoming = Boolean(dueDateStr && !dueNow && dueDateStr <= horizonCutoff);
+
+          const openBlockers = node.dependsOnIds.filter((depId) => {
+            const dep = this.getDepNode(depId);
+            return Boolean(dep && !this.isEffectivelyDone(depId));
+          });
+          if (!periodicSleeping && openBlockers.length === 0) {
+            const skipCount = this.getPrioritySkipCount(node.id);
+            const effectiveImportance =
+              Math.round((node.importance - skipCount * PRIORITY_SKIP_PENALTY) * 10) / 10;
+            entries.push({
+              item: node,
+              chain,
+              hot: node.isHotSelf,
+              inProgress: node.isInProgressExplicit,
+              ready: node.isReady,
+              periodicDue,
+              periodicUpcoming,
+              dueNow,
+              dueUpcoming,
+              dependantCount: (dependants.get(node.id) || []).length,
+              agents: this.getAgentsForNode(node.id),
+              skipCount,
+              effectiveImportance,
+              treeOrder: order++,
+            });
+          }
+        }
+
+        const nextChain = node.title ? [...chain, node.title] : chain;
+        const nextAncFrozen = ancFrozen || node.isFrozenSelf;
+        walk(node.id, nextChain, nextAncFrozen, effPrivate);
+      }
+    };
+
+    walk(TREE_ROOT_ID, [], false, false);
+
+    const statusTier = (e: PriorityQueueEntry): number => {
+      if (e.inProgress) return 4;
+      if (e.ready) return 3;
+      if (e.periodicDue || e.dueNow) return 2;
+      if (e.periodicUpcoming || e.dueUpcoming) return 1;
+      return 0;
+    };
+
+    const dueDate = (e: PriorityQueueEntry): string => {
+      if ((e.periodicDue || e.periodicUpcoming) && e.item.nextDue) return e.item.nextDue;
+      if ((e.dueNow || e.dueUpcoming) && e.item.frozenUntil) return e.item.frozenUntil;
+      return "";
+    };
+
+    entries.sort((a, b) => {
+      if (a.hot !== b.hot) return a.hot ? -1 : 1;
+      if (b.effectiveImportance !== a.effectiveImportance) {
+        return b.effectiveImportance - a.effectiveImportance;
+      }
+      const tierDiff = statusTier(b) - statusTier(a);
+      if (tierDiff !== 0) return tierDiff;
+      const aDue = dueDate(a);
+      const bDue = dueDate(b);
+      if (aDue && bDue && aDue !== bDue) return aDue.localeCompare(bDue);
+      if (b.dependantCount !== a.dependantCount) {
+        return b.dependantCount - a.dependantCount;
+      }
+      return a.treeOrder - b.treeOrder;
+    });
+
+    return entries;
   }
 
   /**

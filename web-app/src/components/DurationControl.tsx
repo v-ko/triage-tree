@@ -7,7 +7,7 @@ import {
 } from "../model/TaskItem";
 
 interface DurationControlProps {
-  kind: "active" | "freeze";
+  kind: "active" | "due";
   label: string;
   enabled: boolean;
   until: string;
@@ -55,21 +55,27 @@ export const DurationControl: React.FC<DurationControlProps> = ({
       <span className="detail-label">{label}</span>
       <div className={kind === "active" ? "detail-active-row" : "detail-freeze-row"}>
         <div className="detail-freeze-top">
-          <label>
-            <input
-              type="checkbox"
-              checked={displayEnabled}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                if (checked) {
-                  onCommit(true, until || (allowIndefinite ? "" : addDaysIso(14)));
-                } else {
-                  onCommit(false, "");
-                }
-              }}
-            />{" "}
-            {kind === "freeze" ? "❄ Frozen" : "Active"}
-          </label>
+          {kind === "due" ? (
+            <span className="detail-due-status">
+              {displayDate ? `Due ${displayDate}` : "None"}
+            </span>
+          ) : (
+            <label>
+              <input
+                type="checkbox"
+                checked={displayEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  if (checked) {
+                    onCommit(true, until || (allowIndefinite ? "" : addDaysIso(14)));
+                  } else {
+                    onCommit(false, "");
+                  }
+                }}
+              />{" "}
+              Active
+            </label>
+          )}
           <div className="spacer" />
           <input
             className="detail-freeze-date"

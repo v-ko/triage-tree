@@ -1,10 +1,22 @@
 import { reaction } from "mobx";
 import type { AppViewState } from "../AppViewState";
-import { PHASE_SCALE_OPTIONS, PhaseScale } from "../model/TaskItem";
+import {
+  PHASE_SCALE_OPTIONS,
+  PhaseScale,
+  PRIORITY_HORIZON_OPTIONS,
+  PriorityHorizon,
+} from "../model/TaskItem";
 
 const STORAGE_KEY = "triage-tree:ui-state:v1";
 const LEGACY_HIDE_PRIVATE_KEY = "triage-tree:hidePrivate";
 const LEGACY_PHASE_SCALE_KEY = "triage-tree:phaseScale";
+
+export type RightPaneMode = "buffer" | "priority" | null;
+
+export interface PrioritySkipEntry {
+  count: number;
+  day: string;
+}
 
 export interface PersistedUiState {
   hidePrivate: boolean;
@@ -12,11 +24,14 @@ export interface PersistedUiState {
   phaseScale: PhaseScale;
   kanbanCollapsed: boolean;
   kanbanHeight: number;
+  sidePane: RightPaneMode;
   bufferCollapsed: boolean;
   bufferWidth: number;
   chatWidth: number;
   selfName: string;
   collapsedIds: string[];
+  prioritySkips: Record<string, PrioritySkipEntry>;
+  priorityHorizon: PriorityHorizon;
 }
 
 export interface LoadedUiState {
@@ -32,6 +47,13 @@ function clampNumber(val: unknown, min: number, max: number): number | undefined
 function parsePhaseScale(val: unknown): PhaseScale | undefined {
   if (typeof val === "string" && PHASE_SCALE_OPTIONS.some((o) => o.value === val)) {
     return val as PhaseScale;
+  }
+  return undefined;
+}
+
+function parsePriorityHorizon(val: unknown): PriorityHorizon | undefined {
+  if (typeof val === "string" && PRIORITY_HORIZON_OPTIONS.some((o) => o.value === val)) {
+    return val as PriorityHorizon;
   }
   return undefined;
 }
@@ -55,6 +77,11 @@ export function loadUiState(): LoadedUiState {
       if (typeof parsed.kanbanCollapsed === "boolean") values.kanbanCollapsed = parsed.kanbanCollapsed;
       const kh = clampNumber(parsed.kanbanHeight, 120, 900);
       if (kh !== undefined) values.kanbanHeight = kh;
+      if (parsed.sidePane === "buffer" || parsed.sidePane === "priority" || parsed.sidePane === null) {
+        values.sidePane = parsed.sidePane;
+      } else if (typeof parsed.bufferCollapsed === "boolean") {
+        values.sidePane = parsed.bufferCollapsed ? null : "buffer";
+      }
       if (typeof parsed.bufferCollapsed === "boolean") values.bufferCollapsed = parsed.bufferCollapsed;
       const bw = clampNumber(parsed.bufferWidth, 240, 1000);
       if (bw !== undefined) values.bufferWidth = bw;
@@ -67,6 +94,26 @@ export function loadUiState(): LoadedUiState {
         values.collapsedIds = parsed.collapsedIds.filter((x): x is string => typeof x === "string");
         hasCollapsedIds = true;
       }
+      if (parsed.prioritySkips && typeof parsed.prioritySkips === "object") {
+        const skips: Record<string, PrioritySkipEntry> = {};
+        for (const [k, rawEntry] of Object.entries(parsed.prioritySkips as Record<string, unknown>)) {
+          if (
+            rawEntry &&
+            typeof rawEntry === "object" &&
+            typeof (rawEntry as PrioritySkipEntry).count === "number" &&
+            (rawEntry as PrioritySkipEntry).count > 0 &&
+            typeof (rawEntry as PrioritySkipEntry).day === "string"
+          ) {
+            skips[k] = {
+              count: Math.round((rawEntry as PrioritySkipEntry).count),
+              day: (rawEntry as PrioritySkipEntry).day,
+            };
+          }
+        }
+        values.prioritySkips = skips;
+      }
+      const horizon = parsePriorityHorizon(parsed.priorityHorizon);
+      if (horizon) values.priorityHorizon = horizon;
       return { values, hasCollapsedIds };
     }
 
@@ -93,11 +140,14 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     phaseScale: state.phaseScale,
     kanbanCollapsed: state.kanbanCollapsed,
     kanbanHeight: state.kanbanHeight,
+    sidePane: state.sidePane,
     bufferCollapsed: state.bufferCollapsed,
     bufferWidth: state.bufferWidth,
     chatWidth: state.chatWidth,
     selfName: state.selfName,
     collapsedIds: Array.from(state.collapsedIds).sort(),
+    prioritySkips: Object.fromEntries(state.prioritySkips.entries()),
+    priorityHorizon: state.priorityHorizon,
   };
 }
 

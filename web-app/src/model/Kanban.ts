@@ -2,6 +2,17 @@ import { Entity, EntityData, entityType } from "sivkit/model/Entity";
 import { createId } from "sivkit/util/base";
 
 export const KANBAN_ROOT_ID = "__kanban_root__";
+const LINKED_TASK_PREFIX = "task:";
+
+export function formatLinkedTaskNote(taskId: string): string {
+  return `${LINKED_TASK_PREFIX}${taskId}`;
+}
+
+export function parseLinkedTaskId(notes: string | null | undefined): string | null {
+  if (!notes || !notes.startsWith(LINKED_TASK_PREFIX)) return null;
+  const id = notes.slice(LINKED_TASK_PREFIX.length).trim();
+  return id || null;
+}
 
 export interface KanbanColumnData extends EntityData {
   id: string;

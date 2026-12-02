@@ -28,6 +28,7 @@ import {
   normalizePeriodSpec,
   parsePeriodDays,
   PhaseScale,
+  PriorityHorizon,
   RollupNodeInput,
   softmaxRescaleImportances,
   TaskItem,
@@ -47,6 +48,7 @@ export interface DetailDraft {
   done: boolean;
   importance: number;
   frozen: boolean;
+  hot: boolean;
   frozenUntil: string;
   period: string;
   periodDays: string;
@@ -591,7 +593,7 @@ class TreeActions {
   }
 
   @action
-  setFreezeState(state: AppViewState, id: string, frozen: boolean, until: string): void {
+  setFreezeState(state: AppViewState, id: string, frozen: boolean): void {
     const store = triage.storage.store;
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
@@ -599,45 +601,73 @@ class TreeActions {
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    const cleanUntil = until.trim();
-    if (frozen || cleanUntil) {
-      const nextSince =
-        cleanUntil && target.frozenUntil === cleanUntil && target.frozenSince
-          ? target.frozenSince
-          : cleanUntil
-            ? todayIso()
-            : null;
+    const nextMeta = { ...target.metadata };
+    if (frozen) {
+      delete nextMeta.hot;
       if (target instanceof Folder) {
         target.replace({
           frozen: true,
-          frozen_until: cleanUntil || null,
-          frozen_since: nextSince,
           done: false,
+          metadata: nextMeta,
         });
       } else {
         target.replace({
           frozen: true,
-          frozen_until: cleanUntil || null,
-          frozen_since: nextSince,
-          period: null,
-          period_days: null,
-          next_due: null,
-          last_done: null,
           status: "",
+          metadata: nextMeta,
         });
       }
     } else {
-      target.replace({
-        frozen: false,
-        frozen_until: null,
-        frozen_since: null,
-      });
+      target.replace({ frozen: false });
     }
     store.updateOne(target);
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);
     }
+  }
+
+  @action
+  setHotState(_state: AppViewState, id: string, hot: boolean): void {
+    const store = triage.storage.store;
+    const target = ensureIssueOrFolderInStore(store, id);
+    if (!target) return;
+
+    const nextMeta = { ...target.metadata };
+    if (hot) {
+      nextMeta.hot = "true";
+      target.replace({
+        frozen: false,
+        metadata: nextMeta,
+      });
+    } else {
+      delete nextMeta.hot;
+      target.replace({ metadata: nextMeta });
+    }
+    store.updateOne(target);
+  }
+
+  @action
+  setDueDate(_state: AppViewState, id: string, until: string): void {
+    const store = triage.storage.store;
+    const target = ensureIssueOrFolderInStore(store, id);
+    if (!target) return;
+
+    const cleanUntil = until.trim();
+    if (cleanUntil) {
+      const nextSince =
+        target.frozenUntil === cleanUntil && target.frozenSince ? target.frozenSince : todayIso();
+      target.replace({
+        frozen_until: cleanUntil,
+        frozen_since: nextSince,
+      });
+    } else {
+      target.replace({
+        frozen_until: null,
+        frozen_since: null,
+      });
+    }
+    store.updateOne(target);
   }
 
   @action
@@ -784,7 +814,16 @@ class TreeActions {
     const currentlyFrozen =
       (node instanceof TaskItem || node instanceof Folder) &&
       isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
-    this.setFreezeState(state, id, !currentlyFrozen, "");
+    this.setFreezeState(state, id, !currentlyFrozen);
+  }
+
+  @action
+  toggleHotItem(state: AppViewState, id: string): void {
+    const node = triage.storage.store.getNode(id);
+    if (!node) return;
+    const currentlyHot =
+      (node instanceof TaskItem || node instanceof Folder) && node.metadata?.hot === "true";
+    this.setHotState(state, id, !currentlyHot);
   }
 
   @action
@@ -807,6 +846,13 @@ class TreeActions {
   toggleFreezeSelected(state: AppViewState): void {
     for (const id of getTargetIdsForBulkAction(state, true)) {
       this.toggleFreezeItem(state, id);
+    }
+  }
+
+  @action
+  toggleHotSelected(state: AppViewState): void {
+    for (const id of getTargetIdsForBulkAction(state, true)) {
+      this.toggleHotItem(state, id);
     }
   }
 
@@ -989,18 +1035,20 @@ class TreeActions {
       if (ck && v !== undefined && v !== null) cleanMeta[ck] = String(v);
     }
 
+    const effFrozen = Boolean(draft.frozen);
+    const effHot = !effFrozen && Boolean(draft.hot);
+    if (effHot) cleanMeta.hot = "true";
+    else delete cleanMeta.hot;
+
     const cleanUntil = draft.frozenUntil.trim();
-    const effFrozen = Boolean(draft.frozen || cleanUntil);
     const existingFrozenUntil =
       existing instanceof TaskItem || existing instanceof Folder ? existing.frozenUntil : null;
     const existingFrozenSince =
       existing instanceof TaskItem || existing instanceof Folder ? existing.frozenSince : null;
-    const nextFrozenSince = effFrozen
-      ? cleanUntil && existingFrozenUntil === cleanUntil && existingFrozenSince
+    const nextDueSince = cleanUntil
+      ? existingFrozenUntil === cleanUntil && existingFrozenSince
         ? existingFrozenSince
-        : cleanUntil
-          ? todayIso()
-          : null
+        : todayIso()
       : null;
 
     const clampedImp = clampImportance(draft.importance);
@@ -1024,6 +1072,7 @@ class TreeActions {
     if (draft.kind === "folder" || draft.kind === "project") {
       const isProjectFlag = draft.kind === "project";
       const nextDone = Boolean(draft.done);
+      if (nextDone) delete cleanMeta.hot;
       const nextFolder = Folder.create({
         id: existing.id,
         parentId: existing.parentId,
@@ -1035,8 +1084,8 @@ class TreeActions {
         done: nextDone,
         importance: clampedImp,
         frozen: nextDone ? false : effFrozen,
-        frozenUntil: nextDone || !effFrozen ? null : cleanUntil || null,
-        frozenSince: nextDone || !effFrozen ? null : nextFrozenSince,
+        frozenUntil: cleanUntil || null,
+        frozenSince: nextDueSince,
         dependsOn: existingDeps,
         t3ProjectId: draft.t3ProjectId.trim() || null,
         isPrivate: draft.isPrivate,
@@ -1048,7 +1097,7 @@ class TreeActions {
     } else if (draft.kind === "issue") {
       const normPeriod = normalizePeriodSpec(draft.period);
       const isRejected = draft.status === "rejected";
-      const hasPeriod = Boolean(normPeriod) && !isRejected && !effFrozen;
+      const hasPeriod = Boolean(normPeriod) && !isRejected;
       const normDays =
         hasPeriod && normPeriod.endsWith("w")
           ? formatPeriodDays(parsePeriodDays(draft.periodDays))
@@ -1067,7 +1116,10 @@ class TreeActions {
         : hasPeriod && (draft.status === "done" || draft.status === "rejected")
           ? ""
           : draft.status;
-      const nextFrozen = !nextStatus && !hasPeriod && effFrozen;
+      const nextFrozen = !nextStatus && effFrozen;
+      if (nextStatus === "done" || nextStatus === "rejected") {
+        delete cleanMeta.hot;
+      }
 
       const nextTask = TaskItem.create(existing.parentId, draft.title, existing.rank, {
         id: existing.id,
@@ -1076,8 +1128,8 @@ class TreeActions {
         status: nextStatus,
         importance: clampedImp,
         frozen: nextFrozen,
-        frozen_until: nextFrozen ? cleanUntil || null : null,
-        frozen_since: nextFrozen ? nextFrozenSince : null,
+        frozen_until: cleanUntil || null,
+        frozen_since: nextDueSince,
         period: hasPeriod ? normPeriod : null,
         period_days: hasPeriod ? normDays || null : null,
         next_due: resolvedDue,
@@ -1450,11 +1502,15 @@ class TreeActions {
     const node = triage.storage.store.getNode(id);
     if (!node) return;
     if (cleanKey === "frozen") {
-      this.setFreezeState(state, id, value !== "false", "");
+      this.setFreezeState(state, id, value !== "false");
       return;
     }
-    if (cleanKey === "frozen-until") {
-      this.setFreezeState(state, id, true, value);
+    if (cleanKey === "hot") {
+      this.setHotState(state, id, value !== "false");
+      return;
+    }
+    if (cleanKey === "frozen-until" || cleanKey === "due") {
+      this.setDueDate(state, id, value);
       return;
     }
     if (cleanKey === "period") {
@@ -1724,7 +1780,61 @@ class TreeActions {
 
   @action
   toggleBufferCollapsed(state: AppViewState, force?: boolean): void {
-    state.bufferCollapsed = force !== undefined ? force : !state.bufferCollapsed;
+    if (force === true) {
+      if (state.sidePane === "buffer") state.sidePane = null;
+    } else if (force === false) {
+      state.sidePane = "buffer";
+    } else {
+      state.sidePane = state.sidePane === "buffer" ? null : "buffer";
+    }
+  }
+
+  @action
+  togglePriorityPane(state: AppViewState, force?: boolean): void {
+    if (force === true) {
+      state.sidePane = "priority";
+    } else if (force === false) {
+      if (state.sidePane === "priority") state.sidePane = null;
+    } else {
+      state.sidePane = state.sidePane === "priority" ? null : "priority";
+    }
+  }
+
+  @action
+  revealAndSelect(state: AppViewState, id: string, openDetail: boolean = false): void {
+    let cur = state.getTreeNode(id);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const parentId = cur.parentId;
+      if (!parentId || parentId === TREE_ROOT_ID || parentId === BUFFER_ROOT_ID) break;
+      state.collapsedIds.delete(parentId);
+      cur = state.getTreeNode(parentId);
+    }
+    this.selectSingle(state, id, openDetail);
+  }
+
+  @action
+  skipPriorityItem(state: AppViewState, id: string): void {
+    const today = todayIso();
+    const prev = state.prioritySkips.get(id);
+    const count = prev && prev.day === today ? prev.count + 1 : 1;
+    state.prioritySkips.set(id, { count, day: today });
+  }
+
+  @action
+  unskipPriorityItem(state: AppViewState, id: string): void {
+    state.prioritySkips.delete(id);
+  }
+
+  @action
+  clearPrioritySkips(state: AppViewState): void {
+    state.prioritySkips.clear();
+  }
+
+  @action
+  setPriorityHorizon(state: AppViewState, horizon: PriorityHorizon): void {
+    state.priorityHorizon = horizon;
   }
 
   @action

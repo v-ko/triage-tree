@@ -130,6 +130,14 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         Kanban
       </button>
       <button
+        className={`hdr-btn ${!state.priorityCollapsed ? "active" : ""}`}
+        type="button"
+        title="Toggle Priority queue"
+        onClick={() => treeActions.togglePriorityPane(state)}
+      >
+        Priority ({state.priorityQueueItems.length})
+      </button>
+      <button
         className={`hdr-btn ${!state.bufferCollapsed ? "active" : ""}`}
         type="button"
         title="Toggle Buffer panel"

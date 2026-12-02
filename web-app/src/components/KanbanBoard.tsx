@@ -2,12 +2,19 @@ import React, { useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
+import { treeActions } from "../actions/tree";
+import { DragPayload } from "./TreePane";
 
 type KanbanDrag =
   | { kind: "column"; colId: string }
   | { kind: "card"; cardId: string; fromColId: string };
 
-export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state }) => {
+interface KanbanBoardProps {
+  state: AppViewState;
+  dragRef: React.MutableRefObject<DragPayload | null>;
+}
+
+export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRef: externalDragRef }) => {
   const dragRef = useRef<KanbanDrag | null>(null);
   const [colDrop, setColDrop] = useState<{
     colId: string;
@@ -32,6 +39,13 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
 
   const columns = state.kanbanColumns;
   const cardsByCol = state.kanbanCardsByColumnId;
+
+  const getExternalTaskIds = (): string[] => {
+    const ext = externalDragRef.current;
+    if (!ext) return [];
+    if (ext.source !== "priority" && ext.source !== "tree") return [];
+    return ext.ids.filter((id) => state.itemsById.has(id));
+  };
 
   const clearDrag = () => {
     dragRef.current = null;
@@ -81,8 +95,9 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
               className={`kanban-col ${colDropCls} ${isCardDropCol ? "card-drop-col" : ""}`}
               onDragOver={(e) => {
                 const drag = dragRef.current;
-                if (!drag) return;
-                if (drag.kind === "column") {
+                const extIds = !drag ? getExternalTaskIds() : [];
+                if (!drag && extIds.length === 0) return;
+                if (drag && drag.kind === "column") {
                   if (drag.colId === col.id) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
@@ -95,7 +110,7 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
                       ? prev
                       : { colId: col.id, position: pos }
                   );
-                } else if (drag.kind === "card") {
+                } else {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
                   setColDrop(null);
@@ -106,14 +121,26 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
                   );
                 }
               }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setColDrop((prev) => (prev && prev.colId === col.id ? null : prev));
+                  setCardDrop((prev) => (prev && prev.colId === col.id ? null : prev));
+                }
+              }}
               onDrop={(e) => {
                 const drag = dragRef.current;
-                if (!drag) return;
+                const extIds = !drag ? getExternalTaskIds() : [];
+                if (!drag && extIds.length === 0) return;
                 e.preventDefault();
-                if (drag.kind === "column" && colDrop && colDrop.colId === col.id) {
+                if (drag && drag.kind === "column" && colDrop && colDrop.colId === col.id) {
                   kanbanActions.moveColumn(state, drag.colId, col.id, colDrop.position);
-                } else if (drag.kind === "card") {
+                } else if (drag && drag.kind === "card") {
                   kanbanActions.moveCard(state, drag.cardId, col.id, null, "after");
+                } else if (extIds.length > 0) {
+                  for (const taskId of extIds) {
+                    kanbanActions.addOrMoveTaskCard(state, taskId, col.id, null, "after");
+                  }
+                  externalDragRef.current = null;
                 }
                 clearDrag();
               }}
@@ -179,6 +206,10 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
               <div className="kanban-col-cards">
                 {cards.map((card) => {
                   const isEditingCard = editingCardId === card.id;
+                  const linkedTaskId = card.linkedTaskItemId;
+                  const linkedTask = linkedTaskId ? state.itemsById.get(linkedTaskId) : undefined;
+                  const displayTitle = linkedTask?.title || card.title;
+                  const isSelected = Boolean(linkedTaskId && state.selectedId === linkedTaskId);
                   const cDropCls =
                     cardDrop && cardDrop.cardId === card.id
                       ? `card-drop-${cardDrop.position}`
@@ -187,7 +218,7 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
                   return (
                     <div
                       key={card.id}
-                      className={`kanban-card ${cDropCls}`}
+                      className={`kanban-card ${cDropCls} ${linkedTaskId ? "linked" : ""} ${isSelected ? "selected" : ""}`}
                       draggable={!isEditingCard}
                       onDragStart={(e) => {
                         if (isEditingCard) {
@@ -206,7 +237,11 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
                       onDragEnd={clearDrag}
                       onDragOver={(e) => {
                         const drag = dragRef.current;
-                        if (!drag || drag.kind !== "card" || drag.cardId === card.id) return;
+                        const extIds = !drag ? getExternalTaskIds() : [];
+                        const canAcceptCard = Boolean(
+                          drag && drag.kind === "card" && drag.cardId !== card.id
+                        );
+                        if (!canAcceptCard && extIds.length === 0) return;
                         e.preventDefault();
                         e.stopPropagation();
                         e.dataTransfer.dropEffect = "move";
@@ -225,13 +260,23 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
                       }}
                       onDrop={(e) => {
                         const drag = dragRef.current;
-                        if (!drag || drag.kind !== "card") return;
-                        e.preventDefault();
-                        e.stopPropagation();
+                        const extIds = !drag ? getExternalTaskIds() : [];
                         const pos =
                           cardDrop && cardDrop.cardId === card.id ? cardDrop.position : "after";
-                        kanbanActions.moveCard(state, drag.cardId, col.id, card.id, pos);
-                        clearDrag();
+                        if (drag && drag.kind === "card") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          kanbanActions.moveCard(state, drag.cardId, col.id, card.id, pos);
+                          clearDrag();
+                        } else if (extIds.length > 0) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          for (const taskId of extIds) {
+                            kanbanActions.addOrMoveTaskCard(state, taskId, col.id, card.id, pos);
+                          }
+                          externalDragRef.current = null;
+                          clearDrag();
+                        }
                       }}
                     >
                       {isEditingCard ? (
@@ -255,18 +300,38 @@ export const KanbanBoard: React.FC<{ state: AppViewState }> = observer(({ state 
                       ) : (
                         <>
                           <span
-                            className="kanban-card-title"
+                            className={`kanban-card-title ${linkedTaskId ? "is-linked" : ""}`}
+                            title={
+                              linkedTaskId
+                                ? "Click to select in tree, double-click to inspect details"
+                                : "Click to rename"
+                            }
                             onClick={() => {
-                              setEditingCardId(card.id);
-                              setEditingCardTitle(card.title);
+                              if (linkedTaskId && linkedTask) {
+                                treeActions.revealAndSelect(state, linkedTaskId, Boolean(state.detailId));
+                                requestAnimationFrame(() => {
+                                  const el = document.querySelector<HTMLElement>(
+                                    `.tree-row[data-id="${CSS.escape(linkedTaskId)}"]`
+                                  );
+                                  el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                                });
+                              } else {
+                                setEditingCardId(card.id);
+                                setEditingCardTitle(card.title);
+                              }
+                            }}
+                            onDoubleClick={() => {
+                              if (linkedTaskId && linkedTask) {
+                                treeActions.revealAndSelect(state, linkedTaskId, true);
+                              }
                             }}
                           >
-                            {card.title}
+                            {displayTitle}
                           </span>
                           <button
                             type="button"
                             className="kanban-icon-del"
-                            title="Delete item"
+                            title={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
                             onClick={(e) => {
                               e.stopPropagation();
                               kanbanActions.deleteCard(state, card.id);

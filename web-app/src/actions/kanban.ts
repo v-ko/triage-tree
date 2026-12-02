@@ -1,7 +1,7 @@
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
-import { KanbanCard, KanbanColumn } from "../model/Kanban";
+import { formatLinkedTaskNote, KanbanCard, KanbanColumn, parseLinkedTaskId } from "../model/Kanban";
 import { TaskItem } from "../model/TaskItem";
 
 class KanbanActions {
@@ -119,6 +119,48 @@ class KanbanActions {
     const rank = TaskItem.getNewRankAt(others, insertIdx);
     card.replace({ parent_id: destColId, rank });
     store.updateOne(card);
+  }
+
+  @action
+  addOrMoveTaskCard(
+    state: AppViewState,
+    taskItemId: string,
+    destColId: string,
+    targetCardId: string | null = null,
+    position: "before" | "after" = "after"
+  ): void {
+    const store = triage.storage.store;
+    if (!store.getKanbanColumn(destColId)) return;
+    const node = store.getNode(taskItemId);
+    const title = (node && "title" in node ? node.title : "").trim() || "Untitled";
+
+    // If a card linked to this task already exists on Kanban, move it instead of duplicating
+    const existing = Array.from(state.kanbanCardsById.values()).find(
+      (c) => c.linkedTaskItemId === taskItemId
+    );
+    if (existing) {
+      this.moveCard(state, existing.id, destColId, targetCardId, position);
+      return;
+    }
+
+    const others = store.kanbanCardsOf(destColId);
+    let insertIdx = -1;
+    if (targetCardId) {
+      const pos = others.findIndex((c) => c.id === targetCardId);
+      if (pos >= 0) insertIdx = position === "before" ? pos : pos + 1;
+    }
+    const rank = TaskItem.getNewRankAt(others, insertIdx);
+    const notes = formatLinkedTaskNote(taskItemId);
+    // Double-check store in case projection hasn't seen it yet
+    const existingInStore = store
+      .kanbanColumns()
+      .flatMap((col) => store.kanbanCardsOf(col.id))
+      .find((c) => parseLinkedTaskId(c.notes) === taskItemId);
+    if (existingInStore) {
+      this.moveCard(state, existingInStore.id, destColId, targetCardId, position);
+      return;
+    }
+    store.insertOne(KanbanCard.create(destColId, title, rank, notes));
   }
 
   @action

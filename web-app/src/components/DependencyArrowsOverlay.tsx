@@ -53,7 +53,7 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
           `${r.item.id}:${r.depth}:${r.item.title}:${r.blockerCount}:${r.dependantCount}:${r.item.isDone}`
       )
       .join("|");
-    const layoutSignature = `${state.reviewMode}:${state.reviewId}:${state.hidePrivate}:${state.bufferCollapsed}:${state.bufferWidth}:${state.detailId}:${blockerIds.join(",")}:${dependantIds.join(",")}:${linking?.itemId ?? ""}:${linking?.mode ?? ""}:${hoveredDepId ?? ""}`;
+    const layoutSignature = `${state.reviewMode}:${state.reviewId}:${state.hidePrivate}:${state.sidePane}:${state.bufferWidth}:${state.detailId}:${blockerIds.join(",")}:${dependantIds.join(",")}:${linking?.itemId ?? ""}:${linking?.mode ?? ""}:${hoveredDepId ?? ""}`;
 
     useEffect(() => {
       const stage = stageRef.current;

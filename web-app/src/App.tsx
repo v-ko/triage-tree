@@ -11,6 +11,7 @@ import { KanbanBoard } from "./components/KanbanBoard";
 import { DragPayload, TreePane } from "./components/TreePane";
 import { ChatPane } from "./components/ChatPane";
 import { BufferPane } from "./components/BufferPane";
+import { PriorityPane } from "./components/PriorityPane";
 import { DetailPane } from "./components/DetailPane";
 import { LinkOverlay } from "./components/LinkOverlay";
 import type { OverlayLink, OverlayLinkKind } from "./services/LinkOverlayService";
@@ -29,7 +30,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         treeActions.setBufferWidth(state, Math.round(clamped));
         triage.linkOverlay.notifyLayoutChanged();
       } else if (resizingRef.current === "chat") {
-        const bufW = state.bufferCollapsed ? 0 : state.bufferWidth + 5;
+        const bufW = state.sidePaneCollapsed ? 0 : state.bufferWidth + 5;
         const raw = window.innerWidth - bufW - e.clientX;
         const clamped = Math.max(320, Math.min(window.innerWidth * 0.6, raw));
         noteActions.setChatWidth(state, Math.round(clamped));
@@ -179,6 +180,9 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
       } else if (e.key === "f" && current) {
         e.preventDefault();
         treeActions.toggleFreezeSelected(state);
+      } else if (e.key === "h" && current) {
+        e.preventDefault();
+        treeActions.toggleHotSelected(state);
       } else if (e.key === "p" && current) {
         e.preventDefault();
         treeActions.togglePrivateSelected(state);
@@ -278,7 +282,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
       <div ref={mainRef} className="main">
         <section className="tree-column">
           <TreeHeader state={state} />
-          <KanbanBoard state={state} />
+          <KanbanBoard state={state} dragRef={dragRef} />
           {!state.kanbanCollapsed && (
             <div
               className="h-resizer"
@@ -308,8 +312,8 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         )}
 
         <div
-          className={`resizer ${state.bufferCollapsed ? "collapsed" : ""}`}
-          title="Drag to resize buffer panel"
+          className={`resizer ${state.sidePaneCollapsed ? "collapsed" : ""}`}
+          title="Drag to resize side panel"
           onMouseDown={(e) => {
             e.preventDefault();
             resizingRef.current = "buffer";
@@ -317,6 +321,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         />
 
         <BufferPane state={state} dragRef={dragRef} />
+        <PriorityPane state={state} dragRef={dragRef} />
 
         <LinkOverlay
           service={triage.linkOverlay}

@@ -742,13 +742,19 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                 </button>
               </div>
               {item.description && <div className="buf-card-notes">{item.description}</div>}
-              {item.isFrozenSelf && (
+              {(item.isFrozenSelf || item.isHotSelf || frozenUntil) && (
                 <div className="buf-card-meta">
-                  <span
-                    className={`freeze-toggle active ${item.isFrozenRipened ? "ripened" : ""}`}
-                  >
-                    ❄ {frozenUntil || ""}
-                  </span>
+                  {item.isFrozenSelf && (
+                    <span className="freeze-toggle active">❄</span>
+                  )}
+                  {item.isHotSelf && (
+                    <span className="hot-toggle active">🔥</span>
+                  )}
+                  {frozenUntil && (
+                    <span className={`buf-due-badge ${item.isFrozenRipened ? "ripened" : ""}`}>
+                      Due {frozenUntil}
+                    </span>
+                  )}
                 </div>
               )}
             </div>

@@ -14,6 +14,7 @@ import { splitNoteTitleAndBody } from "../model/Note";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
+import { FlameIcon, SnowflakeIcon } from "./Icons";
 import { PeriodicControl } from "./PeriodicControl";
 
 function draftFromItem(item: TreeNodeViewState): DetailDraft {
@@ -31,6 +32,7 @@ function draftFromItem(item: TreeNodeViewState): DetailDraft {
     done: item.isDone,
     importance: item.importance,
     frozen: item.isFrozenSelf,
+    hot: item.isHotSelf,
     frozenUntil: item.frozenUntil,
     period: item.periodSpec,
     periodDays: item.periodDays,
@@ -61,6 +63,7 @@ function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
     a.done === b.done &&
     a.importance === b.importance &&
     a.frozen === b.frozen &&
+    a.hot === b.hot &&
     a.frozenUntil === b.frozenUntil &&
     a.period === b.period &&
     a.periodDays === b.periodDays &&
@@ -501,29 +504,62 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           />
         )}
 
+        <div>
+          <span className="detail-label">Temperature</span>
+          <div className="detail-temp-pair">
+            <button
+              type="button"
+              className={`detail-temp-btn cold ${activeDraft.frozen ? "active" : ""}`}
+              onClick={() =>
+                updateDraft((cur) => {
+                  const nextFrozen = !cur.frozen;
+                  return {
+                    ...cur,
+                    kind: nextFrozen && cur.kind === "note" ? "issue" : cur.kind,
+                    frozen: nextFrozen,
+                    hot: nextFrozen ? false : cur.hot,
+                    ...(nextFrozen ? { status: "", done: false } : {}),
+                  };
+                })
+              }
+            >
+              <SnowflakeIcon />
+              <span>Frozen</span>
+            </button>
+            <button
+              type="button"
+              className={`detail-temp-btn hot ${activeDraft.hot ? "active" : ""}`}
+              onClick={() =>
+                updateDraft((cur) => {
+                  const nextHot = !cur.hot;
+                  return {
+                    ...cur,
+                    kind: nextHot && cur.kind === "note" ? "issue" : cur.kind,
+                    hot: nextHot,
+                    frozen: nextHot ? false : cur.frozen,
+                  };
+                })
+              }
+            >
+              <FlameIcon />
+              <span>Hot</span>
+            </button>
+          </div>
+        </div>
+
         <DurationControl
-          kind="freeze"
-          label="Freeze"
-          enabled={activeDraft.frozen}
+          kind="due"
+          label="Due date"
+          enabled={Boolean(activeDraft.frozenUntil)}
           until={activeDraft.frozenUntil}
-          allowIndefinite={true}
+          allowIndefinite={false}
           onCommit={(enabled, until) =>
             updateDraft((cur) => {
-              const nextFrozen = Boolean(enabled || until.trim());
+              const nextUntil = enabled ? until.trim() : "";
               return {
                 ...cur,
-                kind: nextFrozen && cur.kind === "note" ? "issue" : cur.kind,
-                frozen: nextFrozen,
-                frozenUntil: nextFrozen ? until.trim() : "",
-                ...(nextFrozen
-                  ? {
-                      status: "",
-                      done: false,
-                      period: "",
-                      periodDays: "",
-                      nextDue: "",
-                    }
-                  : {}),
+                kind: nextUntil && cur.kind === "note" ? "issue" : cur.kind,
+                frozenUntil: nextUntil,
               };
             })
           }

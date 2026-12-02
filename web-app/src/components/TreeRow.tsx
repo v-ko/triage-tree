@@ -8,6 +8,7 @@ import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
   DoneIcon,
+  FlameIcon,
   InProgressIcon,
   ReadyIcon,
   RejectIcon,
@@ -90,7 +91,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const nodeAgents = state.getAgentsForNode(item.id);
     const primaryAgent: AgentViewState | null = !isFolder ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
-    const frozenUntil = item.frozenUntil;
 
     const allBlockers = state
       .getDependsOnIds(item.id)
@@ -196,9 +196,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           `row depth-${depth}`,
           isSel && !isReviewCurrent ? "selected" : "",
           isReviewCurrent ? "review-current" : "",
-          effFrozen && !item.isFrozenRipened && !item.isDone && !item.isRejected
-            ? "is-frozen"
-            : "",
+          effFrozen && !item.isDone && !item.isRejected ? "is-frozen" : "",
+          item.isHotSelf && !item.isDone && !item.isRejected ? "is-hot" : "",
           effSettled ? "is-settled" : "",
           effPrivate ? "is-private" : "",
           isBlocked ? "is-blocked" : "",
@@ -535,26 +534,38 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 </span>
               )}
 
-              <button
-                type="button"
-                className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""} ${
-                  item.isFrozenRipened ? "ripened" : ""
-                }`}
-                title={
-                  item.isFrozenSelf
-                    ? frozenUntil
-                      ? `Frozen until ${frozenUntil} (click to unfreeze)`
-                      : "Frozen / Backlog (click to unfreeze)"
-                    : "Freeze / Backlog"
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  treeActions.toggleFreezeItem(state, item.id);
-                }}
-              >
-                <SnowflakeIcon />
-                {item.isFrozenSelf && frozenUntil && <span>{frozenUntil}</span>}
-              </button>
+              <span className="temp-toggle-group">
+                <button
+                  type="button"
+                  className={`freeze-toggle ${item.isFrozenSelf ? "active" : ""}`}
+                  title={
+                    item.isFrozenSelf
+                      ? "Frozen / Cold (click to turn off)"
+                      : "Freeze / Cold"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.toggleFreezeItem(state, item.id);
+                  }}
+                >
+                  <SnowflakeIcon />
+                </button>
+                <button
+                  type="button"
+                  className={`hot-toggle ${item.isHotSelf ? "active" : ""}`}
+                  title={
+                    item.isHotSelf
+                      ? "Hot / Priority focus (click to turn off)"
+                      : "Mark Hot / Priority focus"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    treeActions.toggleHotItem(state, item.id);
+                  }}
+                >
+                  <FlameIcon />
+                </button>
+              </span>
 
               <button
                 type="button"

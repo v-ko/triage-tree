@@ -256,7 +256,7 @@ export function isClosedStatus(status: IssueStatus): boolean {
 }
 
 export function isFrozenTask(task: Pick<TaskFieldsInput, "frozen" | "frozenUntil">): boolean {
-  return Boolean(task.frozen || task.frozenUntil);
+  return Boolean(task.frozen);
 }
 
 export function isFrozenRipenedTask(
@@ -336,8 +336,7 @@ export function computeDerivedNodeStates(
     const ownReady = !ownClosed && !ownInProgress && node.status === "ready";
     const ownPeriodic =
       !ownClosed && isPeriodicTask(node) && !isPeriodicDueTask(node, today);
-    const ownFrozen =
-      !ownClosed && isFrozenTask(node) && !isFrozenRipenedTask(node, today);
+    const ownFrozen = !ownClosed && isFrozenTask(node);
 
     let result: DerivedNodeState = {
       done: ownDone,
@@ -493,9 +492,28 @@ export const PHASE_SCALE_OPTIONS: readonly { value: PhaseScale; label: string; d
   { value: "1y", label: "1y", days: 365 },
 ];
 
+export type PriorityHorizon = "today" | "3d" | "1w" | "2w" | "1m";
+
+export const PRIORITY_HORIZON_OPTIONS: readonly {
+  value: PriorityHorizon;
+  label: string;
+  days: number;
+}[] = [
+  { value: "today", label: "Today", days: 0 },
+  { value: "3d", label: "3d", days: 3 },
+  { value: "1w", label: "1w", days: 7 },
+  { value: "2w", label: "2w", days: 14 },
+  { value: "1m", label: "1m", days: 30 },
+];
+
+export function horizonCutoffIso(horizon: PriorityHorizon, today: string = todayIso()): string {
+  const days = PRIORITY_HORIZON_OPTIONS.find((o) => o.value === horizon)?.days ?? 0;
+  return days > 0 ? addDaysIso(days, today) : today;
+}
+
 export interface PeriodPhaseInfo {
-  kind: "periodic" | "frozen";
-  /** Fill fraction 0..1 for the cell; null for indefinite freeze. */
+  kind: "periodic" | "due";
+  /** Fill fraction 0..1 for the cell. */
   fill: number | null;
   overflow: boolean;
   ripened: boolean;
@@ -523,7 +541,7 @@ export function computePeriodPhase(
   const scaleDays = PHASE_SCALE_OPTIONS.find((o) => o.value === scale)?.days ?? null;
 
   const evalTimed = (
-    kind: "periodic" | "frozen",
+    kind: "periodic" | "due",
     until: string,
     sinceIso: string | null | undefined,
     ripened: boolean,
@@ -532,7 +550,7 @@ export function computePeriodPhase(
     const kindLabel =
       kind === "periodic"
         ? formatPeriodSummary(periodSpec, until, task.periodDays)
-        : "Frozen";
+        : "Due";
     const endMs = Date.parse(until + "T00:00:00Z");
     const todayMs = Date.parse(today + "T00:00:00Z");
     if (Number.isNaN(endMs) || Number.isNaN(todayMs)) {
@@ -611,18 +629,8 @@ export function computePeriodPhase(
     };
   }
 
-  if (isFrozenTask(task)) {
-    if (task.frozenUntil) {
-      return evalTimed("frozen", task.frozenUntil, task.frozenSince, isFrozenRipenedTask(task, today));
-    }
-    return {
-      kind: "frozen",
-      fill: null,
-      overflow: false,
-      ripened: false,
-      label: "∞",
-      tooltip: "Frozen indefinitely",
-    };
+  if (task.frozenUntil) {
+    return evalTimed("due", task.frozenUntil, task.frozenSince, isFrozenRipenedTask(task, today));
   }
 
   return null;
@@ -643,7 +651,7 @@ export function isReviewableNode(
   if (node.status === "ready" || node.status === "in-progress") return false;
   if (node.metadata?.["skip-review"] === "true") return false;
   if (isBlocked) return false;
-  if (effFrozen && !isFrozenRipenedTask(node, today)) return false;
+  if (effFrozen) return false;
   if (isPeriodicTask(node) && !isPeriodicDueTask(node, today)) return false;
   return true;
 }

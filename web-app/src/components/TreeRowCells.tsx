@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState, VisibleTreeRow } from "../AppViewState";
 import { treeActions } from "../actions/tree";
-import { computePeriodPhase, DURATION_STEPS, stepToDateIso } from "../model/TaskItem";
+import { DURATION_STEPS, stepToDateIso } from "../model/TaskItem";
 
 function pixelToImportance(el: HTMLElement, clientX: number): number {
   const rect = el.getBoundingClientRect();
@@ -37,27 +37,10 @@ export const PhaseCell: React.FC<{
   linking: boolean;
 }> = observer(({ state, row, linking }) => {
   const [dragStep, setDragStep] = useState<number | null>(null);
-  const { item, effFrozen, derivedFrozenUntil, derivedFrozenSince } = row;
+  const { item } = row;
   const closed = item.isDone || item.isRejected;
-  const canDragFreeze = !linking && !closed && !item.isPeriodicSelf;
-  const ownPhase = closed ? null : item.getPeriodPhase(state.phaseScale);
-  const phase =
-    ownPhase ??
-    (!closed && effFrozen && derivedFrozenUntil !== undefined
-      ? computePeriodPhase(
-          {
-            status: "",
-            frozen: true,
-            frozenUntil: derivedFrozenUntil ?? null,
-            frozenSince: derivedFrozenSince ?? null,
-            period: null,
-            periodDays: null,
-            nextDue: null,
-            lastDone: null,
-          },
-          state.phaseScale
-        )
-      : null);
+  const canDragDue = !linking && !closed && !item.isPeriodicSelf;
+  const phase = closed ? null : item.getPeriodPhase(state.phaseScale);
 
   const isDragging = dragStep !== null;
   const maxIdx = DURATION_STEPS.length - 1;
@@ -73,7 +56,7 @@ export const PhaseCell: React.FC<{
           ? Math.max(4, Math.round(phase.fill * 100))
           : 0;
 
-  const displayKind = isDragging ? (dragStep > 0 ? "frozen" : null) : (phase?.kind ?? null);
+  const displayKind = isDragging ? (dragStep > 0 ? "due" : null) : (phase?.kind ?? null);
   const displayLabel = isDragging
     ? formatFreezeStepShort(dragStep)
     : (phase?.label ?? "");
@@ -81,19 +64,19 @@ export const PhaseCell: React.FC<{
 
   const tooltip = isDragging
     ? dragStep > 0
-      ? `Freeze for ${DURATION_STEPS[dragStep].label} (until ${stepToDateIso(dragStep)})`
-      : "Release to unfreeze"
-    : canDragFreeze
+      ? `Due in ${DURATION_STEPS[dragStep].label} (${stepToDateIso(dragStep)})`
+      : "Release to clear due date"
+    : canDragDue
       ? phase
-        ? `${phase.tooltip} (click or drag to set freeze; left edge clears)`
-        : "Click or drag to freeze (1d – 1y; left edge clears)"
-      : (phase?.tooltip ?? "No active or frozen period");
+        ? `${phase.tooltip} (click or drag to set due date; left edge clears)`
+        : "Click or drag to set due date (1d – 1y; left edge clears)"
+      : (phase?.tooltip ?? "No due date or periodic schedule");
 
   return (
     <div
       className={[
         "row-phase-col",
-        canDragFreeze ? "draggable-freeze" : "",
+        canDragDue ? "draggable-freeze" : "",
         isDragging ? "dragging" : "",
         displayKind ? `has-phase ${displayKind}` : "",
         !isDragging && phase?.ripened ? "ripened" : "",
@@ -105,10 +88,10 @@ export const PhaseCell: React.FC<{
       title={tooltip}
       onClick={(e) => {
         e.stopPropagation();
-        if (!canDragFreeze && !linking) treeActions.selectSingle(state, item.id, true);
+        if (!canDragDue && !linking) treeActions.selectSingle(state, item.id, true);
       }}
       onPointerDown={(e) => {
-        if (!canDragFreeze || e.button !== 0) return;
+        if (!canDragDue || e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -122,7 +105,7 @@ export const PhaseCell: React.FC<{
         if (dragStep === null) return;
         const step = pixelToFreezeStep(e.currentTarget, e.clientX);
         setDragStep(null);
-        treeActions.setFreezeState(state, item.id, step > 0, stepToDateIso(step));
+        treeActions.setDueDate(state, item.id, step > 0 ? stepToDateIso(step) : "");
       }}
       onPointerCancel={() => {
         if (dragStep !== null) setDragStep(null);

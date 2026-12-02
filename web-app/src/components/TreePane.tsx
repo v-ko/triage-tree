@@ -18,7 +18,7 @@ import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 
 export interface DragPayload {
-  source: "tree" | "buffer" | "note" | "buffer-note" | "agent" | "human";
+  source: "tree" | "buffer" | "note" | "buffer-note" | "agent" | "human" | "priority";
   ids: string[];
   sourceParentId?: string;
   uri?: string;
@@ -291,11 +291,11 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         <div className="tree-col-hdr-gutter" />
         <div className="tree-col-hdr-main">Item</div>
         <div className="tree-col-hdr-phase">
-          <span>Phase</span>
+          <span>Due</span>
           <select
             className="col-scale-select"
-            aria-label="Phase scale"
-            title="Phase bar scale"
+            aria-label="Due / Phase scale"
+            title="Due & periodic bar scale"
             value={state.phaseScale}
             onChange={(e) => treeActions.setPhaseScale(state, e.target.value as PhaseScale)}
           >

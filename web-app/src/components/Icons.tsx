@@ -20,6 +20,20 @@ export const SnowflakeIcon: React.FC = () => (
   </svg>
 );
 
+export const FlameIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M12 2.5c1.5 3 4.8 5.2 4.8 9.2a4.8 4.8 0 0 1-9.6 0c0-1.6.6-3 1.4-4.2.2 1.2 1 2 1.9 2.3-.4-2.4.3-5.1 1.5-7.3z" />
+    <path d="M12 21.5a6.5 6.5 0 0 0 6.5-6.5c0-4.2-3.1-7-5-10.3-.9 1.6-1.4 3.4-1.2 5.1-1.3-.4-2.3-1.4-2.6-2.9-1.4 1.8-2.2 4-2.2 6.6 0 4.4 2.1 8 4.5 8z" opacity="0.35" />
+  </svg>
+);
+
 export const PeriodicIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"

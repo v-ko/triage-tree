@@ -22,9 +22,9 @@
 }
 
 .kanban-col {
-  width: 224px;
-  min-width: 224px;
-  max-width: 224px;
+  width: 300px;
+  min-width: 300px;
+  max-width: 300px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -93,6 +93,8 @@
 }
 .kanban-card:hover { border-color: #c8cfd8; background: #ffffff; }
 .kanban-card:active { cursor: grabbing; }
+.kanban-card.linked { border-left: 2.5px solid #6b96d6; }
+.kanban-card.selected { border-color: var(--drop); background: #f4f8ff; }
 .kanban-card.card-drop-before { box-shadow: 0 -2px 0 var(--drop); }
 .kanban-card.card-drop-after { box-shadow: 0 2px 0 var(--drop); }
 .kanban-card-title {
@@ -101,6 +103,7 @@
   word-break: break-word;
   cursor: text;
 }
+.kanban-card-title.is-linked { cursor: pointer; }
 
 .kanban-icon-del {
   border: none;
