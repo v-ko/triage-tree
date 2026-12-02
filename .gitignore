@@ -18,3 +18,4 @@ build/
 *.db
 *.db-wal
 *.db-shm
+work-log.md
