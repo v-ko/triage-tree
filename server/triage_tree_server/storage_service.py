@@ -31,6 +31,7 @@ from triage_tree_server.model import (
     TaskItem,
     TreeNode,
 )
+from triage_tree_server.model.periodic import compute_period_rollover
 from triage_tree_server.settings_file_adapter import SettingsFileAdapter
 from triage_tree_server.sqlite_persistence import SqlitePersistence
 from triage_tree_server.t3_uri import normalize_resource_uri, parse_t3_thread_uri
@@ -50,6 +51,20 @@ def _clean_str_metadata(raw: dict[str, Any] | None) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
     return {str(k): str(v) for k, v in raw.items() if v is not None}
+
+
+def _clean_period_history(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        due = str(entry.get("due") or "").strip()
+        completed_at = str(entry.get("completed_at") or "").strip()
+        if due or completed_at:
+            out.append({"due": due or completed_at, "completed_at": completed_at or due})
+    return out
 
 
 def _node_display_title(node: TreeNode) -> str:
@@ -104,9 +119,35 @@ class StorageService:
         self.persistence.open()
         loaded = self.persistence.load_into_store()
         log.info("Loaded %d entities from %s", loaded, self.data_dir / "triage_tree.db")
+        rolled = self.rollover_periodic_items()
+        if rolled:
+            log.info("Rolled over %d periodic item(s) into their next cycle", rolled)
         self.config_store.bind_to_current_thread()
         self.settings_adapter.load_into_store()
         self.config_store.add_on_changes_callback(self.settings_adapter.on_changes)
+
+    def rollover_periodic_items(self, today: str | None = None) -> int:
+        """Advance completed periodic TaskItems whose next cycle has started, logging history."""
+        changes: list[Change] = []
+        for entity in self.store.find(type=TaskItem):
+            if not isinstance(entity, TaskItem):
+                continue
+            updates = compute_period_rollover(
+                status=entity.status,
+                period=entity.period,
+                period_days=entity.period_days,
+                next_due=entity.next_due,
+                last_done=entity.last_done,
+                period_history=entity.period_history,
+                archived_at=entity.archived_at,
+                today=today,
+            )
+            if not updates:
+                continue
+            changes.append(Change.update(entity, attrs.evolve(entity, **updates)))
+        if changes:
+            self.store.apply_delta(Delta.from_changes(changes))
+        return len(changes)
 
     def stop(self) -> None:
         self.config_store.remove_on_changes_callback(self.settings_adapter.on_changes)
@@ -447,6 +488,7 @@ class StorageService:
         period_days: str | None = None,
         next_due: str | None = None,
         last_done: str | None = None,
+        period_history: list[dict[str, Any]] | None = None,
         depends_on: list[str] | None = None,
         human_assignee: str | None = None,
         last_assignee_name: str | None = None,
@@ -471,6 +513,7 @@ class StorageService:
             "period_days": period_days,
             "next_due": next_due,
             "last_done": last_done,
+            "period_history": _clean_period_history(period_history),
             "depends_on": list(depends_on) if depends_on else [],
             "human_assignee": human_assignee,
             "last_assignee_name": last_assignee_name,
@@ -664,6 +707,10 @@ class StorageService:
                         out["frozen_until"] = node.frozen_until
                 if node.period:
                     out["period"] = node.period
+                    if node.next_due:
+                        out["next_due"] = node.next_due
+                    if node.period_history:
+                        out["period_history"] = list(node.period_history)
                 if node.depends_on:
                     out["depends_on"] = list(node.depends_on)
                 if node.human_assignee:
@@ -874,6 +921,7 @@ class StorageService:
                         "period_days": spec.get("period_days"),
                         "next_due": spec.get("next_due"),
                         "last_done": spec.get("last_done"),
+                        "period_history": _clean_period_history(spec.get("period_history")),
                         "depends_on": list(spec.get("depends_on") or []),
                         "human_assignee": spec.get("human_assignee"),
                         "private": bool(spec.get("private", False)),
@@ -1149,6 +1197,8 @@ class StorageService:
                         updates["private"] = bool(spec["private"])
                     if "depends_on" in spec and spec["depends_on"] is not None:
                         updates["depends_on"] = list(spec["depends_on"])
+                    if "period_history" in spec and spec["period_history"] is not None:
+                        updates["period_history"] = _clean_period_history(spec["period_history"])
                     if "metadata" in spec and spec["metadata"] is not None:
                         if not isinstance(spec["metadata"], dict):
                             raise ValueError("metadata must be an object")
@@ -1837,6 +1887,7 @@ class StorageService:
                         "period_days": period_days,
                         "next_due": next_due,
                         "last_done": last_done,
+                        "period_history": _clean_period_history(raw.get("period_history")),
                         "depends_on": depends_on,
                         "human_assignee": human_assignee,
                         "private": private,

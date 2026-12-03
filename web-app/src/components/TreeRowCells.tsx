@@ -40,7 +40,8 @@ export const PhaseCell: React.FC<{
   const { item } = row;
   const closed = item.isDone || item.isRejected;
   const canDragDue = !linking && !closed && !item.isPeriodicSelf;
-  const phase = closed ? null : item.getPeriodPhase(state.phaseScale);
+  const hidePhase = item.isRejected || (item.isDone && !item.isPeriodicSelf);
+  const phase = hidePhase ? null : item.getPeriodPhase(state.phaseScale);
 
   const isDragging = dragStep !== null;
   const maxIdx = DURATION_STEPS.length - 1;
@@ -64,13 +65,13 @@ export const PhaseCell: React.FC<{
 
   const tooltip = isDragging
     ? dragStep > 0
-      ? `Due in ${DURATION_STEPS[dragStep].label} (${stepToDateIso(dragStep)})`
-      : "Release to clear due date"
+      ? `Starts in ${DURATION_STEPS[dragStep].label} (${stepToDateIso(dragStep)})`
+      : "Release to clear start date"
     : canDragDue
       ? phase
-        ? `${phase.tooltip} (click or drag to set due date; left edge clears)`
-        : "Click or drag to set due date (1d – 1y; left edge clears)"
-      : (phase?.tooltip ?? "No due date or periodic schedule");
+        ? `${phase.tooltip} (click or drag to set start date; left edge clears)`
+        : "Click or drag to set start date (1d – 1y; left edge clears)"
+      : (phase?.tooltip ?? "No start date or periodic schedule");
 
   return (
     <div
@@ -88,7 +89,9 @@ export const PhaseCell: React.FC<{
       title={tooltip}
       onClick={(e) => {
         e.stopPropagation();
-        if (!canDragDue && !linking) treeActions.selectSingle(state, item.id, true);
+        if (!canDragDue && !linking) {
+          treeActions.selectSingle(state, item.id, Boolean(state.detailId));
+        }
       }}
       onPointerDown={(e) => {
         if (!canDragDue || e.button !== 0) return;

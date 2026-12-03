@@ -7,8 +7,10 @@ import {
   nextPeriodicDueDate,
   parsePeriodDays,
   parsePeriodSpec,
+  type PeriodHistoryEntry,
   type PeriodSpec,
   todayIso,
+  upcomingPeriodicDueDate,
   WEEKDAY_LABELS,
 } from "../model/TaskItem";
 
@@ -18,8 +20,10 @@ interface PeriodicControlProps {
   nextDue: string;
   lastDone: string;
   isDue: boolean;
+  isDone: boolean;
+  periodHistory: readonly PeriodHistoryEntry[];
   onCommit: (period: string, nextDue: string, periodDays: string) => void;
-  onCompleteOccurrence: () => void;
+  onToggleDone: () => void;
 }
 
 type PresetKey = "none" | "daily" | "weekly" | "biweekly" | "monthly" | "yearly" | "custom";
@@ -47,8 +51,10 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   nextDue,
   lastDone,
   isDue,
+  isDone,
+  periodHistory,
   onCommit,
-  onCompleteOccurrence,
+  onToggleDone,
 }) => {
   const anchor = nextDue && /^\d{4}-\d{2}-\d{2}$/.test(nextDue) ? nextDue : todayIso();
   const parsed = parsePeriodSpec(period);
@@ -222,7 +228,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
         {enabled && (
           <div className="gcal-phase-row">
             <label className="gcal-phase-label">
-              <span className="gcal-field-label">Next occurrence</span>
+              <span className="gcal-field-label">Current cycle start</span>
               <div className="gcal-phase-date-wrap">
                 <input
                   className="detail-freeze-date"
@@ -246,20 +252,51 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
 
             <button
               type="button"
-              className={`detail-chip ${isDue ? "active-green" : ""}`}
-              title="Complete current occurrence and advance to the next scheduled date"
-              onClick={onCompleteOccurrence}
+              className={`detail-chip ${isDone || isDue ? "active-green" : ""}`}
+              aria-pressed={isDone}
+              title={
+                isDone
+                  ? "Completed for this cycle — click to mark not done"
+                  : "Mark current cycle as done"
+              }
+              onClick={onToggleDone}
             >
-              ✓ Done this cycle
+              {isDone ? "✓ Done this cycle" : "Mark done"}
             </button>
           </div>
         )}
 
         {enabled && (
           <div className="gcal-repeat-summary">
-            <span>{formatPeriodSummary(period, nextDue, periodDays)}</span>
+            <span>
+              {formatPeriodSummary(period, nextDue, periodDays)}
+              {isDone && (
+                <>
+                  {" · next "}
+                  {formatShortHumanDate(
+                    upcomingPeriodicDueDate(period, nextDue, lastDone || todayIso(), periodDays)
+                  )}
+                </>
+              )}
+            </span>
             {lastDone && <span className="gcal-last-done">Last done {lastDone}</span>}
           </div>
+        )}
+
+        {enabled && periodHistory.length > 0 && (
+          <details className="gcal-history">
+            <summary className="gcal-history-summary">
+              Past cycles ({periodHistory.length})
+            </summary>
+            <div className="gcal-history-list">
+              {[...periodHistory].reverse().map((entry, idx) => (
+                <div key={`${entry.due}-${idx}`} className="gcal-history-row">
+                  <span className="gcal-history-due">Start {entry.due}</span>
+                  <span className="gcal-history-done">✓ {entry.completed_at}</span>
+                </div>
+              ))}
+            </div>
+          </details>
         )}
       </div>
     </div>

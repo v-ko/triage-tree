@@ -37,10 +37,16 @@ class TriageFacade {
     return this._appViewState;
   }
 
-  setAppViewState(viewState: AppViewState): void {
+  setAppViewState(
+    viewState: AppViewState,
+    opts: { persistUi?: boolean } = {}
+  ): void {
     this._disposeUiPersistence?.();
+    this._disposeUiPersistence = null;
     this._appViewState = viewState;
-    this._disposeUiPersistence = bindUiStatePersistence(viewState);
+    if (opts.persistUi !== false) {
+      this._disposeUiPersistence = bindUiStatePersistence(viewState);
+    }
   }
 
   async initialize(): Promise<void> {

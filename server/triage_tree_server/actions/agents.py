@@ -7,8 +7,8 @@ and write-behind persist to SQLite.
 Field ownership boundary on `T3Thread`:
   - T3-owned (synced here): `name`, `environment_id`, `t3_project_id`, `raw_status`,
     `display_state`, `settled`, `unread`, `archived`, `pinned`, `is_subagent`,
-    `is_running`, `context_used_tokens`, `context_max_tokens`, `snoozed_until`,
-    `pending_request`, `updated_at`.
+    `is_running`, `active_in_t3`, `context_used_tokens`, `context_max_tokens`,
+    `snoozed_until`, `pending_request`, `updated_at`.
   - TriageTree-owned (always preserved here): `parent_id`, `rank`,
     `pending_dispatch`, `metadata`, `created_at`.
 """
@@ -136,6 +136,7 @@ def _t3_owned_fields(
         "pinned": bool(state.get("pinned", False)),
         "is_subagent": bool(state.get("is_subagent", False)),
         "is_running": bool(state.get("is_running", False)),
+        "active_in_t3": bool(state.get("active_in_t3", False)),
         "context_used_tokens": ctx_used,
         "context_max_tokens": ctx_max,
         "snoozed_until": state.get("snoozed_until") or None,
@@ -166,6 +167,8 @@ def sync_t3_threads(
     environment_id: str | None = None,
     deleted_ids: set[str] | None = None,
     prune_missing: bool = False,
+    active_thread_id: str | None = None,
+    protected_ids: set[str] | frozenset[str] | None = None,
 ) -> int:
     """Reconcile a full T3 shell snapshot into `store` in one atomic Delta.
 
@@ -174,6 +177,7 @@ def sync_t3_threads(
     changes: list[Change] = []
     next_rank = _next_unplaced_rank(store)
     explicitly_deleted = deleted_ids or set()
+    protected = protected_ids or set()
 
     existing_threads: dict[str, T3Thread] = {
         e.id: e for e in store.find(type=T3Thread) if isinstance(e, T3Thread)
@@ -183,18 +187,30 @@ def sync_t3_threads(
     for tid, state in thread_states.items():
         if not tid:
             continue
+        effective_state = (
+            {**state, "active_in_t3": tid == active_thread_id}
+            if active_thread_id is not None or "active_in_t3" not in state
+            else state
+        )
         existing = existing_threads.get(tid)
         if existing is not None:
-            if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_unplaced(state):
+            if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_unplaced(effective_state):
                 changes.append(Change.delete(existing))
                 continue
-            updated = _evolve_t3_thread(existing, state, environment_id=environment_id)
+            updated = _evolve_t3_thread(existing, effective_state, environment_id=environment_id)
             change = Change.update(existing, updated)
             if not change.is_empty():
                 changes.append(change)
             continue
 
-        if _should_ignore_unplaced(state):
+        if tid in protected:
+            log.warning(
+                "Skipping T3Thread creation for %r: row failed to deserialize from persistence",
+                tid,
+            )
+            continue
+
+        if _should_ignore_unplaced(effective_state):
             continue
         other = store.find_one(id=tid)
         if other is not None:
@@ -205,7 +221,7 @@ def sync_t3_threads(
             )
             continue
 
-        fields = _t3_owned_fields(state, environment_id=environment_id)
+        fields = _t3_owned_fields(effective_state, environment_id=environment_id)
         created = T3Thread(
             id=tid,
             parent_id=UNPLACED_AGENTS_ROOT_ID,
@@ -228,10 +244,38 @@ def sync_t3_threads(
             changes.append(Change.delete(existing))
             continue
         if not same_env:
+            should_be_active = tid == active_thread_id
+            if existing.active_in_t3 != should_be_active:
+                changes.append(
+                    Change.update(existing, attrs.evolve(existing, active_in_t3=should_be_active))
+                )
             continue
         if prune_missing or existing.parent_id == UNPLACED_AGENTS_ROOT_ID:
             changes.append(Change.delete(existing))
+        else:
+            should_be_active = tid == active_thread_id
+            if existing.active_in_t3 != should_be_active:
+                changes.append(
+                    Change.update(existing, attrs.evolve(existing, active_in_t3=should_be_active))
+                )
 
+    if changes:
+        store.apply_delta(Delta.from_changes(changes))
+    return len(changes)
+
+
+@action("triage.set_active_t3_thread", issuer="service")
+def set_active_t3_thread(store: InMemoryStore, thread_id: str | None) -> int:
+    """Atomically mark at most one `T3Thread` as currently opened in T3 Code."""
+    target_id = (thread_id or "").strip() or None
+    changes: list[Change] = []
+    for existing in store.find(type=T3Thread):
+        if not isinstance(existing, T3Thread):
+            continue
+        should_be_active = target_id is not None and existing.id == target_id
+        if existing.active_in_t3 != should_be_active:
+            updated = attrs.evolve(existing, active_in_t3=should_be_active)
+            changes.append(Change.update(existing, updated))
     if changes:
         store.apply_delta(Delta.from_changes(changes))
     return len(changes)
@@ -276,6 +320,7 @@ def upsert_t3_thread(
     state: dict[str, Any],
     *,
     environment_id: str | None = None,
+    protected_ids: set[str] | frozenset[str] | None = None,
 ) -> T3Thread | None:
     """Apply a single T3 `thread.updated` event into `store`."""
     tid = str(state.get("thread_id") or "").strip()
@@ -301,6 +346,13 @@ def upsert_t3_thread(
             store.update_one(updated)
         return updated
 
+    if protected_ids and tid in protected_ids:
+        log.warning(
+            "Skipping T3Thread upsert for %r: row failed to deserialize from persistence",
+            tid,
+        )
+        return None
+
     if _should_ignore_unplaced(state):
         return None
 
@@ -316,8 +368,15 @@ def upsert_t3_thread(
 
 
 @action("triage.remove_t3_thread", issuer="service")
-def remove_t3_thread(store: InMemoryStore, thread_id: str) -> bool:
+def remove_t3_thread(
+    store: InMemoryStore,
+    thread_id: str,
+    *,
+    protected_ids: set[str] | frozenset[str] | None = None,
+) -> bool:
     """Remove a deleted T3 thread entity from `store`."""
+    if protected_ids and thread_id in protected_ids:
+        return False
     existing = store.find_one(id=thread_id)
     if not isinstance(existing, T3Thread):
         return False

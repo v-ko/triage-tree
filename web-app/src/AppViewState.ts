@@ -53,18 +53,28 @@ import {
   ItemKind,
   ItemMetadata,
   normalizePeriodSpec,
+  PeriodHistoryEntry,
   PeriodPhaseInfo,
   PhaseScale,
+  PRIORITY_HORIZON_OPTIONS,
   PriorityHorizon,
   RollupNodeInput,
   TaskItem,
   TaskItemData,
   todayIso,
   TREE_ROOT_ID,
+  upcomingPeriodicDueDate,
 } from "./model/TaskItem";
 import { TreeNode } from "./model/TreeNode";
 import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
 import { type ThreadOpenTarget } from "./model/UserSettings";
+import {
+  computePriorityScore,
+  computeReferencePeriodDays,
+  daysBetweenIso,
+  type PriorityFormulaId,
+  type PriorityScoreResult,
+} from "./model/priorityScore";
 import { loadUiState, type PrioritySkipEntry, type RightPaneMode } from "./services/UiStatePersistence";
 
 export type { RightPaneMode };
@@ -86,6 +96,8 @@ export interface PriorityQueueEntry {
   agents: AgentViewState[];
   skipCount: number;
   effectiveImportance: number;
+  startDate: string;
+  priority: PriorityScoreResult;
   treeOrder: number;
 }
 
@@ -109,6 +121,14 @@ export interface ArchivableSettledItem {
   item: TaskItemViewState | FolderViewState;
   chain: string[];
   nestedCount: number;
+}
+
+export interface ArchivableSettledAgent {
+  agent: AgentViewState;
+  chain: string[];
+  parentId: string;
+  ancestorIds: string[];
+  onIssue: boolean;
 }
 
 export interface ArchivedTreeRow {
@@ -248,8 +268,14 @@ export class FolderViewState extends ProjectedViewState {
   get nextDue(): string {
     return "";
   }
+  get effectiveNextDue(): string {
+    return "";
+  }
   get lastDone(): string {
     return "";
+  }
+  get periodHistory(): PeriodHistoryEntry[] {
+    return [];
   }
   get importance(): number {
     return clampImportance(this._data.importance ?? 0);
@@ -368,8 +394,22 @@ export class TaskItemViewState extends ProjectedViewState {
   get nextDue(): string {
     return this._data.next_due || "";
   }
+  get effectiveNextDue(): string {
+    if (this.isPeriodicSelf && this.isDone) {
+      return upcomingPeriodicDueDate(
+        this._data.period,
+        this._data.next_due,
+        this._data.last_done,
+        this._data.period_days
+      );
+    }
+    return this._data.next_due || "";
+  }
   get lastDone(): string {
     return this._data.last_done || "";
+  }
+  get periodHistory(): PeriodHistoryEntry[] {
+    return this._data.period_history || [];
   }
   get isDone(): boolean {
     return this.status === "done";
@@ -571,8 +611,14 @@ export class NoteViewState extends ProjectedViewState {
   get nextDue(): string {
     return "";
   }
+  get effectiveNextDue(): string {
+    return "";
+  }
   get lastDone(): string {
     return "";
+  }
+  get periodHistory(): PeriodHistoryEntry[] {
+    return [];
   }
   get importance(): number {
     return 0;
@@ -670,6 +716,9 @@ export class AgentViewState extends ProjectedViewState {
   }
   get isRunning(): boolean {
     return Boolean(this._t3?.is_running);
+  }
+  get activeInT3(): boolean {
+    return Boolean(this._t3?.active_in_t3);
   }
   get contextUsedTokens(): number | null {
     const v = this._t3?.context_used_tokens;
@@ -826,9 +875,9 @@ export class AppViewState {
 
   t3Connected: boolean = false;
   t3EnvironmentId: string | null = null;
+  t3ActiveThreadId: string | null = null;
   t3Catalog: T3Catalog = EMPTY_T3_CATALOG;
   activeChatThreadId: string | null = null;
-  chatWidth: number = 480;
 
   selectedId: string | null = null;
   selectedIds: Set<string> = new Set();
@@ -851,6 +900,8 @@ export class AppViewState {
   hasPersistedCollapsedIds: boolean = false;
   prioritySkips: ObservableMap<string, PrioritySkipEntry> = observable.map();
   priorityHorizon: PriorityHorizon = "today";
+  priorityFormula: PriorityFormulaId = "z";
+  priorityMinScore: number = 0;
 
   detailId: string | null = null;
 
@@ -875,7 +926,6 @@ export class AppViewState {
     if (v.sidePane !== undefined) this.sidePane = v.sidePane;
     else if (v.bufferCollapsed !== undefined) this.sidePane = v.bufferCollapsed ? null : "buffer";
     if (v.bufferWidth !== undefined) this.bufferWidth = v.bufferWidth;
-    if (v.chatWidth !== undefined) this.chatWidth = v.chatWidth;
     if (v.selfName !== undefined) this.selfName = v.selfName;
     if (v.collapsedIds) {
       for (const id of v.collapsedIds) this.collapsedIds.add(id);
@@ -889,6 +939,8 @@ export class AppViewState {
       }
     }
     if (v.priorityHorizon !== undefined) this.priorityHorizon = v.priorityHorizon;
+    if (v.priorityFormula !== undefined) this.priorityFormula = v.priorityFormula;
+    if (v.priorityMinScore !== undefined) this.priorityMinScore = v.priorityMinScore;
     this.hasPersistedCollapsedIds = loaded.hasCollapsedIds;
 
     makeObservable(this, {
@@ -904,9 +956,9 @@ export class AppViewState {
       kanbanCardsById: observable,
       t3Connected: observable,
       t3EnvironmentId: observable,
+      t3ActiveThreadId: observable,
       t3Catalog: observable.ref,
       activeChatThreadId: observable,
-      chatWidth: observable,
       selectedId: observable,
       selectedIds: observable,
       rangeAnchorId: observable,
@@ -927,6 +979,8 @@ export class AppViewState {
       collapsedIds: observable,
       prioritySkips: observable,
       priorityHorizon: observable,
+      priorityFormula: observable,
+      priorityMinScore: observable,
       detailId: observable,
       linkingDep: observable,
       hoveredDepId: observable,
@@ -943,10 +997,12 @@ export class AppViewState {
       derivedNodeStates: computed,
       dependantsById: computed,
       visibleTreeRows: computed,
+      priorityQueueAllItems: computed,
       priorityQueueItems: computed,
       activePrioritySkipCount: computed,
       kanbanLinkedTaskIds: computed,
       archivableSettledItems: computed,
+      archivableSettledAgents: computed,
       archivedTreeRows: computed,
       bufferItems: computed,
       bufferNotes: computed,
@@ -973,6 +1029,13 @@ export class AppViewState {
 
   get sidePaneCollapsed(): boolean {
     return this.sidePane === null;
+  }
+
+  isThreadOpenedInT3(threadId: string | null | undefined): boolean {
+    if (!threadId || !this.t3Connected) return false;
+    const ag = this.agentsById.get(threadId);
+    if (ag) return ag.activeInT3;
+    return this.t3ActiveThreadId === threadId;
   }
 
   getTreeNode(id: string): TreeNodeViewState | undefined {
@@ -1423,13 +1486,21 @@ export class AppViewState {
    * -> status/urgency tier (in-progress > ready > due now > upcoming in horizon > open)
    * -> earliest due/tick date -> unblocks count (desc) -> tree order.
    */
-  get priorityQueueItems(): PriorityQueueEntry[] {
+  /**
+   * Unfiltered active Priority Queue entries ranked by:
+   * Hot -> computed priority score (selected formula of start date, reference period, and effective importance)
+   * -> status tier -> earliest start date -> unblocks count (desc) -> tree order.
+   */
+  get priorityQueueAllItems(): PriorityQueueEntry[] {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
     const dependants = this.dependantsById;
     const kanbanTaskIds = this.kanbanLinkedTaskIds;
     const today = todayIso();
     const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
+    const horizonDays =
+      PRIORITY_HORIZON_OPTIONS.find((o) => o.value === this.priorityHorizon)?.days ?? 14;
+    const formulaId = this.priorityFormula;
     const entries: PriorityQueueEntry[] = [];
     const visited = new Set<string>();
     let order = 0;
@@ -1449,20 +1520,25 @@ export class AppViewState {
         if (this.hidePrivate && effPrivate) continue;
 
         const derived = derivedMap.get(node.id);
-        const closed = node.isDone || node.isRejected;
+        const periodicDone = node.isPeriodicSelf && node.isDone;
+        const closed = node.isRejected || (node.isDone && !periodicDone);
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
 
         if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
-          const periodicDue = node.isPeriodicSelf && (!node.nextDue || node.nextDue <= today);
+          const effNextDue = node.effectiveNextDue;
+          const periodicDue =
+            node.isPeriodicSelf && !periodicDone && (!effNextDue || effNextDue <= today);
           const periodicUpcoming =
             node.isPeriodicSelf &&
             !periodicDue &&
-            Boolean(node.nextDue && node.nextDue <= horizonCutoff);
+            Boolean(effNextDue && effNextDue <= horizonCutoff && (!periodicDone || effNextDue > today));
           const periodicSleeping = node.isPeriodicSelf && !periodicDue && !periodicUpcoming;
 
-          const dueDateStr = !node.isPeriodicSelf ? node.frozenUntil : "";
-          const dueNow = Boolean(dueDateStr && dueDateStr <= today);
-          const dueUpcoming = Boolean(dueDateStr && !dueNow && dueDateStr <= horizonCutoff);
+          const startDateStr = node.isPeriodicSelf ? effNextDue : node.frozenUntil;
+          const dueNow = Boolean(!node.isPeriodicSelf && startDateStr && startDateStr <= today);
+          const dueUpcoming = Boolean(
+            !node.isPeriodicSelf && startDateStr && !dueNow && startDateStr <= horizonCutoff
+          );
 
           const openBlockers = node.dependsOnIds.filter((depId) => {
             const dep = this.getDepNode(depId);
@@ -1470,8 +1546,28 @@ export class AppViewState {
           });
           if (!periodicSleeping && openBlockers.length === 0) {
             const skipCount = this.getPrioritySkipCount(node.id);
+            const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
             const effectiveImportance =
-              Math.round((node.importance - skipCount * PRIORITY_SKIP_PENALTY) * 10) / 10;
+              Math.round((node.importance - skipPenalty) * 10) / 10;
+            const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
+            const refPeriod = computeReferencePeriodDays({
+              isPeriodic: node.isPeriodicSelf,
+              periodSpec: node.periodSpec,
+              periodDaysRaw: node.periodDays,
+              startDate: startDateStr,
+              deferredSince: node.frozenSince,
+              createdAt: node.createdAt,
+              fallbackDays: Math.max(7, horizonDays),
+            });
+            const priority = computePriorityScore(formulaId, {
+              effectiveImportance,
+              baseImportance: node.importance,
+              skipCount,
+              skipPenalty,
+              daysToStart,
+              periodDays: refPeriod.days,
+              periodSource: refPeriod.source,
+            });
             entries.push({
               item: node,
               chain,
@@ -1487,6 +1583,8 @@ export class AppViewState {
               agents: this.getAgentsForNode(node.id),
               skipCount,
               effectiveImportance,
+              startDate: startDateStr || "",
+              priority,
               treeOrder: order++,
             });
           }
@@ -1509,22 +1607,16 @@ export class AppViewState {
       return 0;
     };
 
-    const dueDate = (e: PriorityQueueEntry): string => {
-      if ((e.periodicDue || e.periodicUpcoming) && e.item.nextDue) return e.item.nextDue;
-      if ((e.dueNow || e.dueUpcoming) && e.item.frozenUntil) return e.item.frozenUntil;
-      return "";
-    };
-
     entries.sort((a, b) => {
       if (a.hot !== b.hot) return a.hot ? -1 : 1;
-      if (b.effectiveImportance !== a.effectiveImportance) {
-        return b.effectiveImportance - a.effectiveImportance;
+      if (b.priority.score !== a.priority.score) {
+        return b.priority.score - a.priority.score;
       }
       const tierDiff = statusTier(b) - statusTier(a);
       if (tierDiff !== 0) return tierDiff;
-      const aDue = dueDate(a);
-      const bDue = dueDate(b);
-      if (aDue && bDue && aDue !== bDue) return aDue.localeCompare(bDue);
+      if (a.startDate && b.startDate && a.startDate !== b.startDate) {
+        return a.startDate.localeCompare(b.startDate);
+      }
       if (b.dependantCount !== a.dependantCount) {
         return b.dependantCount - a.dependantCount;
       }
@@ -1532,6 +1624,12 @@ export class AppViewState {
     });
 
     return entries;
+  }
+
+  get priorityQueueItems(): PriorityQueueEntry[] {
+    const all = this.priorityQueueAllItems;
+    if (this.priorityMinScore <= 0) return all;
+    return all.filter((e) => e.priority.score >= this.priorityMinScore);
   }
 
   /**
@@ -1555,7 +1653,7 @@ export class AppViewState {
         const effPrivate = ancPrivate || kid.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
         count += 1;
-        if (!kid.isDone && !kid.isRejected) {
+        if ((!kid.isDone && !kid.isRejected) || (kid.isPeriodicSelf && !kid.isRejected)) {
           hasOpen = true;
         }
         const sub = inspectSubtree(kid.id, effPrivate);
@@ -1574,7 +1672,7 @@ export class AppViewState {
         if (this.hidePrivate && effPrivate) continue;
 
         if (
-          (node.nodeKind === "issue" && (node.isDone || node.isRejected)) ||
+          (node.nodeKind === "issue" && !node.isPeriodicSelf && (node.isDone || node.isRejected)) ||
           (node.nodeKind === "folder" && node.isDone)
         ) {
           const sub = inspectSubtree(node.id, effPrivate);
@@ -1588,6 +1686,61 @@ export class AppViewState {
     };
 
     walk(TREE_ROOT_ID, [], false);
+    return results;
+  }
+
+  /**
+   * Placed settled T3 agents in the active tree or Buffer ready to be archived in T3.
+   * Respects `hidePrivate` and omits already-archived subtrees and subagents.
+   */
+  get archivableSettledAgents(): ArchivableSettledAgent[] {
+    const byParent = this.childrenByParentId;
+    const results: ArchivableSettledAgent[] = [];
+    const visitedNodes = new Set<string>();
+    const seenAgents = new Set<string>();
+
+    const collectAgentsAt = (
+      parentId: string,
+      chain: string[],
+      ancestorIds: string[],
+      onIssue: boolean
+    ) => {
+      for (const ag of this.agentsByParentId.get(parentId) || []) {
+        if (seenAgents.has(ag.id)) continue;
+        if (!ag.settled || ag.isSubagent) continue;
+        seenAgents.add(ag.id);
+        results.push({
+          agent: ag,
+          chain,
+          parentId,
+          ancestorIds,
+          onIssue,
+        });
+      }
+    };
+
+    const walk = (
+      parentId: string,
+      chain: string[],
+      ancestorIds: string[],
+      ancPrivate: boolean
+    ) => {
+      for (const node of byParent.get(parentId) || []) {
+        if (visitedNodes.has(node.id)) continue;
+        visitedNodes.add(node.id);
+        if (node.isArchivedSelf) continue;
+        const effPrivate = ancPrivate || node.isPrivateSelf;
+        if (this.hidePrivate && effPrivate) continue;
+        const nextChain = [...chain, node.title];
+        const nextAncestors = [...ancestorIds, node.id];
+        collectAgentsAt(node.id, nextChain, nextAncestors, node.nodeKind === "issue");
+        walk(node.id, nextChain, nextAncestors, effPrivate);
+      }
+    };
+
+    walk(TREE_ROOT_ID, [], [], false);
+    collectAgentsAt(BUFFER_ROOT_ID, ["Buffer"], [], false);
+    walk(BUFFER_ROOT_ID, ["Buffer"], [], false);
     return results;
   }
 

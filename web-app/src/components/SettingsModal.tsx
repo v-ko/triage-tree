@@ -18,8 +18,8 @@ const OPEN_TARGET_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "triage-tree",
-    title: "TriageTree (embedded chat)",
-    description: "Open local agent threads in the split chat pane inside TriageTree.",
+    title: "TriageTree Chat window",
+    description: "Open local agent threads in the standalone TriageTree Chat desktop window.",
   },
   {
     value: "t3",

@@ -3,6 +3,7 @@ import { observer } from "mobx-react-lite";
 import { AgentViewState, AppViewState, TreeNodeViewState } from "../AppViewState";
 import { type DetailDraft, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
+import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
@@ -14,7 +15,7 @@ import { splitNoteTitleAndBody } from "../model/Note";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
-import { FlameIcon, SnowflakeIcon } from "./Icons";
+import { CheckMarkIcon, CopyIcon, FlameIcon, SnowflakeIcon } from "./Icons";
 import { PeriodicControl } from "./PeriodicControl";
 
 function draftFromItem(item: TreeNodeViewState): DetailDraft {
@@ -82,6 +83,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [attachTitle, setAttachTitle] = useState("");
   const [pickingFile, setPickingFile] = useState(false);
   const [blockerQuery, setBlockerQuery] = useState("");
+  const [copiedRef, setCopiedRef] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const paneRef = useRef<HTMLElement | null>(null);
   const draftItemIdRef = useRef<string | null>(null);
@@ -117,6 +120,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       setBlockerQuery("");
       setAttachUri("");
       setAttachTitle("");
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+      setCopiedRef(false);
     } else if (draft !== null && baseline && isDraftEqual(draft, baseline)) {
       setDraft(null);
     }
@@ -165,6 +173,14 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   saveRef.current = handleSave;
   closeRef.current = handleClose;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   // Ctrl+S / Cmd+S to save & close, and Esc to cancel/close (even while editing inputs in DetailPane)
   useEffect(() => {
@@ -276,8 +292,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             tooltip={ag.uri}
             displayState={ag.displayState}
             isLocalT3={isLocalT3}
-            isActiveChat={isLocalT3 && state.activeChatThreadId === ag.id}
             isArchived={ag.archived}
+            isOpenedInT3={isLocalT3 && state.isThreadOpenedInT3(ag.id)}
             contextUsedTokens={ag.contextUsedTokens}
             contextMaxTokens={ag.contextMaxTokens}
             snoozedUntil={ag.snoozedUntil}
@@ -289,16 +305,14 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             }}
             altOpenLabel={
               state.threadOpenTarget === "t3"
-                ? isLocalT3 && state.activeChatThreadId === ag.id
-                  ? "Close chat here"
-                  : "Open in TriageTree"
+                ? "Open in Chat window"
                 : "Open in T3 Code"
             }
             onOpenAlt={
               isLocalT3
                 ? () => {
                     if (state.threadOpenTarget === "t3") {
-                      noteActions.openT3Chat(state, ag.id);
+                      void noteActions.openT3Chat(state, ag.id);
                     } else {
                       void noteActions.openInT3(state, ag.t3Ref, webUrl);
                     }
@@ -320,21 +334,36 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                   }
                 : undefined
             }
+            onUnassign={() => noteActions.unparkAgent(state, ag.id)}
+            unassignLabel={isStoredFolder ? "Move to Buffer" : "Unassign"}
           />
-          <button
-            type="button"
-            className="detail-chip"
-            title={isStoredFolder ? "Move to Buffer" : "Unassign"}
-            onClick={() => noteActions.unparkAgent(state, ag.id)}
-          >
-            ×
-          </button>
+          {showDispatch &&
+            !ag.archived &&
+            !ag.pendingDispatch &&
+            isLocalT3 &&
+            item.nodeKind === "issue" && (
+              <AgentDispatchButton
+                state={state}
+                item={item}
+                agentId={ag.id}
+                pendingDispatch={false}
+              />
+            )}
         </div>
-        {showDispatch && ag.pendingDispatch && isLocalT3 && item.nodeKind === "issue" && (
-          <div style={{ marginTop: 6 }}>
-            <AgentDispatchButton state={state} item={item} agentId={ag.id} />
-          </div>
-        )}
+        {showDispatch &&
+          !ag.archived &&
+          ag.pendingDispatch &&
+          isLocalT3 &&
+          item.nodeKind === "issue" && (
+            <div style={{ marginTop: 6 }}>
+              <AgentDispatchButton
+                state={state}
+                item={item}
+                agentId={ag.id}
+                pendingDispatch={true}
+              />
+            </div>
+          )}
       </div>
     );
   };
@@ -345,6 +374,27 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         <span className="detail-header-title">
           {draftIsProject ? "Project" : draftIsFolder ? "Folder" : draftIsNote ? "Note" : "Issue"}
         </span>
+        <button
+          type="button"
+          className={`detail-copy-ref-btn ${copiedRef ? "copied" : ""}`}
+          title="Copy reference for agent chat (Ctrl+C)"
+          onClick={() => {
+            void copyItemRefsToClipboard(state, [item.id]).then((ok) => {
+              if (!ok) return;
+              setCopiedRef(true);
+              if (copiedTimerRef.current !== null) {
+                window.clearTimeout(copiedTimerRef.current);
+              }
+              copiedTimerRef.current = window.setTimeout(() => {
+                copiedTimerRef.current = null;
+                setCopiedRef(false);
+              }, 1800);
+            });
+          }}
+        >
+          {copiedRef ? <CheckMarkIcon /> : <CopyIcon />}
+          <span>{copiedRef ? "Copied" : item.id}</span>
+        </button>
         {isDirty && <span className="detail-unsaved-badge">Unsaved</span>}
         <div className="spacer" />
         <button
@@ -443,26 +493,19 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
                 <AgentChatPill
                   title={state.selfName || "Me"}
-                  tooltip={`${state.selfName || "Me"} — right-click to rename`}
+                  tooltip={`${state.selfName || "Me"} — right-click for options`}
                   displayState="regular"
                   isLocalT3={false}
                   isHuman
-                  isActiveChat={false}
                   connected={state.t3Connected}
                   fillWidth
                   onOpen={(e) => e.stopPropagation()}
                   onRename={(opts) => {
                     if (opts.title) noteActions.setSelfName(state, opts.title);
                   }}
+                  onUnassign={() => noteActions.unassignItem(state, item.id, false)}
+                  unassignLabel="Unassign"
                 />
-                <button
-                  type="button"
-                  className="detail-chip"
-                  title="Unassign"
-                  onClick={() => noteActions.unassignItem(state, item.id, false)}
-                >
-                  ×
-                </button>
               </div>
             ) : (
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
@@ -513,6 +556,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             nextDue={activeDraft.nextDue}
             lastDone={item.lastDone}
             isDue={draftPeriodicDue}
+            isDone={activeDraft.status === "done"}
+            periodHistory={item.periodHistory}
             onCommit={(period, nextDue, periodDays) =>
               updateDraft((cur) => ({
                 ...cur,
@@ -524,13 +569,23 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                   ? {
                       frozen: false,
                       frozenUntil: "",
-                      status:
-                        cur.status === "done" || cur.status === "rejected" ? "" : cur.status,
+                      status: cur.status === "rejected" ? "" : cur.status,
                     }
                   : {}),
               }))
             }
-            onCompleteOccurrence={() => treeActions.completePeriodicOccurrence(state, item.id)}
+            onToggleDone={() =>
+              updateDraft((cur) => {
+                const nextDone = cur.status !== "done";
+                return {
+                  ...cur,
+                  kind: nextDone && cur.kind === "note" ? "issue" : cur.kind,
+                  status: nextDone ? "done" : "ready",
+                  done: nextDone,
+                  ...(nextDone ? { frozen: false, frozenUntil: "" } : {}),
+                };
+              })
+            }
           />
         )}
 
@@ -579,7 +634,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
         <DurationControl
           kind="due"
-          label="Due date"
+          label="Start date"
           enabled={Boolean(activeDraft.frozenUntil)}
           until={activeDraft.frozenUntil}
           allowIndefinite={false}

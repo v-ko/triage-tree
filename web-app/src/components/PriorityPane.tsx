@@ -2,7 +2,13 @@ import React, { useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState, PRIORITY_SKIP_PENALTY } from "../AppViewState";
 import { treeActions } from "../actions/tree";
-import { formatImportance, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
+import { PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
+import {
+  formatFormulaTooltip,
+  getPriorityFormula,
+  PRIORITY_FORMULAS,
+  type PriorityFormulaId,
+} from "../model/priorityScore";
 import { DragPayload } from "./TreePane";
 
 interface PriorityPaneProps {
@@ -12,9 +18,12 @@ interface PriorityPaneProps {
 
 export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, dragRef }) => {
   const [showPolicy, setShowPolicy] = useState(false);
+  const allEntries = state.priorityQueueAllItems;
   const entries = state.priorityQueueItems;
   const skipCountTotal = state.activePrioritySkipCount;
   const kanbanCount = state.kanbanLinkedTaskIds.size;
+  const activeFormula = getPriorityFormula(state.priorityFormula);
+  const thresholdActive = state.priorityMinScore > 0;
 
   const selectEntry = (id: string, openDetail: boolean) => {
     treeActions.revealAndSelect(state, id, openDetail);
@@ -33,7 +42,16 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     >
       <div className="buffer-header">
         <span className="buffer-title">Priority</span>
-        <span className="buffer-count">{entries.length}</span>
+        <span
+          className="buffer-count"
+          title={
+            thresholdActive
+              ? `Showing ${entries.length} of ${allEntries.length} items with priority ≥ ${state.priorityMinScore.toFixed(1)}`
+              : `${entries.length} active item${entries.length === 1 ? "" : "s"}`
+          }
+        >
+          {thresholdActive ? `${entries.length}/${allEntries.length}` : entries.length}
+        </span>
         <div className="spacer" />
         {skipCountTotal > 0 && (
           <button
@@ -48,7 +66,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         <button
           className={`hdr-btn icon-btn priority-info-btn ${showPolicy ? "active" : ""}`}
           type="button"
-          title="Priority queue ordering & filtering policy"
+          title="Priority queue ordering, formulas & filtering policy"
           aria-pressed={showPolicy}
           onClick={() => setShowPolicy((prev) => !prev)}
         >
@@ -64,21 +82,83 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         </button>
       </div>
 
-      <div className="priority-horizon-bar" role="group" aria-label="Planning horizon">
-        <span className="priority-horizon-label">Horizon</span>
-        <div className="priority-horizon-btns">
-          {PRIORITY_HORIZON_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              className={`priority-horizon-btn ${state.priorityHorizon === opt.value ? "active" : ""}`}
-              aria-pressed={state.priorityHorizon === opt.value}
-              title={`Include periodic & due items within ${opt.label}`}
-              onClick={() => treeActions.setPriorityHorizon(state, opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
+      <div className="priority-controls">
+        <div className="priority-control-row" role="group" aria-label="Planning horizon">
+          <span className="priority-horizon-label">Horizon</span>
+          <div className="priority-horizon-btns">
+            {PRIORITY_HORIZON_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`priority-horizon-btn ${state.priorityHorizon === opt.value ? "active" : ""}`}
+                aria-pressed={state.priorityHorizon === opt.value}
+                title={`Include periodic & start-dated items within ${opt.label}`}
+                onClick={() => treeActions.setPriorityHorizon(state, opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div
+          className="priority-control-row"
+          title="Filter queue to items with priority score ≥ threshold — shift it up or down to match available work time."
+        >
+          <label className="priority-horizon-label" htmlFor="priority-threshold-slider">
+            Threshold
+          </label>
+          <input
+            id="priority-threshold-slider"
+            className="priority-threshold-slider"
+            type="range"
+            min={0}
+            max={10}
+            step={0.5}
+            value={state.priorityMinScore}
+            onChange={(e) => treeActions.setPriorityMinScore(state, parseFloat(e.target.value))}
+          />
+          <button
+            type="button"
+            className={`priority-threshold-val ${thresholdActive ? "active" : ""}`}
+            disabled={!thresholdActive}
+            title={
+              thresholdActive
+                ? `Filtering to priority ≥ ${state.priorityMinScore.toFixed(1)} — click to reset to All`
+                : "Showing all scores (0.0+)"
+            }
+            onClick={() => treeActions.setPriorityMinScore(state, 0)}
+          >
+            {thresholdActive ? `≥ ${state.priorityMinScore.toFixed(1)}` : "All"}
+          </button>
+        </div>
+
+        <div className="priority-control-row">
+          <label className="priority-horizon-label" htmlFor="priority-formula-select">
+            Formula
+          </label>
+          <select
+            id="priority-formula-select"
+            className="priority-formula-select"
+            value={state.priorityFormula}
+            title={formatFormulaTooltip(activeFormula)}
+            onChange={(e) =>
+              treeActions.setPriorityFormula(state, e.target.value as PriorityFormulaId)
+            }
+          >
+            {PRIORITY_FORMULAS.map((f) => (
+              <option key={f.id} value={f.id} title={formatFormulaTooltip(f)}>
+                {f.letter} — {f.name}
+              </option>
+            ))}
+          </select>
+          <span
+            className="priority-formula-hint"
+            title={formatFormulaTooltip(activeFormula)}
+            aria-label={`Active formula: ${activeFormula.name}`}
+          >
+            ?
+          </span>
         </div>
       </div>
 
@@ -87,11 +167,34 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           <div className="priority-policy-section">
             <div className="priority-policy-heading">Included</div>
             <p className="priority-policy-text">
-              Active tree issues only. Periodic items appear if they tick within the selected
-              planning horizon ({PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ?? state.priorityHorizon}).
-              Excludes done/rejected, archived, hidden private, frozen (❄), blocked
+              Active tree issues only. Periodic and start-dated items appear if they start within
+              the planning horizon (
+              {PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ??
+                state.priorityHorizon}
+              ). Shift the <strong>Threshold</strong> slider to filter by minimum priority score.
+              Excludes done/rejected, archived, hidden private, deferred/frozen (❄), blocked
               {kanbanCount > 0 ? `, and ${kanbanCount} on Kanban` : ", and items on Kanban"}.
             </p>
+          </div>
+          <div className="priority-policy-section">
+            <div className="priority-policy-heading">Score Formulas (τ = Δt / P)</div>
+            <p className="priority-policy-text">
+              Each card shows <code>f(Δt, I)=score</code> where <code>Δt</code> is days until the
+              item&apos;s start date (negative = past start), <code>P</code> is its period or deferral
+              span, and <code>I</code> is effective importance (0–10). Unscheduled items score{" "}
+              <code>I</code>.
+            </p>
+            <ul className="priority-policy-formulas">
+              {PRIORITY_FORMULAS.map((f) => (
+                <li
+                  key={f.id}
+                  className={f.id === state.priorityFormula ? "active" : ""}
+                  title={formatFormulaTooltip(f)}
+                >
+                  <code>{f.letter}</code> <strong>{f.name}</strong>: <code>{f.formulaText}</code>
+                </li>
+              ))}
+            </ul>
           </div>
           <div className="priority-policy-section">
             <div className="priority-policy-heading">Sort Order</div>
@@ -100,19 +203,14 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 <strong>Hot (🔥)</strong> items first.
               </li>
               <li>
-                <strong>Effective importance</strong> (high → low): base importance minus{" "}
-                <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> per temporary skip today.
+                <strong>Priority score</strong> (high → low) via the active formula; temporary skips
+                today subtract <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> from <code>I</code>.
               </li>
               <li>
-                <strong>Status / urgency</strong>: Review needed → In progress → Ready → Due now → Upcoming in horizon → Draft.
+                <strong>Status / readiness</strong>: Review needed → In progress → Ready → Start now → Upcoming in horizon → Draft.
               </li>
               <li>
-                <strong>Earliest due / tick date</strong>.
-              </li>
-              <li>
-                <strong>Unblocks count</strong> (most dependants first).
-              </li>
-              <li>
+                <strong>Earliest start date</strong>, then <strong>Unblocks count</strong>, then{" "}
                 <strong>Tree order</strong>.
               </li>
             </ol>
@@ -127,7 +225,23 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
       <div className="buffer-list priority-list">
         {entries.length === 0 ? (
           <div className="priority-empty">
-            No active items in the tree.
+            {thresholdActive && allEntries.length > 0 ? (
+              <>
+                <div>
+                  No items with priority ≥ {state.priorityMinScore.toFixed(1)} ({allEntries.length}{" "}
+                  below threshold).
+                </div>
+                <button
+                  type="button"
+                  className="hdr-btn priority-empty-reset"
+                  onClick={() => treeActions.setPriorityMinScore(state, 0)}
+                >
+                  Show all
+                </button>
+              </>
+            ) : (
+              "No active items in the tree."
+            )}
           </div>
         ) : (
           entries.map((entry, idx) => {
@@ -145,7 +259,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               dependantCount,
               agents,
               skipCount,
-              effectiveImportance,
+              priority,
             } = entry;
             const isSelected = state.selectedId === item.id;
             const penalty = skipCount * PRIORITY_SKIP_PENALTY;
@@ -156,6 +270,14 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               : agents.length > 0
                 ? agents.map((a) => a.name).join(", ")
                 : "";
+            const scoreTierClass =
+              skipCount > 0
+                ? "dipped"
+                : priority.score >= 7
+                  ? "high"
+                  : priority.score >= 4
+                    ? "mid"
+                    : "low";
 
             return (
               <div
@@ -183,18 +305,12 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 <div className="priority-card-top">
                   <span className="priority-rank">#{idx + 1}</span>
                   <span className="priority-card-title">{item.title || "Untitled"}</span>
-                  {(item.importance > 0 || skipCount > 0) && (
-                    <span
-                      className={`priority-imp ${skipCount > 0 ? "dipped" : ""}`}
-                      title={
-                        skipCount > 0
-                          ? `Effective ${effectiveImportance.toFixed(1)} (base ${formatImportance(item.importance)} − ${penalty.toFixed(1)} from ${skipCount} skip${skipCount === 1 ? "" : "s"})`
-                          : `Importance ${formatImportance(item.importance)}`
-                      }
-                    >
-                      {skipCount > 0 ? effectiveImportance.toFixed(1) : formatImportance(item.importance)}
-                    </span>
-                  )}
+                  <span
+                    className={`priority-imp priority-score-pill ${scoreTierClass}`}
+                    title={priority.tooltip}
+                  >
+                    {priority.repr}
+                  </span>
                   <button
                     type="button"
                     className="priority-skip-btn"
@@ -223,33 +339,33 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                     {periodicDue && (
                       <span
                         className="priority-badge due"
-                        title={item.nextDue ? `Periodic due ${item.nextDue}` : "Periodic due"}
+                        title={item.nextDue ? `Periodic start ${item.nextDue}` : "Periodic start now"}
                       >
-                        Due{item.nextDue ? ` ${item.nextDue}` : ""}
+                        Start{item.nextDue ? ` ${item.nextDue}` : " now"}
                       </span>
                     )}
                     {periodicUpcoming && (
                       <span
                         className="priority-badge upcoming"
-                        title={`Periodic tick on ${item.nextDue}`}
+                        title={`Periodic cycle starts ${item.effectiveNextDue}`}
                       >
-                        Ticks {item.nextDue}
+                        Starts {item.effectiveNextDue}
                       </span>
                     )}
                     {dueNow && (
                       <span
                         className="priority-badge ripened"
-                        title={`Due ${item.frozenUntil}`}
+                        title={`Start date ${item.frozenUntil}`}
                       >
-                        Due {item.frozenUntil}
+                        Start {item.frozenUntil}
                       </span>
                     )}
                     {dueUpcoming && (
                       <span
                         className="priority-badge upcoming"
-                        title={`Due ${item.frozenUntil}`}
+                        title={`Start date ${item.frozenUntil}`}
                       >
-                        Due {item.frozenUntil}
+                        Starts {item.frozenUntil}
                       </span>
                     )}
                     {dependantCount > 0 && (

@@ -18,8 +18,8 @@ interface AgentChatPillProps {
   displayState: T3DisplayState;
   isLocalT3: boolean;
   isHuman?: boolean;
-  isActiveChat: boolean;
   isArchived?: boolean;
+  isOpenedInT3?: boolean;
   contextUsedTokens?: number | null;
   contextMaxTokens?: number | null;
   snoozedUntil?: string | null;
@@ -34,6 +34,8 @@ interface AgentChatPillProps {
   altOpenLabel?: string;
   onSelectState?: (target: T3TargetState, opts?: { snoozedUntil?: string }) => void;
   onRename?: (opts: { title?: string; randomName?: boolean }) => Promise<void> | void;
+  onUnassign?: () => void;
+  unassignLabel?: string;
 }
 
 const STATE_LABELS: Record<T3DisplayState, string> = {
@@ -92,7 +94,7 @@ const CTX_RING_CIRCUMFERENCE = 2 * Math.PI * CTX_RING_RADIUS;
  * - Left: circular avatar badge (human icon, or agent context usage ring + percentage)
  * - Middle: rounded pill body with title & optional micro-indicators
  * - Right: oversized circular agent state badge that opens a full state switcher menu
- * - Right-click anywhere on the pill: agent context menu (rename / random Bulgarian name)
+ * - Right-click anywhere on the pill: agent context menu (open, rename, archive/unarchive, unassign)
  */
 export const AgentChatPill: React.FC<AgentChatPillProps> = ({
   title,
@@ -100,8 +102,8 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
   displayState,
   isLocalT3,
   isHuman = false,
-  isActiveChat,
   isArchived = false,
+  isOpenedInT3 = false,
   contextUsedTokens = null,
   contextMaxTokens = null,
   snoozedUntil = null,
@@ -116,13 +118,18 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
   altOpenLabel,
   onSelectState,
   onRename,
+  onUnassign,
+  unassignLabel,
 }) => {
   const effectiveState: T3DisplayState = isLocalT3 && !isHuman ? displayState : "regular";
   const canChangeState = Boolean(isLocalT3 && !isHuman && connected && onSelectState && !busy);
   const canRename = Boolean((isLocalT3 || isHuman) && onRename);
   const canOpenAlt = Boolean(isLocalT3 && !isHuman && onOpenAlt);
-  const hasCtxMenu = canRename || canOpenAlt;
+  const canArchive = Boolean(isLocalT3 && !isHuman && onSelectState);
+  const canUnassign = Boolean(onUnassign);
+  const hasCtxMenu = canRename || canOpenAlt || canArchive || canUnassign;
   const renameReady = isHuman || connected;
+  const hasExtraStateAction = effectiveState === "running" || effectiveState === "waiting";
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
@@ -141,7 +148,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
     if (!menuOpen || !badgeBtnRef.current) return;
     const rect = badgeBtnRef.current.getBoundingClientRect();
     const menuWidth = 176;
-    const estHeight = 204;
+    const estHeight = hasExtraStateAction ? 176 : 140;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let left = rect.right - menuWidth;
@@ -152,20 +159,25 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
       top = Math.max(8, rect.top - estHeight - 5);
     }
     setMenuPos({ top, left });
-  }, [menuOpen]);
+  }, [menuOpen, hasExtraStateAction]);
 
   useLayoutEffect(() => {
     if (!ctxMenu) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const estW = renaming ? 248 : 216;
-    const estH = renaming ? 112 : canOpenAlt ? 114 : 76;
+    const itemCount =
+      (canOpenAlt ? 1 : 0) +
+      (canRename ? (isHuman ? 1 : 2) : 0) +
+      (canArchive ? 1 : 0) +
+      (canUnassign ? 1 : 0);
+    const estH = renaming ? 112 : Math.max(48, 18 + itemCount * 34);
     let left = ctxMenu.x;
     let top = ctxMenu.y;
     if (left + estW > vw - 8) left = Math.max(8, vw - estW - 8);
     if (top + estH > vh - 8) top = Math.max(8, vh - estH - 8);
     setCtxPos({ top, left });
-  }, [ctxMenu, renaming]);
+  }, [ctxMenu, renaming, canOpenAlt, canRename, canArchive, canUnassign, isHuman]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -379,7 +391,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
               {effectiveState === "settled" && <span className="agent-state-menu-check">✓</span>}
             </button>
 
-            <div className="agent-state-menu-sep" />
+            {hasExtraStateAction && <div className="agent-state-menu-sep" />}
 
             {effectiveState === "running" && (
               <button
@@ -409,20 +421,6 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
                 <span className="agent-state-menu-label">Respond in chat</span>
               </button>
             )}
-
-            <button
-              type="button"
-              role="menuitem"
-              className="agent-state-menu-item"
-              onClick={() => pick(isArchived ? "unarchive" : "archive")}
-            >
-              <span className="agent-state-menu-dot state-regular">
-                {isArchived ? "↩" : "◫"}
-              </span>
-              <span className="agent-state-menu-label">
-                {isArchived ? "Unarchive" : "Archive"}
-              </span>
-            </button>
           </div>,
           document.body
         )
@@ -500,26 +498,24 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
             ) : (
               <>
                 {canOpenAlt && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="agent-state-menu-item"
-                      onClick={() => {
-                        setCtxMenu(null);
-                        onOpenAlt?.();
-                      }}
-                    >
-                      <span className="agent-state-menu-dot state-regular">◧</span>
-                      <span className="agent-state-menu-label">
-                        {altOpenLabel || (isActiveChat ? "Close chat here" : "Open chat here")}
-                      </span>
-                    </button>
-                    {canRename && <div className="agent-state-menu-sep" />}
-                  </>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="agent-state-menu-item"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      onOpenAlt?.();
+                    }}
+                  >
+                    <span className="agent-state-menu-dot state-regular">◧</span>
+                    <span className="agent-state-menu-label">
+                      {altOpenLabel || "Open in Chat window"}
+                    </span>
+                  </button>
                 )}
                 {canRename && (
                   <>
+                    {canOpenAlt && <div className="agent-state-menu-sep" />}
                     <button
                       type="button"
                       role="menuitem"
@@ -546,6 +542,46 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
                       >
                         <span className="agent-state-menu-dot state-regular">🎲</span>
                         <span className="agent-state-menu-label">Random Bulgarian name</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                {(canArchive || canUnassign) && (
+                  <>
+                    {(canOpenAlt || canRename) && <div className="agent-state-menu-sep" />}
+                    {canArchive && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="agent-state-menu-item"
+                        disabled={!canChangeState}
+                        onClick={() => {
+                          setCtxMenu(null);
+                          onSelectState?.(isArchived ? "unarchive" : "archive");
+                        }}
+                      >
+                        <span className="agent-state-menu-dot state-regular">
+                          {isArchived ? "↩" : "◫"}
+                        </span>
+                        <span className="agent-state-menu-label">
+                          {isArchived ? "Unarchive" : "Archive"}
+                        </span>
+                      </button>
+                    )}
+                    {canUnassign && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="agent-state-menu-item danger"
+                        onClick={() => {
+                          setCtxMenu(null);
+                          onUnassign?.();
+                        }}
+                      >
+                        <span className="agent-state-menu-dot state-error">×</span>
+                        <span className="agent-state-menu-label">
+                          {unassignLabel || "Unassign"}
+                        </span>
                       </button>
                     )}
                   </>
@@ -578,20 +614,28 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
     contextPercent !== null && contextUsedTokens !== null && contextMaxTokens !== null
       ? `Context: ${contextPercent}% (${formatTokenCount(contextUsedTokens)} / ${formatTokenCount(contextMaxTokens)} tokens)`
       : null;
-  const avatarTitle = isHuman ? title : contextTooltip || "Agent avatar";
+  const avatarTitle = isHuman
+    ? title
+    : [
+        contextTooltip || "Agent avatar",
+        isOpenedInT3 ? "Currently opened in T3 Code" : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
 
   return (
     <div
       className={[
         "agent-pill",
         `state-${effectiveState}`,
-        isActiveChat ? "is-chat-open" : "",
         isArchived ? "is-archived" : "",
+        isOpenedInT3 ? "is-opened-in-t3" : "",
         fillWidth ? "fill-width" : "",
         compact ? "compact" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      data-opened-in-t3={isOpenedInT3 ? "true" : undefined}
       data-context-percent={contextPercent !== null ? String(contextPercent) : undefined}
       onContextMenu={
         hasCtxMenu
@@ -660,9 +704,20 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
       <button
         type="button"
         className="agent-pill-body"
-        title={contextTooltip ? `${tooltip}\n${contextTooltip}` : tooltip}
+        title={[
+          tooltip,
+          contextTooltip || "",
+          isOpenedInT3 ? "Currently opened in T3 Code" : "",
+        ]
+          .filter(Boolean)
+          .join("\n")}
         onClick={onOpen}
       >
+        {isOpenedInT3 && (
+          <span className="agent-pill-t3-active-tag" title="Currently opened in T3 Code">
+            T3
+          </span>
+        )}
         <span className="agent-pill-title">{title}</span>
         {!isLocalT3 && !isHuman && (
           <span className="agent-pill-tag" title="Thread belongs to another T3 environment">

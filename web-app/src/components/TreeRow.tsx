@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AgentViewState, AppViewState, VisibleTreeRow } from "../AppViewState";
 import { DropPosition, treeActions } from "../actions/tree";
@@ -9,6 +9,7 @@ import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
   FlameIcon,
+  PropertiesIcon,
   SnowflakeIcon,
 } from "./Icons";
 import { AgentChatPill } from "./AgentChatPill";
@@ -73,6 +74,37 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const isSel = state.selectedIds.has(item.id);
     const isReviewCurrent = state.reviewMode && state.reviewId === item.id;
     const isEditing = state.editingId === item.id;
+    const canInlineEditTitle =
+      !linking && state.selectedId === item.id && state.selectedIds.size === 1;
+    const [showPropsTip, setShowPropsTip] = useState(false);
+    const propsTipTimerRef = useRef<number | null>(null);
+
+    const clearPropsTip = () => {
+      if (propsTipTimerRef.current !== null) {
+        window.clearTimeout(propsTipTimerRef.current);
+        propsTipTimerRef.current = null;
+      }
+      setShowPropsTip(false);
+    };
+
+    const flashPropsTip = () => {
+      if (propsTipTimerRef.current !== null) {
+        window.clearTimeout(propsTipTimerRef.current);
+      }
+      setShowPropsTip(true);
+      propsTipTimerRef.current = window.setTimeout(() => {
+        propsTipTimerRef.current = null;
+        setShowPropsTip(false);
+      }, 1800);
+    };
+
+    useEffect(() => {
+      return () => {
+        if (propsTipTimerRef.current !== null) {
+          window.clearTimeout(propsTipTimerRef.current);
+        }
+      };
+    }, []);
     const isLinkingSource = linking?.itemId === item.id;
     const isLinkingCandidate = Boolean(linking && linking.itemId !== item.id);
     const isAgentDrag =
@@ -105,7 +137,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
 
     const renderAgentChip = (ag: AgentViewState, inProjectLobby: boolean) => {
       const isLocalT3 = ag.isLocalT3(state.t3EnvironmentId);
-      const isActiveChat = isLocalT3 && state.activeChatThreadId === ag.id;
       const webUrl = ag.webUrl(state.t3EnvironmentId);
 
       return (
@@ -135,13 +166,13 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             title={ag.name}
             tooltip={
               isLocalT3
-                ? `${ag.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3" : "TriageTree"} · right-click for options · drag to reassign · Ctrl+drag to fork`
-                : `${ag.name}\nDrag to reassign`
+                ? `${ag.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"} · right-click for options · drag to reassign · Ctrl+drag to fork`
+                : `${ag.name}\nRight-click to ${inProjectLobby ? "move to buffer" : "unassign"} · drag to reassign`
             }
             displayState={ag.displayState}
             isLocalT3={isLocalT3}
-            isActiveChat={isActiveChat}
             isArchived={ag.archived}
+            isOpenedInT3={isLocalT3 && state.isThreadOpenedInT3(ag.id)}
             contextUsedTokens={ag.contextUsedTokens}
             contextMaxTokens={ag.contextMaxTokens}
             snoozedUntil={ag.snoozedUntil}
@@ -153,16 +184,14 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             }}
             altOpenLabel={
               state.threadOpenTarget === "t3"
-                ? isActiveChat
-                  ? "Close chat here"
-                  : "Open in TriageTree"
+                ? "Open in Chat window"
                 : "Open in T3 Code"
             }
             onOpenAlt={
               isLocalT3
                 ? () => {
                     if (state.threadOpenTarget === "t3") {
-                      noteActions.openT3Chat(state, ag.id);
+                      void noteActions.openT3Chat(state, ag.id);
                     } else {
                       void noteActions.openInT3(state, ag.t3Ref, webUrl);
                     }
@@ -184,24 +213,20 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                   }
                 : undefined
             }
+            onUnassign={() => noteActions.unparkAgent(state, ag.id)}
+            unassignLabel={inProjectLobby ? "Move to Buffer" : "Unassign"}
           />
           {!inProjectLobby &&
-            ag.pendingDispatch &&
+            !ag.archived &&
             isLocalT3 &&
             item.nodeKind === "issue" && (
-              <AgentDispatchButton state={state} item={item} agentId={ag.id} />
+              <AgentDispatchButton
+                state={state}
+                item={item}
+                agentId={ag.id}
+                pendingDispatch={ag.pendingDispatch}
+              />
             )}
-          <button
-            type="button"
-            className="row-assignee-unassign"
-            title={inProjectLobby ? "Move to Buffer" : "Unassign"}
-            onClick={(e) => {
-              e.stopPropagation();
-              noteActions.unparkAgent(state, ag.id);
-            }}
-          >
-            ×
-          </button>
         </div>
       );
     };
@@ -468,15 +493,22 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               treeActions.selectRange(state, state.rangeAnchorId, item.id);
             } else if ((e.ctrlKey || e.metaKey) && !state.reviewMode) {
               treeActions.toggleSelect(state, item.id);
-            } else if (
-              !state.reviewMode &&
-              state.selectedId === item.id &&
-              state.selectedIds.size === 1
-            ) {
-              treeActions.clearSelection(state);
             } else {
-              treeActions.selectSingle(state, item.id, true);
+              treeActions.selectSingle(state, item.id, Boolean(state.detailId));
             }
+          }}
+          onDoubleClick={(e) => {
+            if (isEditing || linking) return;
+            if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+            if (
+              (e.target as HTMLElement).closest(
+                "button, input, .chevron, .row-assignee-slot, .row-status-controls"
+              )
+            ) {
+              return;
+            }
+            e.stopPropagation();
+            treeActions.selectSingle(state, item.id, true);
           }}
         >
           <div className={isReviewCurrent ? "review-title-line" : "normal-title-line"}>
@@ -503,10 +535,12 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
+                    e.stopPropagation();
                     treeActions.finishInlineEdit(state, item.id, inlineDraft, false);
                     paneRef.current?.focus();
                   } else if (e.key === "Escape") {
                     e.preventDefault();
+                    e.stopPropagation();
                     treeActions.finishInlineEdit(state, item.id, inlineDraft, true);
                     paneRef.current?.focus();
                   }
@@ -517,18 +551,13 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               />
             ) : (
               <span
-                className="row-title"
+                className={`row-title ${canInlineEditTitle ? "is-editable" : ""}`}
                 onClick={(e) => {
                   if (linking || e.shiftKey || e.ctrlKey || e.metaKey) return;
-                  if (state.selectedId === item.id && state.selectedIds.size === 1) {
+                  if (e.detail === 1 && canInlineEditTitle) {
                     e.stopPropagation();
                     treeActions.startInlineEdit(state, item.id);
                   }
-                }}
-                onDoubleClick={(e) => {
-                  if (linking) return;
-                  e.stopPropagation();
-                  treeActions.startInlineEdit(state, item.id);
                 }}
               >
                 {item.title}
@@ -639,30 +668,45 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               >
                 <AgentChatPill
                   title={state.selfName || "Me"}
-                  tooltip={`${state.selfName || "Me"}\nDrag to move · Ctrl+drag to copy · right-click to rename`}
+                  tooltip={`${state.selfName || "Me"}\nDrag to move · Ctrl+drag to copy · right-click for options`}
                   displayState="regular"
                   isLocalT3={false}
                   isHuman
-                  isActiveChat={false}
                   connected={state.t3Connected}
                   compact
                   onOpen={(e) => e.stopPropagation()}
                   onRename={(opts) => {
                     if (opts.title) noteActions.setSelfName(state, opts.title);
                   }}
+                  onUnassign={() => noteActions.unassignItem(state, item.id, false)}
+                  unassignLabel="Unassign"
                 />
-                <button
-                  type="button"
-                  className="row-assignee-unassign"
-                  title="Unassign"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    noteActions.unassignItem(state, item.id, false);
-                  }}
-                >
-                  ×
-                </button>
               </div>
+            )}
+
+            {!isEditing && !linking && (
+              <span
+                className={`row-props-hint ${state.detailId === item.id ? "active" : ""}`}
+                title={showPropsTip ? undefined : "Double-click to edit"}
+                aria-label="Double-click to edit properties"
+                onClick={(e) => {
+                  if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+                  if (e.detail === 1 && !state.detailId) {
+                    flashPropsTip();
+                  } else {
+                    clearPropsTip();
+                  }
+                }}
+                onDoubleClick={clearPropsTip}
+                onMouseLeave={clearPropsTip}
+              >
+                <PropertiesIcon />
+                {showPropsTip && (
+                  <span className="row-props-tooltip" role="tooltip">
+                    Double-click to edit
+                  </span>
+                )}
+              </span>
             )}
           </div>
 

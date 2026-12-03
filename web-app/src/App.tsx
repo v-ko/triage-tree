@@ -2,14 +2,14 @@ import React, { useEffect, useRef } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "./AppViewState";
 import { treeActions } from "./actions/tree";
-import { noteActions } from "./actions/notes";
 import { tandemActions } from "./actions/tandem";
 import { kanbanActions } from "./actions/kanban";
+import { copyItemRefsToClipboard, getSelectedCopyIds } from "./actions/clipboard";
+import { isCopyShortcut } from "./model/itemRef";
 import { triage } from "./facade";
 import { TreeHeader } from "./components/TreeHeader";
 import { KanbanBoard } from "./components/KanbanBoard";
 import { DragPayload, TreePane } from "./components/TreePane";
-import { ChatPane } from "./components/ChatPane";
 import { BufferPane } from "./components/BufferPane";
 import { PriorityPane } from "./components/PriorityPane";
 import { DetailPane } from "./components/DetailPane";
@@ -19,7 +19,7 @@ import type { OverlayLink, OverlayLinkKind } from "./services/LinkOverlayService
 export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
   const mainRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragPayload | null>(null);
-  const resizingRef = useRef<null | "chat" | "buffer" | "kanban">(null);
+  const resizingRef = useRef<null | "buffer" | "kanban">(null);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -28,12 +28,6 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         const raw = window.innerWidth - e.clientX;
         const clamped = Math.max(240, Math.min(window.innerWidth * 0.45, raw));
         treeActions.setBufferWidth(state, Math.round(clamped));
-        triage.linkOverlay.notifyLayoutChanged();
-      } else if (resizingRef.current === "chat") {
-        const bufW = state.sidePaneCollapsed ? 0 : state.bufferWidth + 5;
-        const raw = window.innerWidth - bufW - e.clientX;
-        const clamped = Math.max(320, Math.min(window.innerWidth * 0.6, raw));
-        noteActions.setChatWidth(state, Math.round(clamped));
         triage.linkOverlay.notifyLayoutChanged();
       } else if (resizingRef.current === "kanban") {
         // TreeHeader is 40px tall at the top of .tree-column
@@ -58,7 +52,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
     const onKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement as HTMLElement | null;
       const tag = activeEl?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable) {
         if (e.key === "Escape") activeEl?.blur();
         return;
       }
@@ -68,6 +62,17 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         if (e.shiftKey) tandemActions.redo(state);
         else tandemActions.undo(state);
         return;
+      }
+
+      if (isCopyShortcut(e)) {
+        const nativeSelection = window.getSelection()?.toString() ?? "";
+        if (nativeSelection.length > 0) return;
+        const copyIds = getSelectedCopyIds(state);
+        if (copyIds.length > 0) {
+          e.preventDefault();
+          void copyItemRefsToClipboard(state, copyIds);
+          return;
+        }
       }
 
       // Never intercept browser/OS modifier shortcuts (Ctrl+F, Ctrl+P, Ctrl+R, Alt+Arrow, etc.)
@@ -98,11 +103,6 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         if (state.detailId) {
           e.preventDefault();
           treeActions.closeDetail(state);
-          return;
-        }
-        if (state.activeChatThreadId) {
-          e.preventDefault();
-          noteActions.closeChat(state);
           return;
         }
       }
@@ -160,9 +160,9 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
             treeActions.selectSingle(state, parent.id, Boolean(state.detailId));
           }
         }
-      } else if (e.key === "Enter" && current) {
+      } else if (e.key === "n" || e.key === "N") {
         e.preventDefault();
-        treeActions.addTreeItem(state, "", current.item.id, false, true);
+        treeActions.addTreeItem(state, "", current ? current.item.id : null, false, true);
       } else if (e.key === "Tab" && current) {
         e.preventDefault();
         treeActions.addTreeItem(state, "", current.item.id, true, true);
@@ -296,20 +296,6 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           <TreePane state={state} dragRef={dragRef} />
           <DetailPane state={state} />
         </section>
-
-        {state.activeChatThreadId && (
-          <>
-            <div
-              className="resizer"
-              title="Drag to resize chat panel"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                resizingRef.current = "chat";
-              }}
-            />
-            <ChatPane key={state.activeChatThreadId} state={state} />
-          </>
-        )}
 
         <div
           className={`resizer ${state.sidePaneCollapsed ? "collapsed" : ""}`}

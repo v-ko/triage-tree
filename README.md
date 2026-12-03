@@ -8,13 +8,13 @@ A standalone **SivKit** application for tree-based multi-project triage, periodi
   - Domain entities: `TaskItem` (issues/folders with `status`, `period`/`next-due`/`last-done`, `frozen`, `depends-on`, single `assignee`), `Note` (Pamet-compatible `content`/`style`/`metadata` for Buffer jottings and URI/T3 notes), `Suggestion` (minimal SivKit delta wrapper), and `KanbanColumn`/`KanbanCard`.
   - Live T3 Code bridge (`T3BridgeService`): streams thread states, catalogs, and `@misli/chat-ui` projections, supports thread state transitions, thread creation with Bulgarian names, renaming, and assignment prompts.
   - REST endpoints: `/api/tree`, `/api/items`, `/api/items/{id}/assign`, `/api/items/{id}/assign-new-agent`, `/api/buffer`, `/api/notes`, `/api/suggestions`, `/api/t3/*`.
-- **Frontend (`web-app/`):** React + TypeScript + MobX + SivKit `WebSocketSyncedStore`, `TreePane`/`TreeRow`, `BufferPane`/`SuggestionViews`, `DetailPane`/`PeriodicControl`, `AgentChatPill`, `AssignNewAgentMenu`, split `ChatPane` (`@misli/chat-ui`), and cross-pane `LinkOverlay`.
+- **Frontend (`web-app/`):** React + TypeScript + MobX + SivKit `WebSocketSyncedStore`, `TreePane`/`TreeRow`, `BufferPane`/`SuggestionViews`, `DetailPane`/`PeriodicControl`, `AgentChatPill`, `AssignNewAgentMenu`, standalone `/chat` (`@misli/chat-ui`) route hosted in the `triage-tree-chat` PySide6/QML desktop window, and cross-pane `LinkOverlay`.
 - **MCP Server:** Built-in Streamable HTTP endpoint at `http://127.0.0.1:4180/mcp` plus optional stdio CLI `triage-tree-mcp`. Tools: `triage_get_tree`, `triage_list_suggestions`, `triage_add_suggestions`, `triage_edit_suggestion`, `triage_remove_suggestions`, `triage_attach_note`, `triage_list_notes`, `triage_assign_issue`.
 
 ## Running
 ```bash
-# 1. Editable install in dev_venv
-/sync/projects/misli/dev_venv/bin/pip install -e server --no-build-isolation --no-deps
+# 1. Editable install in dev_venv (includes `[desktop]` PySide6>=6.9 for the standalone Chat window)
+/sync/projects/misli/dev_venv/bin/pip install -e 'server[desktop]' --no-build-isolation --no-deps
 
 # 2. Build frontend into server/triage_tree_server/_web_app_dist
 npm install

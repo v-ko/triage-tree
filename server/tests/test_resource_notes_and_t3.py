@@ -949,6 +949,120 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
             "launcher": "t3code",
         }
         assert opened_links == ["t3code://threads/env-local-1/agent-1"]
+        assert client.get("/api/t3/status").json()["active_thread_id"] == "agent-1"
+        agents_after_open = {ag["id"]: ag for ag in client.get("/api/agents").json()}
+        assert agents_after_open["agent-1"]["active_in_t3"] is True
+        assert agents_after_open["agent-2"]["active_in_t3"] is False
+
+
+def test_active_t3_thread_tracking_snapshot_and_live_switch(tmp_path: Path) -> None:
+    t3_home = tmp_path / "t3home"
+    (t3_home / "userdata").mkdir(parents=True)
+    (t3_home / "userdata" / "environment-id").write_text("env-local-1\n", encoding="utf-8")
+
+    bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
+    with TestClient(app) as client:
+        assert client.portal is not None
+
+        # 1. Initial shell snapshot infers the most recently opened/visited thread as active_in_t3
+        client.portal.call(
+            bridge._apply_shell_snapshot,
+            {
+                "threads": [
+                    {
+                        "id": "th-older",
+                        "projectId": "proj-1",
+                        "title": "Older Thread",
+                        "status": "completed",
+                        "lastVisitedAt": "2026-11-29T01:00:00.000Z",
+                        "opens": {"openedAt": 1_795_914_000_000, "score": 1, "picks": 1},
+                        "updatedAt": "2026-11-29T01:00:00.000Z",
+                    },
+                    {
+                        "id": "th-newest",
+                        "projectId": "proj-1",
+                        "title": "Newest Thread",
+                        "status": "completed",
+                        "lastVisitedAt": "2026-11-29T03:00:00.000Z",
+                        "opens": {"openedAt": 1_795_921_200_000, "score": 2, "picks": 1},
+                        "updatedAt": "2026-11-29T03:00:00.000Z",
+                    },
+                ],
+                "archivedThreads": [],
+            },
+        )
+        assert client.get("/api/t3/status").json()["active_thread_id"] == "th-newest"
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-newest"]["active_in_t3"] is True
+        assert agents["th-older"]["active_in_t3"] is False
+
+        # 2. Switching back to an older thread in T3 (opens.openedAt updates, even if lastVisitedAt < newest)
+        #    atomically transfers active_in_t3 from th-newest to th-older
+        client.portal.call(
+            bridge._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-older",
+                    "projectId": "proj-1",
+                    "title": "Older Thread",
+                    "status": "completed",
+                    "lastVisitedAt": "2026-11-29T01:05:00.000Z",
+                    "opens": {"openedAt": 1_795_925_000_000, "score": 2, "picks": 2},
+                    "updatedAt": "2026-11-29T01:05:00.000Z",
+                },
+            },
+        )
+        assert client.get("/api/t3/status").json()["active_thread_id"] == "th-older"
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-older"]["active_in_t3"] is True
+        assert agents["th-newest"]["active_in_t3"] is False
+
+        # 3. A non-visit update (e.g. background completion on th-newest) does not steal active_in_t3
+        client.portal.call(
+            bridge._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-newest",
+                    "projectId": "proj-1",
+                    "title": "Newest Thread",
+                    "status": "completed",
+                    "lastVisitedAt": "2026-11-29T03:00:00.000Z",
+                    "opens": {"openedAt": 1_795_921_200_000, "score": 2, "picks": 1},
+                    "latestRunCompletedAt": "2026-11-29T04:00:00.000Z",
+                    "updatedAt": "2026-11-29T04:00:00.000Z",
+                },
+            },
+        )
+        assert client.get("/api/t3/status").json()["active_thread_id"] == "th-older"
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-older"]["active_in_t3"] is True
+        assert agents["th-newest"]["active_in_t3"] is False
+
+        # 4. Self-initiated mark-as-read visit suppression prevents stealing active_in_t3
+        bridge._ignored_visit_until["th-newest"] = time.monotonic() + 5.0
+        client.portal.call(
+            bridge._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-newest",
+                    "projectId": "proj-1",
+                    "title": "Newest Thread",
+                    "status": "completed",
+                    "lastVisitedAt": "2026-11-29T04:00:00.000Z",
+                    "opens": {"openedAt": 1_795_921_200_000, "score": 2, "picks": 1},
+                    "latestRunCompletedAt": "2026-11-29T04:00:00.000Z",
+                    "updatedAt": "2026-11-29T04:00:00.000Z",
+                },
+            },
+        )
+        assert client.get("/api/t3/status").json()["active_thread_id"] == "th-older"
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-older"]["active_in_t3"] is True
+        assert agents["th-newest"]["active_in_t3"] is False
 
 
 def test_t3_context_usage_sync_and_live_updates(tmp_path: Path) -> None:
@@ -1080,4 +1194,119 @@ def test_t3_context_usage_sync_and_live_updates(tmp_path: Path) -> None:
         agents = {a["id"]: a for a in client.get("/api/agents").json()}
         assert agents["th-ctx-empty"]["context_used_tokens"] == 42000
         assert agents["th-ctx-empty"]["context_max_tokens"] == 100000
+
+
+def test_sqlite_schema_drift_never_clobbers_t3_thread_placement(tmp_path: Path) -> None:
+    """Persisted T3Thread placements survive both additive model fields and hard deserialization failures."""
+    t3_home = tmp_path / "t3home"
+    (t3_home / "userdata").mkdir(parents=True)
+    (t3_home / "userdata" / "environment-id").write_text("env-local-1\n", encoding="utf-8")
+
+    db_dir = tmp_path / "db"
+    db_path = db_dir / "triage_tree.db"
+
+    # 1. Seed a real DB with two placed T3Threads on distinct tasks
+    bridge1 = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app1 = create_app(data_dir=db_dir, t3_bridge=bridge1)
+    with TestClient(app1) as client:
+        task_a = client.post("/api/items", json={"title": "Task A"}).json()
+        task_b = client.post("/api/items", json={"title": "Task B"}).json()
+        client.post(
+            "/api/agents/th-backfill/move",
+            json={"parent_id": task_a["id"], "name": "Backfill Agent"},
+        )
+        client.post(
+            "/api/agents/th-corrupt/move",
+            json={"parent_id": task_b["id"], "name": "Protected Agent"},
+        )
+
+    # 2. Simulate schema drift directly in SQLite:
+    #    - th-backfill misses newly-added defaulted fields (additive schema evolution)
+    #    - th-corrupt has an unknown/un-deserializable field (hard schema failure)
+    with sqlite3.connect(db_path) as conn:
+        raw_a = json.loads(
+            conn.execute("SELECT data_json FROM entities WHERE id = ?", ("th-backfill",)).fetchone()[0]
+        )
+        for key in ("active_in_t3", "context_used_tokens", "context_max_tokens"):
+            raw_a.pop(key, None)
+        conn.execute(
+            "UPDATE entities SET data_json = ? WHERE id = ?",
+            (json.dumps(raw_a), "th-backfill"),
+        )
+
+        raw_b = json.loads(
+            conn.execute("SELECT data_json FROM entities WHERE id = ?", ("th-corrupt",)).fetchone()[0]
+        )
+        raw_b["unknown_removed_field"] = "keep-my-row"
+        corrupt_json_before = json.dumps(raw_b)
+        conn.execute(
+            "UPDATE entities SET data_json = ? WHERE id = ?",
+            (corrupt_json_before, "th-corrupt"),
+        )
+        conn.commit()
+
+    # 3. Restart the app and replay a full T3 shell snapshot + live event for both threads
+    bridge2 = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app2 = create_app(data_dir=db_dir, t3_bridge=bridge2)
+    with TestClient(app2) as client:
+        assert client.portal is not None
+        assert "th-corrupt" in app2.state.storage.persistence.failed_entity_ids
+
+        client.portal.call(
+            bridge2._apply_shell_snapshot,
+            {
+                "threads": [
+                    {
+                        "id": "th-backfill",
+                        "projectId": "proj-1",
+                        "title": "Backfill Agent",
+                        "status": "running",
+                        "updatedAt": "2026-12-03T09:00:00.000Z",
+                    },
+                    {
+                        "id": "th-corrupt",
+                        "projectId": "proj-1",
+                        "title": "Protected Agent",
+                        "status": "running",
+                        "updatedAt": "2026-12-03T09:00:00.000Z",
+                    },
+                ],
+                "archivedThreads": [],
+            },
+        )
+        client.portal.call(
+            bridge2._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-corrupt",
+                    "projectId": "proj-1",
+                    "title": "Protected Agent",
+                    "status": "completed",
+                    "updatedAt": "2026-12-03T09:01:00.000Z",
+                },
+            },
+        )
+
+        # Backfilled thread kept its exact Task A assignment and updated live state;
+        # failed-to-load thread was NOT recreated as an unplaced ghost.
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-backfill"]["parent_id"] == task_a["id"]
+        assert agents["th-backfill"]["display_state"] == "running"
+        assert "th-corrupt" not in agents
+
+        # Even an explicit store write attempt for the failed ID must not overwrite its SQLite row
+        client.post(
+            "/api/agents/th-corrupt/move",
+            json={"parent_id": "__buffer_root__", "name": "Attempted Clobber"},
+        )
+
+    # 4. Raw SQLite row for th-corrupt is still intact on disk with its original Task B parent_id
+    with sqlite3.connect(db_path) as conn:
+        corrupt_json_after = conn.execute(
+            "SELECT data_json FROM entities WHERE id = ?", ("th-corrupt",)
+        ).fetchone()[0]
+    assert corrupt_json_after == corrupt_json_before
+    assert json.loads(corrupt_json_after)["parent_id"] == task_b["id"]
+
 

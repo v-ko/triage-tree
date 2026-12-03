@@ -124,10 +124,6 @@ export const StatusMenuButton: React.FC<{
 
   const handleSelectIssueStatus = (next: IssueStatus) => {
     setMenuOpen(false);
-    if (next === "done" && item.isPeriodicSelf) {
-      treeActions.toggleDoneItem(state, item.id);
-      return;
-    }
     if (next === currentStatus) return;
     treeActions.setIssueStatus(state, item.id, next);
   };
@@ -179,10 +175,6 @@ export const StatusMenuButton: React.FC<{
             ) : (
               ISSUE_STATUS_OPTIONS.map((opt) => {
                 const isActive = opt.value === currentStatus;
-                const label =
-                  opt.value === "done" && item.isPeriodicSelf
-                    ? "Complete cycle"
-                    : opt.label;
                 return (
                   <React.Fragment key={opt.cssKey}>
                     {opt.sepBefore && <div className="status-menu-sep" />}
@@ -197,7 +189,7 @@ export const StatusMenuButton: React.FC<{
                       <span className={`status-menu-icon state-${opt.cssKey}`}>
                         {renderStatusGlyph(opt.value)}
                       </span>
-                      <span className="status-menu-label">{label}</span>
+                      <span className="status-menu-label">{opt.label}</span>
                       {isActive && <span className="status-menu-check">✓</span>}
                     </button>
                   </React.Fragment>

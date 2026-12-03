@@ -6,6 +6,10 @@ import {
   PRIORITY_HORIZON_OPTIONS,
   PriorityHorizon,
 } from "../model/TaskItem";
+import {
+  parsePriorityFormula,
+  type PriorityFormulaId,
+} from "../model/priorityScore";
 
 const STORAGE_KEY = "triage-tree:ui-state:v1";
 const LEGACY_HIDE_PRIVATE_KEY = "triage-tree:hidePrivate";
@@ -27,11 +31,12 @@ export interface PersistedUiState {
   sidePane: RightPaneMode;
   bufferCollapsed: boolean;
   bufferWidth: number;
-  chatWidth: number;
   selfName: string;
   collapsedIds: string[];
   prioritySkips: Record<string, PrioritySkipEntry>;
   priorityHorizon: PriorityHorizon;
+  priorityFormula: PriorityFormulaId;
+  priorityMinScore: number;
 }
 
 export interface LoadedUiState {
@@ -85,8 +90,6 @@ export function loadUiState(): LoadedUiState {
       if (typeof parsed.bufferCollapsed === "boolean") values.bufferCollapsed = parsed.bufferCollapsed;
       const bw = clampNumber(parsed.bufferWidth, 240, 1000);
       if (bw !== undefined) values.bufferWidth = bw;
-      const cw = clampNumber(parsed.chatWidth, 320, 1200);
-      if (cw !== undefined) values.chatWidth = cw;
       if (typeof parsed.selfName === "string" && parsed.selfName.trim()) {
         values.selfName = parsed.selfName.trim();
       }
@@ -114,6 +117,11 @@ export function loadUiState(): LoadedUiState {
       }
       const horizon = parsePriorityHorizon(parsed.priorityHorizon);
       if (horizon) values.priorityHorizon = horizon;
+      const formula = parsePriorityFormula(parsed.priorityFormula);
+      if (formula) values.priorityFormula = formula;
+      if (typeof parsed.priorityMinScore === "number" && Number.isFinite(parsed.priorityMinScore)) {
+        values.priorityMinScore = Math.round(Math.max(0, Math.min(10, parsed.priorityMinScore)) * 10) / 10;
+      }
       return { values, hasCollapsedIds };
     }
 
@@ -143,11 +151,12 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     sidePane: state.sidePane,
     bufferCollapsed: state.bufferCollapsed,
     bufferWidth: state.bufferWidth,
-    chatWidth: state.chatWidth,
     selfName: state.selfName,
     collapsedIds: Array.from(state.collapsedIds).sort(),
     prioritySkips: Object.fromEntries(state.prioritySkips.entries()),
     priorityHorizon: state.priorityHorizon,
+    priorityFormula: state.priorityFormula,
+    priorityMinScore: state.priorityMinScore,
   };
 }
 

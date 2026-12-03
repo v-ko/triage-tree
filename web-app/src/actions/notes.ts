@@ -1,7 +1,8 @@
+import { runInAction } from "mobx";
 import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
-import { AppViewState, NoteViewState } from "../AppViewState";
+import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
 import { ensureTaskItemInStore } from "./tree";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
@@ -76,11 +77,13 @@ export function formatAgentDispatchPrompt(
   };
 
   const directiveByKind: Record<AgentDispatchKind, string> = {
-    implement: "Please start implementing this issue.",
+    implement:
+      "Please start implementing this issue. Commit your changes at the end of the implementation.",
     review: "Please review the completed work for this issue and report any findings.",
     assess: "Please assess this issue, inspect the relevant context, clarify open questions, and report back before implementing.",
     plan: "Please inspect the relevant context, clarify open questions, and propose a plan before implementing.",
-    continue: "Please check the current progress and continue implementing the remaining work.",
+    continue:
+      "Please check the current progress and continue implementing the remaining work. Commit your changes at the end of the implementation.",
     "next-step": "Please inspect the context and take or propose the next step for this issue.",
   };
 
@@ -121,30 +124,31 @@ class NoteActions {
   }
 
   @action
-  openT3Chat(state: AppViewState, threadId: string): void {
+  setActiveChatThread(state: AppViewState, threadId: string | null): void {
+    state.activeChatThreadId = threadId || null;
+  }
+
+  async openT3Chat(state: AppViewState, threadId: string): Promise<void> {
     if (!threadId) return;
-    if (state.activeChatThreadId === threadId) {
-      state.activeChatThreadId = null;
-      return;
+    try {
+      await triage.t3.openChatWindow(threadId);
+    } catch (err) {
+      const fullMsg = err instanceof Error ? err.message : String(err);
+      console.error("[TriageTree] Failed to open Chat window:", fullMsg, err);
+      const lines = fullMsg
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const summary =
+        lines.length > 1
+          ? `${lines[0]} — ${lines[lines.length - 1]} (full details in console)`
+          : fullMsg;
+      this.setStatusBanner(
+        state,
+        { kind: "error", message: `Could not open Chat window: ${summary}` },
+        10000
+      );
     }
-    state.activeChatThreadId = threadId;
-  }
-
-  @action
-  openNoteChat(state: AppViewState, note: NoteViewState): void {
-    const ref = note.t3Ref;
-    if (!ref || !isLocalT3Ref(ref, state.t3EnvironmentId)) return;
-    this.openT3Chat(state, ref.threadId);
-  }
-
-  @action
-  closeChat(state: AppViewState): void {
-    state.activeChatThreadId = null;
-  }
-
-  @action
-  setChatWidth(state: AppViewState, width: number): void {
-    state.chatWidth = width;
   }
 
   @action
@@ -425,6 +429,15 @@ class NoteActions {
     const agent = store.getAgent(agentId);
     if (!agent || !agent.pendingDispatch) return;
     agent.replace({ pending_dispatch: false });
+    store.updateOne(agent);
+  }
+
+  @action
+  restoreAgentPending(_state: AppViewState, agentId: string): void {
+    const store = triage.storage.store;
+    const agent = store.getAgent(agentId);
+    if (!agent || agent.pendingDispatch) return;
+    agent.replace({ pending_dispatch: true });
     store.updateOne(agent);
   }
 
@@ -722,6 +735,9 @@ class NoteActions {
     const envId = ref.environmentId || state.t3EnvironmentId;
     try {
       await triage.t3.openThreadInT3(ref.threadId, envId);
+      runInAction(() => {
+        state.t3ActiveThreadId = ref.threadId;
+      });
     } catch {
       if (fallbackWebUrl) {
         window.open(fallbackWebUrl, "_blank", "noopener,noreferrer");
@@ -743,7 +759,7 @@ class NoteActions {
       state.threadOpenTarget === "triage-tree" &&
       isLocalT3Ref(ref, state.t3EnvironmentId)
     ) {
-      this.openT3Chat(state, ref.threadId);
+      await this.openT3Chat(state, ref.threadId);
       return;
     }
     await this.openInT3(state, ref, fallbackWebUrl);

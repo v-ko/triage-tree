@@ -4,7 +4,7 @@ import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
-import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
+import { T3Thread } from "../model/Agent";
 import { Folder } from "../model/Folder";
 import {
   joinNoteTitleAndBody,
@@ -12,6 +12,7 @@ import {
   Note,
   splitNoteTitleAndBody,
 } from "../model/Note";
+import type { PriorityFormulaId } from "../model/priorityScore";
 import {
   addPeriodIso,
   BUFFER_ROOT_ID,
@@ -705,11 +706,11 @@ class TreeActions {
         period: norm,
         period_days: normDays || null,
         next_due: resolvedDue,
-        last_done: item.lastDone || todayIso(),
+        last_done: item.lastDone || null,
         frozen: false,
         frozen_until: null,
         frozen_since: null,
-        status: item.status === "done" || item.status === "rejected" ? "" : item.status,
+        status: item.status === "rejected" ? "" : item.status,
       });
     }
     store.updateOne(item);
@@ -720,27 +721,12 @@ class TreeActions {
   }
 
   @action
-  completePeriodicOccurrence(state: AppViewState, id: string): void {
+  resetPeriodicDone(state: AppViewState, id: string): void {
     const store = triage.storage.store;
     const item = store.getItem(id);
     if (!item || !isPeriodicTask({ period: item.period })) return;
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
-
-    const today = todayIso();
-    const norm = normalizePeriodSpec(item.period);
-    const nextDue = nextPeriodicDueDate(norm, item.nextDue, today, item.periodDays);
-    item.replace({
-      period: norm,
-      next_due: nextDue,
-      last_done: today,
-    });
-    store.updateOne(item);
-
-    if (state.reviewMode) {
-      advanceReviewAfterMutation(state, prevIdx);
-    }
+    if (item.status !== "done") return;
+    this.setIssueStatus(state, id, "ready");
   }
 
   @action
@@ -837,7 +823,7 @@ class TreeActions {
       node instanceof TaskItem &&
       isPeriodicDueTask({ status: node.status, period: node.period, nextDue: node.nextDue })
     ) {
-      this.completePeriodicOccurrence(state, id);
+      this.setIssueStatus(state, id, "done");
     } else if (node instanceof TaskItem && isPeriodicTask({ period: node.period })) {
       this.setPeriodicState(state, id, "", "");
     } else {
@@ -1111,15 +1097,22 @@ class TreeActions {
           ? cleanDue
           : nextPeriodicDueDate(normPeriod, "", todayIso(), normDays)
         : null;
-      const resolvedLastDone = hasPeriod
-        ? (existing instanceof TaskItem ? existing.lastDone : null) || todayIso()
-        : null;
-      const nextStatus: IssueStatus = effFrozen
-        ? ""
-        : hasPeriod && (draft.status === "done" || draft.status === "rejected")
-          ? ""
-          : draft.status;
+      const existingHistory = existing instanceof TaskItem ? existing.periodHistory : [];
+      const existingWasDone = existing instanceof TaskItem && existing.status === "done";
+      const existingLastDone = existing instanceof TaskItem ? existing.lastDone : null;
+      const nextStatus: IssueStatus = effFrozen ? "" : draft.status;
       const nextFrozen = !nextStatus && effFrozen;
+      const resolvedLastDone = !hasPeriod
+        ? null
+        : nextStatus === "done"
+          ? existingWasDone && existingLastDone
+            ? existingLastDone
+            : todayIso()
+          : existingWasDone
+            ? (existingHistory.length > 0
+                ? existingHistory[existingHistory.length - 1].completed_at
+                : null)
+            : existingLastDone;
       if (nextStatus === "done" || nextStatus === "rejected") {
         delete cleanMeta.hot;
       }
@@ -1137,6 +1130,7 @@ class TreeActions {
         period_days: hasPeriod ? normDays || null : null,
         next_due: resolvedDue,
         last_done: resolvedLastDone,
+        period_history: existingHistory,
         depends_on: existingDeps,
         human_assignee: existing instanceof TaskItem ? existing.humanAssignee : null,
         last_assignee_name: existing instanceof TaskItem ? existing.lastAssigneeName : null,
@@ -1241,25 +1235,33 @@ class TreeActions {
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    if (!status) {
-      item.replace({ status: "" });
-    } else {
-      const patch: Partial<TaskItem["_data"]> = {
-        status,
-        frozen: false,
-      };
-      if (status === "done" || status === "rejected") {
-        patch.frozen_until = null;
-        patch.frozen_since = null;
-      }
-      if (status === "rejected") {
-        patch.period = null;
-        patch.period_days = null;
-        patch.next_due = null;
-        patch.last_done = null;
-      }
-      item.replace(patch);
+    const isPeriodic = isPeriodicTask({ period: item.period });
+    const patch: Partial<TaskItem["_data"]> = {
+      status,
+    };
+    if (status) {
+      patch.frozen = false;
     }
+    if (status === "done" || status === "rejected") {
+      patch.frozen_until = null;
+      patch.frozen_since = null;
+    }
+    if (isPeriodic) {
+      if (status === "done" && item.status !== "done") {
+        patch.last_done = todayIso();
+      } else if (status !== "done" && item.status === "done") {
+        const prevHistory = item.periodHistory;
+        patch.last_done =
+          prevHistory.length > 0 ? prevHistory[prevHistory.length - 1].completed_at : null;
+      }
+    }
+    if (status === "rejected") {
+      patch.period = null;
+      patch.period_days = null;
+      patch.next_due = null;
+      patch.last_done = null;
+    }
+    item.replace(patch);
     store.updateOne(item);
 
     if (state.reviewMode) {
@@ -1308,12 +1310,9 @@ class TreeActions {
       this.setDoneState(state, id, !node.done);
       return;
     }
-    if (node instanceof TaskItem && isPeriodicTask({ period: node.period })) {
-      this.completePeriodicOccurrence(state, id);
-      return;
-    }
     const isDone = node instanceof TaskItem && node.status === "done";
-    this.setIssueStatus(state, id, isDone ? "" : "done");
+    const isPeriodic = node instanceof TaskItem && isPeriodicTask({ period: node.period });
+    this.setIssueStatus(state, id, isDone ? (isPeriodic ? "ready" : "") : "done");
   }
 
   @action
@@ -1370,15 +1369,27 @@ class TreeActions {
   }
 
   /**
-   * Archive one or more TreeNodes atomically, recording `last_assignee_name` on
-   * swept TaskItems and rescuing every contained Agent to the nearest surviving
-   * non-archived enclosing Project lobby (or Buffer; settled/archived agents go to unplaced).
+   * Archive one or more TreeNodes (and/or explicitly selected settled Agents) atomically:
+   * - Records `last_assignee_name` on swept TaskItems.
+   * - Removes agents listed in `opts.archiveAgentIds` (and already-archived agents not in
+   *   `opts.keepAgentIds`) from TriageTree.
+   * - Rescues all remaining agents on swept nodes — including settled agents left unchecked —
+   *   to the nearest surviving non-archived enclosing Folder lobby (or Buffer).
    */
   @action
-  archiveItems(state: AppViewState, ids: readonly string[]): number {
+  archiveItems(
+    state: AppViewState,
+    ids: readonly string[],
+    opts?: {
+      archiveAgentIds?: readonly string[];
+      keepAgentIds?: readonly string[];
+    }
+  ): number {
     const store = triage.storage.store;
     const nowIso = new Date().toISOString();
     const idSet = new Set(ids);
+    const archiveAgentIdSet = new Set(opts?.archiveAgentIds ?? []);
+    const keepAgentIdSet = new Set(opts?.keepAgentIds ?? []);
     const newlyArchivedRootIds = new Set<string>();
     const rootNodes: AnyTreeNode[] = [];
 
@@ -1388,7 +1399,7 @@ class TreeActions {
       newlyArchivedRootIds.add(node.id);
       rootNodes.push(node);
     }
-    if (rootNodes.length === 0) return 0;
+    if (rootNodes.length === 0 && archiveAgentIdSet.size === 0) return 0;
 
     // Collect every node swept into the archive (root + non-archived descendants)
     const sweptNodes: AnyTreeNode[] = [];
@@ -1420,7 +1431,9 @@ class TreeActions {
       return first;
     };
 
-    const movedAgentIds = new Set<string>();
+    const handledAgentIds = new Set<string>();
+    const removedAgentIds = new Set<string>();
+
     for (const swept of sweptNodes) {
       const agentsHere = store.agentsOf(swept.id);
       let recordedName: string | null = null;
@@ -1444,23 +1457,38 @@ class TreeActions {
         changes.push(swept.changeFrom(updated));
       }
 
-      // Rescue all agents under this swept node
+      // Handle agents under this swept node
       const rescueParent =
         store.findEnclosingFolderId(swept.parentId, sweptIds) ?? BUFFER_ROOT_ID;
       for (const ag of agentsHere) {
-        if (movedAgentIds.has(ag.id)) continue;
-        movedAgentIds.add(ag.id);
-        const isSettledOrArchived =
-          ag instanceof T3Thread && (ag.settled || ag.archived);
-        const dest = isSettledOrArchived ? UNPLACED_AGENTS_ROOT_ID : rescueParent;
+        if (handledAgentIds.has(ag.id)) continue;
+        handledAgentIds.add(ag.id);
+        const shouldRemove =
+          archiveAgentIdSet.has(ag.id) ||
+          (ag instanceof T3Thread && ag.archived && !keepAgentIdSet.has(ag.id));
+        if (shouldRemove) {
+          changes.push(Change.delete(ag));
+          removedAgentIds.add(ag.id);
+          continue;
+        }
         const updatedAg = ag.copy();
         updatedAg.replace({
-          parent_id: dest,
+          parent_id: rescueParent,
           pending_dispatch: false,
-          rank: nextRescueRank(dest),
+          rank: nextRescueRank(rescueParent),
         });
         changes.push(ag.changeFrom(updatedAg));
       }
+    }
+
+    // Remove explicitly archived agents that live outside the swept nodes (e.g. lobbies, Buffer, open issues)
+    for (const aid of archiveAgentIdSet) {
+      if (handledAgentIds.has(aid)) continue;
+      const ag = store.getAgent(aid);
+      if (!ag) continue;
+      handledAgentIds.add(aid);
+      changes.push(Change.delete(ag));
+      removedAgentIds.add(ag.id);
     }
 
     const prevIdx =
@@ -1470,6 +1498,10 @@ class TreeActions {
 
     if (changes.length > 0) {
       store.applyDelta(Delta.fromChanges(changes));
+    }
+
+    if (state.activeChatThreadId && removedAgentIds.has(state.activeChatThreadId)) {
+      state.activeChatThreadId = null;
     }
 
     const isArchivedNow = (nodeId: string): boolean => store.isEffectivelyArchived(nodeId);
@@ -1497,7 +1529,66 @@ class TreeActions {
     if (state.reviewMode && state.reviewId && isArchivedNow(state.reviewId)) {
       advanceReviewAfterMutation(state, prevIdx);
     }
-    return newlyArchivedRootIds.size;
+    return newlyArchivedRootIds.size + removedAgentIds.size;
+  }
+
+  /**
+   * Archive selected settled items and settled T3 agents together.
+   * Dispatches `thread.archive` in T3 for each selected agent before removing it from TriageTree;
+   * any agent whose T3 archive fails is preserved (and drops to lobby if its issue was archived).
+   */
+  async archiveSettled(
+    state: AppViewState,
+    itemIds: readonly string[],
+    agentIds: readonly string[],
+    keepAgentIds: readonly string[] = []
+  ): Promise<{
+    archivedItems: number;
+    archivedAgents: number;
+    failedAgents: Array<{ id: string; name: string; error: string }>;
+  }> {
+    const store = triage.storage.store;
+    const succeededAgentIds: string[] = [];
+    const failedAgents: Array<{ id: string; name: string; error: string }> = [];
+
+    const uniqueAgentIds = Array.from(new Set(agentIds));
+    const results = await Promise.allSettled(
+      uniqueAgentIds.map(async (aid) => {
+        const ag = store.getAgent(aid);
+        if (!ag) return { id: aid, skipped: true };
+        if (ag instanceof T3Thread && !ag.archived) {
+          await triage.t3.updateThreadState(ag.id, "archive");
+        }
+        return { id: aid, skipped: false };
+      })
+    );
+
+    results.forEach((res, idx) => {
+      const aid = uniqueAgentIds[idx];
+      if (res.status === "fulfilled") {
+        if (!res.value.skipped) succeededAgentIds.push(aid);
+      } else {
+        const ag = store.getAgent(aid);
+        const msg = res.reason instanceof Error ? res.reason.message : String(res.reason);
+        failedAgents.push({ id: aid, name: ag?.name || aid, error: msg });
+      }
+    });
+
+    const keepAll = [...keepAgentIds, ...failedAgents.map((f) => f.id)];
+    const archivedItemsCount = itemIds.filter((id) => {
+      const node = store.getNode(id);
+      return Boolean(node && !node.archivedAt);
+    }).length;
+    this.archiveItems(state, itemIds, {
+      archiveAgentIds: succeededAgentIds,
+      keepAgentIds: keepAll,
+    });
+
+    return {
+      archivedItems: archivedItemsCount,
+      archivedAgents: succeededAgentIds.length,
+      failedAgents,
+    };
   }
 
   @action
@@ -1840,6 +1931,16 @@ class TreeActions {
   @action
   setPriorityHorizon(state: AppViewState, horizon: PriorityHorizon): void {
     state.priorityHorizon = horizon;
+  }
+
+  @action
+  setPriorityFormula(state: AppViewState, formula: PriorityFormulaId): void {
+    state.priorityFormula = formula;
+  }
+
+  @action
+  setPriorityMinScore(state: AppViewState, minScore: number): void {
+    state.priorityMinScore = Math.round(Math.max(0, Math.min(10, minScore)) * 10) / 10;
   }
 
   @action

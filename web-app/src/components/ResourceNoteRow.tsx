@@ -22,9 +22,6 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
     const localFileKind = note.localFileKind;
     const isLocalT3 = isLocalT3Ref(t3Ref, state.t3EnvironmentId);
     const live = t3Ref && isLocalT3 ? state.agentsById.get(t3Ref.threadId) ?? null : null;
-    const isActiveChat = Boolean(
-      t3Ref && isLocalT3 && state.activeChatThreadId === t3Ref.threadId
-    );
     const displayTitle =
       (live?.rawName && live.rawName !== "New thread" ? live.rawName : "") ||
       note.text ||
@@ -88,7 +85,6 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
           t3Ref ? "is-t3" : "",
           localFileKind === "review" ? "is-gr-doc" : "",
           localFileKind === "doc" ? "is-md-doc" : "",
-          isActiveChat ? "is-chat-open" : "",
           displayState === "settled" ? "is-settled" : "",
           displayState === "done" ? "is-unread" : "",
           displayState === "running" ? "is-running" : "",
@@ -118,13 +114,13 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               title={displayTitle}
               tooltip={
                 isLocalT3
-                  ? `${displayTitle}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3" : "TriageTree"} · right-click for options · drag onto an issue · Ctrl+drag to fork`
+                  ? `${displayTitle}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"} · right-click for options · drag onto an issue · Ctrl+drag to fork`
                   : `${displayTitle}\nRemote T3 thread — click to open in T3 Code`
               }
               displayState={displayState}
               isLocalT3={isLocalT3}
-              isActiveChat={isActiveChat}
               isArchived={Boolean(live?.archived)}
+              isOpenedInT3={isLocalT3 && state.isThreadOpenedInT3(t3Ref.threadId)}
               contextUsedTokens={live?.contextUsedTokens ?? null}
               contextMaxTokens={live?.contextMaxTokens ?? null}
               snoozedUntil={live?.snoozedUntil ?? null}
@@ -135,16 +131,14 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               onOpen={handleOpen}
               altOpenLabel={
                 state.threadOpenTarget === "t3"
-                  ? isActiveChat
-                    ? "Close chat here"
-                    : "Open in TriageTree"
+                  ? "Open in Chat window"
                   : "Open in T3 Code"
               }
               onOpenAlt={
                 isLocalT3
                   ? () => {
                       if (state.threadOpenTarget === "t3") {
-                        noteActions.openT3Chat(state, t3Ref.threadId);
+                        void noteActions.openT3Chat(state, t3Ref.threadId);
                       } else {
                         void noteActions.openInT3(state, t3Ref, webUrl);
                       }
@@ -192,7 +186,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
             <button
               type="button"
               className="note-action-btn ext-btn"
-              title={`Open thread in ${state.threadOpenTarget === "t3" ? "T3 Code" : "TriageTree"}`}
+              title={`Open thread in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"}`}
               onClick={(e) => {
                 e.stopPropagation();
                 void noteActions.openThread(state, t3Ref, webUrl);

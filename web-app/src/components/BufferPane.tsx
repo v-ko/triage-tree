@@ -310,7 +310,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         {/* First-class Agent entities parked in Buffer */}
         {bufferAgents.map((agent) => {
           const isLocalT3 = agent.isLocalT3(state.t3EnvironmentId);
-          const isActiveChat = isLocalT3 && state.activeChatThreadId === agent.id;
           const webUrl = agent.webUrl(state.t3EnvironmentId);
           const inlineSugg = inlineByEntityId.get(agent.id) ?? null;
           const isSuggActive = Boolean(
@@ -328,7 +327,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                 "buf-card buf-note-card is-t3",
                 inlineSugg ? "has-suggestion" : "",
                 isSuggActive ? "sugg-active" : "",
-                isActiveChat || isSuggSelected ? "selected" : "",
+                isSuggSelected ? "selected" : "",
                 agent.displayState === "settled" ? "is-settled" : "",
                 agent.displayState === "done" ? "is-unread" : "",
               ]
@@ -356,13 +355,13 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   title={agent.name}
                   tooltip={
                     isLocalT3
-                      ? `${agent.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3" : "TriageTree"} · right-click for options · drag onto a folder or issue · Ctrl+drag to fork`
+                      ? `${agent.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"} · right-click for options · drag onto a folder or issue · Ctrl+drag to fork`
                       : agent.uri
                   }
                   displayState={agent.displayState}
                   isLocalT3={isLocalT3}
-                  isActiveChat={isActiveChat}
                   isArchived={agent.archived}
+                  isOpenedInT3={isLocalT3 && state.isThreadOpenedInT3(agent.id)}
                   contextUsedTokens={agent.contextUsedTokens}
                   contextMaxTokens={agent.contextMaxTokens}
                   snoozedUntil={agent.snoozedUntil}
@@ -374,16 +373,14 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   }}
                   altOpenLabel={
                     state.threadOpenTarget === "t3"
-                      ? isActiveChat
-                        ? "Close chat here"
-                        : "Open in TriageTree"
+                      ? "Open in Chat window"
                       : "Open in T3 Code"
                   }
                   onOpenAlt={
                     isLocalT3
                       ? () => {
                           if (state.threadOpenTarget === "t3") {
-                            noteActions.openT3Chat(state, agent.id);
+                            void noteActions.openT3Chat(state, agent.id);
                           } else {
                             void noteActions.openInT3(state, agent.t3Ref, webUrl);
                           }
@@ -769,7 +766,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   )}
                   {frozenUntil && (
                     <span className={`buf-due-badge ${item.isFrozenRipened ? "ripened" : ""}`}>
-                      Due {frozenUntil}
+                      Start {frozenUntil}
                     </span>
                   )}
                 </div>

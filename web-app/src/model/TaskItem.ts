@@ -1,7 +1,7 @@
 import { entityType } from "sivkit/model/Entity";
 import { createId } from "sivkit/util/base";
 import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode, TreeNodeData } from "./TreeNode";
-import type { IssueStatus, ItemMetadata } from "./taskLogic";
+import type { IssueStatus, ItemMetadata, PeriodHistoryEntry } from "./taskLogic";
 
 export * from "./taskLogic";
 export { BUFFER_ROOT_ID, TREE_ROOT_ID };
@@ -18,6 +18,7 @@ export interface TaskItemData extends TreeNodeData {
   period_days: string | null;
   next_due: string | null;
   last_done: string | null;
+  period_history: PeriodHistoryEntry[];
   depends_on: string[];
   human_assignee: string | null;
   last_assignee_name: string | null;
@@ -53,6 +54,7 @@ export class TaskItem extends TreeNode<TaskItemData> {
       period_days: opts?.period_days ?? null,
       next_due: opts?.next_due ?? null,
       last_done: opts?.last_done ?? null,
+      period_history: opts?.period_history ? opts.period_history.map((e) => ({ ...e })) : [],
       depends_on: opts?.depends_on ? [...opts.depends_on] : [],
       human_assignee: opts?.human_assignee ?? null,
       last_assignee_name: opts?.last_assignee_name ?? null,
@@ -95,6 +97,9 @@ export class TaskItem extends TreeNode<TaskItemData> {
   }
   get lastDone(): string | null {
     return this._data.last_done;
+  }
+  get periodHistory(): PeriodHistoryEntry[] {
+    return this._data.period_history || [];
   }
   get dependsOn(): string[] {
     return this._data.depends_on || [];

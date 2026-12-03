@@ -3,13 +3,15 @@ import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import type { AppViewState } from "../AppViewState";
 import { noteActions } from "../actions/notes";
+import { treeActions } from "../actions/tree";
+import { copyItemRefsToClipboard, getContextMenuCopyIds } from "../actions/clipboard";
 import { triage } from "../facade";
 import type {
   T3CatalogModel,
   T3CatalogProvider,
   T3ModelSelection,
 } from "../services/T3Service";
-import { UserIcon } from "./Icons";
+import { CopyIcon, UserIcon } from "./Icons";
 
 export interface ItemContextMenuState {
   itemId: string;
@@ -89,7 +91,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const estW = expanded ? 308 : 272;
-      const estH = expanded ? 360 : 102;
+      const estH = expanded ? 516 : 276;
       let left = menu.x;
       let top = menu.y;
       if (left + estW > vw - 10) left = Math.max(10, vw - estW - 10);
@@ -242,6 +244,10 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
     };
 
     const disabled = busy || !state.t3Connected;
+    const menuTaskItem = state.itemsById.get(menu.itemId) ?? null;
+    const isPeriodicItem = Boolean(menuTaskItem?.isPeriodicSelf);
+    const isPeriodicDone = Boolean(menuTaskItem?.isPeriodicSelf && menuTaskItem.isDone);
+    const copyIds = getContextMenuCopyIds(state, menu.itemId);
 
     return createPortal(
       <div
@@ -292,26 +298,6 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
             {expanded ? "▴" : "▾"}
           </button>
         </div>
-
-        {!menu.isFolder && (
-          <button
-            type="button"
-            className="item-ctx-primary"
-            disabled={busy}
-            title={`Assign this issue to ${state.selfName}`}
-            onClick={() => {
-              noteActions.assignSelfToItem(state, menu.itemId);
-              onClose();
-            }}
-          >
-            <span className="item-ctx-icon human">
-              <UserIcon />
-            </span>
-            <span className="item-ctx-text">
-              <span className="item-ctx-title">Assign to {state.selfName}</span>
-            </span>
-          </button>
-        )}
 
         {expanded && (
           <div className="item-ctx-chooser">
@@ -427,6 +413,121 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
             </div>
           </div>
         )}
+
+        {!menu.isFolder && (
+          <button
+            type="button"
+            className="item-ctx-primary"
+            disabled={busy}
+            title={`Assign this issue to ${state.selfName}`}
+            onClick={() => {
+              noteActions.assignSelfToItem(state, menu.itemId);
+              onClose();
+            }}
+          >
+            <span className="item-ctx-icon human">
+              <UserIcon />
+            </span>
+            <span className="item-ctx-text">
+              <span className="item-ctx-title">Assign to {state.selfName}</span>
+            </span>
+          </button>
+        )}
+
+        {isPeriodicItem && (
+          <>
+            <div className="item-ctx-sep" />
+            <button
+              type="button"
+              className="item-ctx-primary"
+              disabled={busy || !isPeriodicDone}
+              title={
+                isPeriodicDone
+                  ? "Clear done status for the current cycle without shifting the schedule"
+                  : "Current cycle is not marked done"
+              }
+              onClick={() => {
+                treeActions.resetPeriodicDone(state, menu.itemId);
+                onClose();
+              }}
+            >
+              <span className="item-ctx-icon reset">↺</span>
+              <span className="item-ctx-text">
+                <span className="item-ctx-title">Reset done state</span>
+                <span className="item-ctx-sub">
+                  {isPeriodicDone
+                    ? menuTaskItem?.nextDue
+                      ? `Current cycle · start ${menuTaskItem.nextDue}`
+                      : "Current cycle"
+                    : "Not marked done"}
+                </span>
+              </span>
+            </button>
+          </>
+        )}
+
+        <div className="item-ctx-sep" />
+
+        <button
+          type="button"
+          className="item-ctx-primary"
+          disabled={busy || copyIds.length === 0}
+          title={
+            copyIds.length > 1
+              ? `Copy ${copyIds.length} selected item references for agent chat (Ctrl+C)`
+              : "Copy item reference for agent chat (Ctrl+C)"
+          }
+          onClick={() => {
+            void copyItemRefsToClipboard(state, copyIds);
+            onClose();
+          }}
+        >
+          <span className="item-ctx-icon copy">
+            <CopyIcon />
+          </span>
+          <span className="item-ctx-text">
+            <span className="item-ctx-title">
+              {copyIds.length > 1 ? `Copy ${copyIds.length} references` : "Copy reference"}
+            </span>
+          </span>
+          <span className="item-ctx-kbd">Ctrl+C</span>
+        </button>
+
+        <div className="item-ctx-sep" />
+
+        <button
+          type="button"
+          className="item-ctx-primary"
+          disabled={busy}
+          title="Create a new sibling item below (N)"
+          onClick={() => {
+            treeActions.addTreeItem(state, "", menu.itemId, false, true);
+            onClose();
+          }}
+        >
+          <span className="item-ctx-icon create">+</span>
+          <span className="item-ctx-text">
+            <span className="item-ctx-title">Create item</span>
+          </span>
+          <span className="item-ctx-kbd">N</span>
+        </button>
+
+        <button
+          type="button"
+          className="item-ctx-primary"
+          disabled={busy}
+          title="Create a new child item inside (Tab)"
+          onClick={() => {
+            treeActions.addTreeItem(state, "", menu.itemId, true, true);
+            onClose();
+          }}
+        >
+          <span className="item-ctx-icon create">↳</span>
+          <span className="item-ctx-text">
+            <span className="item-ctx-title">Create child item</span>
+          </span>
+          <span className="item-ctx-kbd">Tab</span>
+        </button>
 
         {error && <div className="item-ctx-error">{error}</div>}
       </div>,

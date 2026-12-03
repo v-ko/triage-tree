@@ -1,5 +1,15 @@
-export const SERVER_BASE_URL: string =
-  import.meta.env.VITE_SERVER_URL || window.location.origin;
+declare global {
+  interface Window {
+    TRIAGE_TREE_SERVER_URL?: string;
+    __triageSetChatThread?: (threadId: string | null) => boolean;
+  }
+}
+
+export const SERVER_BASE_URL: string = (
+  window.TRIAGE_TREE_SERVER_URL ||
+  import.meta.env.VITE_SERVER_URL ||
+  window.location.origin
+).replace(/\/+$/, "");
 
 function wsBase(): string {
   const url = new URL(SERVER_BASE_URL);
@@ -18,3 +28,4 @@ export function configStoreWsUrl(): string {
 export function t3ChatWsUrl(threadId: string): string {
   return `${wsBase()}/ws/t3/chat/${encodeURIComponent(threadId)}`;
 }
+

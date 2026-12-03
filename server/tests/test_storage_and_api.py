@@ -628,3 +628,139 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             settings_ent2 = next(e for e in init2["entities"] if e["id"] == "user-settings")
             assert settings_ent2["thread_open_target"] == "t3"
 
+
+def test_periodic_rollover_history_and_sqlite_backfill(tmp_path: Path) -> None:
+    from triage_tree_server.model.periodic import (
+        compute_period_rollover,
+        upcoming_periodic_due_date,
+    )
+
+    # 1. Cadence anchor preservation for early, late monthly, and biweekly weekday completions
+    # Early completion waits until after current next_due's cycle ends
+    assert upcoming_periodic_due_date("1w", "2026-04-25", "2026-04-20") == "2026-05-02"
+    # Late monthly completion anchored on Jan 31 jumps past Mar 5 to Mar 31 (no day drift)
+    assert upcoming_periodic_due_date("1m", "2026-01-31", "2026-03-05") == "2026-03-31"
+    # Biweekly Mon/Fri anchored on 2026-04-06 (Mon): completing late on 2026-04-14 (off-week Tue)
+    # lands on the next scheduled bucket's Monday (2026-04-20)
+    assert upcoming_periodic_due_date("2w", "2026-04-06", "2026-04-14", "1,5") == "2026-04-20"
+    # Before rollover date, compute_period_rollover is a no-op
+    assert (
+        compute_period_rollover(
+            status="done",
+            period="1w",
+            period_days=None,
+            next_due="2026-04-25",
+            last_done="2026-04-20",
+            period_history=[],
+            today="2026-05-01",
+        )
+        is None
+    )
+
+    # 2. Seed SQLite with a pre-migration TaskItem row lacking `period_history`
+    storage = StorageService(tmp_path)
+    storage.start()
+    created = storage.add_item(
+        parent_id=TREE_ROOT_ID,
+        title="Weekly review",
+        period="1w",
+        next_due="2025-04-10",
+        status="done",
+    )
+    storage.stop()
+
+    conn = sqlite3.connect(str(tmp_path / "triage_tree.db"))
+    raw = json.loads(
+        conn.execute("SELECT data_json FROM entities WHERE id = ?", (created.id,)).fetchone()[0]
+    )
+    raw.pop("period_history", None)
+    raw["last_done"] = "2025-04-09"
+    conn.execute(
+        "UPDATE entities SET data_json = ? WHERE id = ?",
+        (json.dumps(raw), created.id),
+    )
+    # Also seed a pre-migration T3Thread row missing additive defaulted fields
+    conn.execute(
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, 'T3Thread', ?)",
+        (
+            "t3-legacy-row",
+            json.dumps(
+                {
+                    "id": "t3-legacy-row",
+                    "parent_id": created.id,
+                    "name": "Daniela",
+                    "display_state": "settled",
+                    "pending_dispatch": True,
+                    "rank": 1.0,
+                    "metadata": {},
+                    "created_at": "2026-12-02T21:59:22.826460+00:00",
+                    "environment_id": "env-1",
+                    "t3_project_id": "proj-1",
+                    "raw_status": "completed",
+                    "settled": True,
+                    "unread": False,
+                    "archived": False,
+                    "pinned": False,
+                    "is_subagent": False,
+                    "is_running": False,
+                    "snoozed_until": None,
+                    "pending_request": None,
+                    "updated_at": "2026-12-03T01:20:16.015Z",
+                    "type_name": "T3Thread",
+                }
+            ),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    # 3. Restart storage: legacy rows backfill missing defaults, and rollover fires on startup
+    storage2 = StorageService(tmp_path)
+    storage2.start()
+    try:
+        thread = storage2.store.find_one(id="t3-legacy-row")
+        assert isinstance(thread, T3Thread)
+        assert thread.active_in_t3 is False
+        assert thread.context_used_tokens is None
+        assert thread.context_max_tokens is None
+
+        item = storage2.store.find_one(id=created.id)
+        assert isinstance(item, TaskItem)
+        assert item.status == "ready"
+        assert item.next_due == "2025-04-17"
+        assert item.last_done == "2025-04-09"
+        assert item.period_history == [{"due": "2025-04-10", "completed_at": "2025-04-09"}]
+
+        # Repeated rollover calls while open are idempotent
+        assert storage2.rollover_periodic_items(today="2025-04-20") == 0
+
+        # Complete the new cycle on 2025-04-18 -> stays done before 2025-04-24, rolls over on 2025-04-24
+        storage2.store.apply_delta(
+            Delta.from_data(
+                {
+                    item.id: [
+                        item.id,
+                        {"status": item.status, "last_done": item.last_done},
+                        {"status": "done", "last_done": "2025-04-18"},
+                    ]
+                }
+            )
+        )
+        assert storage2.rollover_periodic_items(today="2025-04-23") == 0
+        mid = storage2.store.find_one(id=created.id)
+        assert isinstance(mid, TaskItem) and mid.status == "done" and mid.next_due == "2025-04-17"
+
+        assert storage2.rollover_periodic_items(today="2025-04-24") == 1
+        rolled = storage2.store.find_one(id=created.id)
+        assert isinstance(rolled, TaskItem)
+        assert rolled.status == "ready"
+        assert rolled.next_due == "2025-04-24"
+        assert rolled.last_done == "2025-04-18"
+        assert rolled.period_history == [
+            {"due": "2025-04-10", "completed_at": "2025-04-09"},
+            {"due": "2025-04-17", "completed_at": "2025-04-18"},
+        ]
+    finally:
+        storage2.stop()
+
+

@@ -112,11 +112,11 @@ export function normalizePeriodSpec(raw: string | null | undefined): string {
 export function addPeriodIso(
   spec: string,
   baseIso: string = todayIso(),
-  direction: 1 | -1 = 1
+  multiplier: number = 1
 ): string {
   const parsed = parsePeriodSpec(spec);
   if (!parsed) return baseIso;
-  const n = parsed.count * direction;
+  const n = parsed.count * multiplier;
   if (parsed.unit === "d") return addDaysIso(n, baseIso);
   if (parsed.unit === "w") return addDaysIso(n * 7, baseIso);
   if (parsed.unit === "m") return addMonthsIso(n, baseIso);
@@ -212,6 +212,13 @@ export function formatPeriodSummary(
   return base;
 }
 
+export interface PeriodHistoryEntry {
+  due: string;
+  completed_at: string;
+}
+
+const DAY_MS = 86_400_000;
+
 export function nextPeriodicDueDate(
   period: string,
   currentNextDue: string | null | undefined,
@@ -236,6 +243,66 @@ export function nextPeriodicDueDate(
     }
   }
   return addPeriodIso(period, base, 1);
+}
+
+/**
+ * Compute the start/due date of the next cycle after completing the current one.
+ * Advances strictly past `max(currentNextDue, completedOn)` while preserving the
+ * cadence anchor (weekday set / week-stride for weekly specs, day-of-month for
+ * monthly/yearly specs) so late completions do not cause schedule drift.
+ */
+export function upcomingPeriodicDueDate(
+  period: string | null | undefined,
+  currentNextDue: string | null | undefined,
+  completedOn: string | null | undefined,
+  periodDaysRaw?: string | null,
+  today: string = todayIso()
+): string {
+  const parsed = parsePeriodSpec(period);
+  const cur =
+    currentNextDue && /^\d{4}-\d{2}-\d{2}$/.test(currentNextDue.trim())
+      ? currentNextDue.trim()
+      : "";
+  const done =
+    completedOn && /^\d{4}-\d{2}-\d{2}$/.test(completedOn.trim())
+      ? completedOn.trim()
+      : "";
+  const anchor = cur || done || today;
+  const threshold = cur && done ? (cur >= done ? cur : done) : cur || done || today;
+
+  if (!parsed) {
+    return addDaysIso(1, threshold);
+  }
+
+  if (parsed.unit === "w") {
+    const days = parsePeriodDays(periodDaysRaw);
+    if (days.length > 0) {
+      const anchorWd = isoWeekday(anchor);
+      const thresholdWd = isoWeekday(threshold);
+      const anchorMonday = addDaysIso(-(anchorWd - 1), anchor);
+      const thresholdMonday = addDaysIso(-(thresholdWd - 1), threshold);
+      const anchorMs = Date.parse(anchorMonday + "T00:00:00Z");
+      const thresholdMs = Date.parse(thresholdMonday + "T00:00:00Z");
+      const weeksDiff = Math.floor((thresholdMs - anchorMs) / (7 * DAY_MS));
+      let bucket = Math.max(0, Math.floor(weeksDiff / parsed.count));
+      while (true) {
+        const bucketMonday = addDaysIso(bucket * parsed.count * 7, anchorMonday);
+        for (const wd of days) {
+          const cand = addDaysIso(wd - 1, bucketMonday);
+          if (cand > threshold) return cand;
+        }
+        bucket += 1;
+      }
+    }
+  }
+
+  const spec = `${parsed.count}${parsed.unit}`;
+  let k = 1;
+  while (true) {
+    const cand = addPeriodIso(spec, anchor, k);
+    if (cand > threshold) return cand;
+    k += 1;
+  }
 }
 
 export interface TaskFieldsInput {
@@ -363,7 +430,6 @@ export function computeDerivedNodeStates(
             kr.state.ready ||
             kr.state.inProgress ||
             kr.state.reviewNeeded ||
-            kr.state.periodic ||
             kr.state.frozen ||
             kr.state.settled
         );
@@ -375,7 +441,6 @@ export function computeDerivedNodeStates(
             !kr.state.ready &&
             !kr.state.inProgress &&
             !kr.state.reviewNeeded &&
-            !kr.state.periodic &&
             !kr.state.settled
         );
 
@@ -529,10 +594,8 @@ export interface PeriodPhaseInfo {
   tooltip: string;
 }
 
-const DAY_MS = 86_400_000;
-
 function formatRemainingDays(daysLeft: number): string {
-  if (daysLeft <= 0) return "due";
+  if (daysLeft <= 0) return "now";
   if (daysLeft <= 14) return `${daysLeft}d`;
   if (daysLeft <= 49) return `${Math.round(daysLeft / 7)}w`;
   return `${Math.max(1, Math.round(daysLeft / 30))}m`;
@@ -544,7 +607,8 @@ export function computePeriodPhase(
   createdAt?: string,
   today: string = todayIso()
 ): PeriodPhaseInfo | null {
-  if (isClosedStatus(task.status)) return null;
+  const periodicDone = task.status === "done" && isPeriodicTask(task);
+  if (isClosedStatus(task.status) && !periodicDone) return null;
 
   const scaleDays = PHASE_SCALE_OPTIONS.find((o) => o.value === scale)?.days ?? null;
 
@@ -553,12 +617,13 @@ export function computePeriodPhase(
     until: string,
     sinceIso: string | null | undefined,
     ripened: boolean,
-    periodSpec?: string
+    periodSpec?: string,
+    donePrefix: boolean = false
   ): PeriodPhaseInfo => {
     const kindLabel =
       kind === "periodic"
         ? formatPeriodSummary(periodSpec, until, task.periodDays)
-        : "Due";
+        : "Start";
     const endMs = Date.parse(until + "T00:00:00Z");
     const todayMs = Date.parse(today + "T00:00:00Z");
     if (Number.isNaN(endMs) || Number.isNaN(todayMs)) {
@@ -568,7 +633,9 @@ export function computePeriodPhase(
         overflow: false,
         ripened,
         label: until,
-        tooltip: `${kindLabel} until ${until}`,
+        tooltip: donePrefix
+          ? `Done this cycle · ${kindLabel} (next ${until})`
+          : `${kindLabel} ${until}`,
       };
     }
 
@@ -604,20 +671,39 @@ export function computePeriodPhase(
       fill = Math.min(1, Math.max(0, ratio));
     }
 
+    const baseTooltip = ripened
+      ? `${kindLabel} reached ${until}`
+      : `${kindLabel}: starts ${until} (${daysLeft}d left, ${pct}% of span)`;
+
     return {
       kind,
       fill,
       overflow,
       ripened,
-      label: ripened ? "due" : formatRemainingDays(daysLeft),
-      tooltip: ripened
-        ? `${kindLabel} due ${until}`
-        : `${kindLabel}: next ${until} (${daysLeft}d left, ${pct}% of cycle)`,
+      label: ripened ? "now" : formatRemainingDays(daysLeft),
+      tooltip: donePrefix ? `Done this cycle · ${baseTooltip}` : baseTooltip,
     };
   };
 
   if (isPeriodicTask(task)) {
     const periodSpec = normalizePeriodSpec(task.period);
+    if (periodicDone) {
+      const upcoming = upcomingPeriodicDueDate(
+        periodSpec,
+        task.nextDue,
+        task.lastDone,
+        task.periodDays,
+        today
+      );
+      return evalTimed(
+        "periodic",
+        upcoming,
+        task.lastDone || today,
+        upcoming <= today,
+        periodSpec,
+        true
+      );
+    }
     if (task.nextDue) {
       return evalTimed(
         "periodic",
@@ -632,8 +718,8 @@ export function computePeriodPhase(
       fill: 1,
       overflow: false,
       ripened: true,
-      label: "due",
-      tooltip: `Periodic (${periodSpec}) — due now`,
+      label: "now",
+      tooltip: `Periodic (${periodSpec}) — start now`,
     };
   }
 
@@ -647,8 +733,7 @@ export function computePeriodPhase(
 export function isReviewableNode(
   node: RollupNodeInput,
   effFrozen: boolean,
-  isBlocked: boolean = false,
-  today: string = todayIso()
+  isBlocked: boolean = false
 ): boolean {
   if (node.nodeKind === "folder") return false;
   if (node.nodeKind === "note") {
@@ -666,6 +751,5 @@ export function isReviewableNode(
   if (node.metadata?.["skip-review"] === "true") return false;
   if (isBlocked) return false;
   if (effFrozen) return false;
-  if (isPeriodicTask(node) && !isPeriodicDueTask(node, today)) return false;
   return true;
 }

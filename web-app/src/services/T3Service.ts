@@ -110,6 +110,7 @@ export interface ForkThreadResult {
 interface T3StatusResponse {
   connected?: boolean;
   environment_id?: string | null;
+  active_thread_id?: string | null;
   catalog?: T3Catalog;
 }
 
@@ -180,6 +181,9 @@ export class T3Service {
           if (data.environment_id !== undefined) {
             this._state.t3EnvironmentId = data.environment_id ?? null;
           }
+          if (data.active_thread_id !== undefined) {
+            this._state.t3ActiveThreadId = data.active_thread_id ?? null;
+          }
           if (data.catalog) {
             this._state.t3Catalog = data.catalog;
           }
@@ -187,7 +191,10 @@ export class T3Service {
       }
     } catch {
       runInAction(() => {
-        if (this._state) this._state.t3Connected = false;
+        if (this._state) {
+          this._state.t3Connected = false;
+          this._state.t3ActiveThreadId = null;
+        }
       });
     }
 
@@ -307,6 +314,28 @@ export class T3Service {
     if (!resp.ok) {
       const detail = await resp.text().catch(() => resp.statusText);
       throw new Error(detail || `HTTP ${resp.status}`);
+    }
+  }
+
+  async openChatWindow(threadId: string): Promise<void> {
+    const resp = await fetch(
+      `${SERVER_BASE_URL}/api/t3/threads/${encodeURIComponent(threadId)}/open-chat`,
+      {
+        method: "POST",
+      }
+    );
+    if (!resp.ok) {
+      let message = resp.statusText;
+      const raw = await resp.text().catch(() => "");
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { detail?: string };
+          message = parsed.detail || raw;
+        } catch {
+          message = raw;
+        }
+      }
+      throw new Error(message || `HTTP ${resp.status}`);
     }
   }
 

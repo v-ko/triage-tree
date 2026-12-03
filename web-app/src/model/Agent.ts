@@ -57,6 +57,7 @@ export interface T3ThreadData extends AgentData {
   pinned: boolean;
   is_subagent: boolean;
   is_running: boolean;
+  active_in_t3: boolean;
   context_used_tokens: number | null;
   context_max_tokens: number | null;
   snoozed_until: string | null;
@@ -93,6 +94,7 @@ export class T3Thread extends Agent<T3ThreadData> {
       pinned: false,
       is_subagent: false,
       is_running: false,
+      active_in_t3: false,
       context_used_tokens: null,
       context_max_tokens: null,
       snoozed_until: null,
@@ -127,6 +129,9 @@ export class T3Thread extends Agent<T3ThreadData> {
   }
   get isRunning(): boolean {
     return this._data.is_running;
+  }
+  get activeInT3(): boolean {
+    return Boolean(this._data.active_in_t3);
   }
   get contextUsedTokens(): number | null {
     return typeof this._data.context_used_tokens === "number"

@@ -82,9 +82,24 @@ def create_app(
         if bridge is not None:
             bridge.start()
 
+        async def _periodic_rollover_loop() -> None:
+            while True:
+                await asyncio.sleep(60)
+                try:
+                    rolled = storage.rollover_periodic_items()
+                    if rolled:
+                        log.info("Rolled over %d periodic item(s) into their next cycle", rolled)
+                except Exception:
+                    log.exception("Periodic item rollover check failed")
+
+        rollover_task = asyncio.create_task(_periodic_rollover_loop())
+
         try:
             yield
         finally:
+            rollover_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await rollover_task
             if bridge is not None:
                 await bridge.stop()
             await storage.flush_config()

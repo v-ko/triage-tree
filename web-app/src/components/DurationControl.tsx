@@ -57,7 +57,7 @@ export const DurationControl: React.FC<DurationControlProps> = ({
         <div className="detail-freeze-top">
           {kind === "due" ? (
             <span className="detail-due-status">
-              {displayDate ? `Due ${displayDate}` : "None"}
+              {displayDate ? `Start ${displayDate}` : "None"}
             </span>
           ) : (
             <label>

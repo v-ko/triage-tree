@@ -18,6 +18,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sivkit.libs.model import dump_to_dict
 
+from triage_tree_server.chat_window import (
+    ChatWindowLaunchError,
+    open_or_launch_chat_window,
+)
 from triage_tree_server.file_picker import pick_local_file
 from triage_tree_server.mcp_server import handle_rpc
 from triage_tree_server.model import (
@@ -259,6 +263,8 @@ def _format_assignment_prompt(storage: StorageService, item: TaskItem | Folder) 
         lines.append(f"Path: {' › '.join(chain)}")
     if item.description.strip():
         lines.extend(["", "Description:", item.description.strip()])
+    if isinstance(item, TaskItem):
+        lines.extend(["", "Please commit your changes at the end of the implementation."])
     return "\n".join(lines)
 
 
@@ -646,6 +652,7 @@ def build_router(
             return {
                 "connected": False,
                 "environment_id": None,
+                "active_thread_id": None,
                 "catalog": {
                     "projects": [],
                     "providers": [],
@@ -833,7 +840,39 @@ def build_router(
             launcher = _open_t3_desktop_link(deep_link)
         except Exception as err:
             raise HTTPException(status_code=500, detail=str(err))
+        if t3_bridge is not None:
+            t3_bridge.set_active_thread(tid)
         return {"ok": True, "url": deep_link, "launcher": launcher}
+
+    @router.post("/api/t3/threads/{thread_id}/open-chat", dependencies=[Depends(_require_local_http)])
+    async def t3_thread_open_chat(
+        thread_id: str, request: Request
+    ) -> dict[str, Any]:
+        tid = (thread_id or "").strip()
+        if not tid:
+            raise HTTPException(status_code=400, detail="thread_id is required")
+
+        server_url = (
+            os.environ.get("TRIAGE_TREE_SERVER_URL", "").strip()
+            or str(request.base_url).rstrip("/")
+        )
+
+        try:
+            result = await asyncio.to_thread(
+                open_or_launch_chat_window,
+                tid,
+                server_url=server_url,
+                data_dir=storage.data_dir,
+            )
+        except ChatWindowLaunchError as err:
+            log.error("Failed to open chat window for thread %s: %s", tid, err)
+            raise HTTPException(status_code=err.status_code, detail=str(err))
+        return {
+            "ok": True,
+            "action": result.action,
+            "thread_id": result.thread_id,
+            "pid": result.pid,
+        }
 
     # --- Local plan & Guided Review document endpoints -------------------
 

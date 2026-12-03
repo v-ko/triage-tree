@@ -9,7 +9,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sivkit.libs.model import Entity, dump_to_dict, load_from_dict
+import attrs
+from sivkit.libs.model import (
+    Entity,
+    dump_to_dict,
+    get_entity_class_by_name,
+    load_from_dict,
+)
 from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
@@ -69,6 +75,7 @@ def _make_t3_thread_dict(
         "pinned": False,
         "is_subagent": False,
         "is_running": False,
+        "active_in_t3": False,
         "context_used_tokens": None,
         "context_max_tokens": None,
         "snoozed_until": None,
@@ -444,6 +451,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
                 "period_days": period_days,
                 "next_due": next_due,
                 "last_done": last_done,
+                "period_history": [],
                 "depends_on": depends_on,
                 "human_assignee": human_assignee,
                 "last_assignee_name": last_assignee_name,
@@ -584,6 +592,48 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
+    _backfill_missing_default_fields(conn, db_path)
+
+
+def _backfill_missing_default_fields(conn: sqlite3.Connection, db_path: Path) -> None:
+    """Populate newly added defaulted fields on existing entity rows so SivKit's
+    strict `load_from_dict` succeeds after additive model schema changes."""
+    rows = conn.execute("SELECT id, type_name, data_json FROM entities").fetchall()
+    counts: dict[str, int] = {}
+    for ent_id, type_name, raw_json in rows:
+        try:
+            cls = get_entity_class_by_name(type_name)
+        except Exception:
+            continue
+        try:
+            data = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        changed = False
+        for field in attrs.fields(cls):
+            if not field.repr or field.name in data:
+                continue
+            if field.default is attrs.NOTHING:
+                continue
+            if isinstance(field.default, attrs.Factory):
+                if field.default.takes_self:
+                    continue
+                data[field.name] = field.default.factory()
+            else:
+                data[field.name] = field.default
+            changed = True
+        if changed:
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(data, ensure_ascii=False), ent_id),
+            )
+            counts[type_name] = counts.get(type_name, 0) + 1
+    if counts:
+        summary = ", ".join(f"{n} {t}" for t, n in sorted(counts.items()))
+        log.info("Backfilled missing default fields on %s in %s", summary, db_path)
+
 
 class SqlitePersistence:
     """Stores SivKit entities in a single SQLite WAL table."""
@@ -592,7 +642,13 @@ class SqlitePersistence:
         self._db_path = db_path
         self._store = store
         self._conn: sqlite3.Connection | None = None
+        self._failed_entity_ids: set[str] = set()
         self.origin = Origin("persistence")
+
+    @property
+    def failed_entity_ids(self) -> frozenset[str]:
+        """IDs of SQLite rows that failed deserialization and must not be clobbered."""
+        return frozenset(self._failed_entity_ids)
 
     def open(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -617,13 +673,19 @@ class SqlitePersistence:
     def load_into_store(self) -> int:
         if self._conn is None:
             raise RuntimeError("SQLite persistence is not open")
+        self._failed_entity_ids.clear()
         entities: list[Entity] = []
-        rows = self._conn.execute("SELECT data_json FROM entities").fetchall()
-        for (raw_json,) in rows:
+        rows = self._conn.execute("SELECT id, data_json FROM entities").fetchall()
+        for ent_id, raw_json in rows:
             try:
                 entities.append(load_from_dict(json.loads(raw_json)))
             except Exception:
-                log.exception("Failed to deserialize entity: %s", raw_json)
+                self._failed_entity_ids.add(ent_id)
+                log.exception(
+                    "Failed to deserialize entity %s (row preserved in SQLite): %s",
+                    ent_id,
+                    raw_json,
+                )
         if entities:
             self._store.load_data(entities, origin=self.origin)
         return len(entities)
@@ -634,6 +696,12 @@ class SqlitePersistence:
         with self._conn:
             for change_data in delta.asdict().values():
                 entity_id = change_data[0]
+                if entity_id in self._failed_entity_ids:
+                    log.warning(
+                        "Refusing to overwrite/delete entity %s in SQLite because it failed to deserialize on load",
+                        entity_id,
+                    )
+                    continue
                 change = Change(change_data[0], change_data[1], change_data[2])
                 if change.is_delete():
                     self._conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))

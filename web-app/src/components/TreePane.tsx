@@ -233,7 +233,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
   useEffect(() => {
     triage.linkOverlay.notifyLayoutChanged();
-  }, [rows.length, resolvedSuggestions.length, state.notesById.size, state.agentsById.size, state.activeChatThreadId]);
+  }, [rows.length, resolvedSuggestions.length, state.notesById.size, state.agentsById.size]);
 
   const rootMostSelection = (clickedId: string): string[] => {
     if (!state.selectedIds.has(clickedId)) return [clickedId];
@@ -295,11 +295,11 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         <div className="tree-col-hdr-gutter" />
         <div className="tree-col-hdr-main">Item</div>
         <div className="tree-col-hdr-phase">
-          <span>Due</span>
+          <span>Start</span>
           <select
             className="col-scale-select"
-            aria-label="Due / Phase scale"
-            title="Due & periodic bar scale"
+            aria-label="Start / Phase scale"
+            title="Start date & periodic bar scale"
             value={state.phaseScale}
             onChange={(e) => treeActions.setPhaseScale(state, e.target.value as PhaseScale)}
           >

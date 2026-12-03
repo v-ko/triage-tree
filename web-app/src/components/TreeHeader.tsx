@@ -15,8 +15,18 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
   const pos = state.reviewMode ? rev.findIndex((r) => r.item.id === state.reviewId) : -1;
   const linking = state.linkingDep;
   const linkingItem = linking ? state.getTreeNode(linking.itemId) : null;
-  const settledCount = state.archivableSettledItems.length;
+  const settledItemCount = state.archivableSettledItems.length;
+  const settledAgentCount = state.archivableSettledAgents.length;
+  const settledCount = settledItemCount + settledAgentCount;
   const archivedCount = state.archivedTreeRows.filter((r) => r.isRootArchived).length;
+  const settledTitle =
+    settledCount === 0
+      ? "No settled items or agents to archive"
+      : settledItemCount > 0 && settledAgentCount > 0
+        ? `Archive ${settledItemCount} settled item${settledItemCount === 1 ? "" : "s"} and ${settledAgentCount} settled agent${settledAgentCount === 1 ? "" : "s"}`
+        : settledItemCount > 0
+          ? `Archive ${settledItemCount} settled (done/rejected) item${settledItemCount === 1 ? "" : "s"}`
+          : `Archive ${settledAgentCount} settled agent${settledAgentCount === 1 ? "" : "s"}`;
 
   return (
     <div className="tree-header">
@@ -85,11 +95,7 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         className={`hdr-btn archive-settled-btn ${settledCount > 0 ? "has-settled" : ""}`}
         type="button"
         disabled={settledCount === 0}
-        title={
-          settledCount > 0
-            ? `Archive ${settledCount} settled (done/rejected) item${settledCount === 1 ? "" : "s"}`
-            : "No done or rejected items to archive"
-        }
+        title={settledTitle}
         onClick={() => setArchiveModalOpen(true)}
       >
         <SparklesIcon />
