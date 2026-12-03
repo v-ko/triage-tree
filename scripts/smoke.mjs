@@ -1,0 +1,1376 @@
+// Comprehensive end-to-end smoke test for Triage Tree.
+// Spins up an isolated fake T3 server, real TriageTree FastAPI/SivKit backend
+// (serving built SPA), and headless Chromium driven via CDP over WebSocket.
+// Touches zero user data (~/triage_tree_data, ~/.t3, ~/.config) or desktop apps.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(__dirname, "..");
+const pythonBin =
+  process.env.TRIAGE_SMOKE_PYTHON ??
+  "/sync/projects/misli/dev_venv/bin/python";
+const chromiumBin =
+  process.env.TRIAGE_SMOKE_CHROMIUM ?? "/usr/bin/chromium";
+
+async function freePort() {
+  const srv = net.createServer();
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+  await new Promise((resolve) => srv.close(resolve));
+  return port;
+}
+
+async function waitFor(fn, label, timeout = 20000, interval = 120) {
+  const deadline = Date.now() + timeout;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (err) {
+      lastError = err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  const suffix = lastError ? ` (last error: ${lastError.message})` : "";
+  throw new Error(`Timed out waiting for ${label}${suffix}`);
+}
+
+function spawnManaged(executable, args, options = {}) {
+  const child = spawn(executable, args, {
+    ...options,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout = (stdout + chunk).slice(-256 * 1024);
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-256 * 1024);
+  });
+  const exited = new Promise((resolve) => {
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+  async function stop() {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch {}
+    }
+    const done = await Promise.race([
+      exited.then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 3000)),
+    ]);
+    if (!done && child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+      await exited;
+    }
+  }
+  return {
+    child,
+    exited,
+    stop,
+    logs: () => ({ stdout, stderr }),
+  };
+}
+
+async function connectCdp(wsUrl) {
+  const socket = new WebSocket(wsUrl);
+  const pending = new Map();
+  const pageErrors = [];
+  const consoleErrors = [];
+  let id = 0;
+
+  socket.addEventListener("message", (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.id && pending.has(msg.id)) {
+      const entry = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      if (msg.error) entry.reject(new Error(`CDP ${entry.method}: ${msg.error.message}`));
+      else entry.resolve(msg.result);
+      return;
+    }
+    if (msg.method === "Runtime.exceptionThrown") {
+      const d = msg.params?.exceptionDetails;
+      const text =
+        d?.exception?.description || d?.text || JSON.stringify(msg.params);
+      pageErrors.push(text);
+    } else if (
+      msg.method === "Runtime.consoleAPICalled" &&
+      msg.params?.type === "error"
+    ) {
+      const args = (msg.params.args || []).map(
+        (a) => a.value ?? a.description ?? a.type
+      );
+      consoleErrors.push(args.join(" "));
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+
+  function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const cur = ++id;
+      const timer = setTimeout(() => {
+        pending.delete(cur);
+        reject(new Error(`CDP timeout: ${method}`));
+      }, 10000);
+      pending.set(cur, { method, resolve, reject, timer });
+      socket.send(JSON.stringify({ id: cur, method, params }));
+    });
+  }
+
+  await call("Runtime.enable");
+  await call("Page.enable");
+  await call("DOM.enable");
+
+  async function evaluate(expression) {
+    const res = await call("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(
+        res.exceptionDetails.exception?.description ||
+          res.exceptionDetails.text ||
+          "Evaluation failed"
+      );
+    }
+    return res.result.value;
+  }
+
+  async function boxCenter(selector) {
+    const rect = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return null;
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height, left: r.left, top: r.top };
+    })()`);
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      throw new Error(`Element not visible for selector: ${selector}`);
+    }
+    return rect;
+  }
+
+  async function mouseClick(x, y, { button = "left", clickCount = 1, modifiers = 0 } = {}) {
+    const buttons = button === "right" ? 2 : 1;
+    await call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+      modifiers,
+    });
+    for (let n = 1; n <= clickCount; n++) {
+      await call("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button,
+        buttons,
+        clickCount: n,
+        modifiers,
+      });
+      await call("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button,
+        buttons: 0,
+        clickCount: n,
+        modifiers,
+      });
+    }
+  }
+
+  async function click(selector, opts = {}) {
+    const r = await boxCenter(selector);
+    await mouseClick(r.x, r.y, opts);
+  }
+
+  async function dblclick(selector) {
+    const r = await boxCenter(selector);
+    await mouseClick(r.x, r.y, { clickCount: 2 });
+  }
+
+  async function rightClick(selector) {
+    const r = await boxCenter(selector);
+    await mouseClick(r.x, r.y, { button: "right", clickCount: 1 });
+  }
+
+  async function press(key, { ctrl = false, shift = false, alt = false, code, keyCode } = {}) {
+    const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
+    const special = {
+      Enter: { code: "Enter", keyCode: 13, text: "\r" },
+      Escape: { code: "Escape", keyCode: 27 },
+      Backspace: { code: "Backspace", keyCode: 8 },
+      Delete: { code: "Delete", keyCode: 46 },
+      ArrowDown: { code: "ArrowDown", keyCode: 40 },
+      ArrowUp: { code: "ArrowUp", keyCode: 38 },
+      ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+      ArrowRight: { code: "ArrowRight", keyCode: 39 },
+      " ": { code: "Space", keyCode: 32, text: " " },
+    };
+    const spec = special[key] || {};
+    const resolvedCode =
+      code ||
+      spec.code ||
+      (/^[a-zA-Z]$/.test(key)
+        ? `Key${key.toUpperCase()}`
+        : /^[0-9]$/.test(key)
+          ? `Digit${key}`
+          : key);
+    const resolvedKeyCode =
+      keyCode ||
+      spec.keyCode ||
+      (/^[a-zA-Z0-9]$/.test(key) ? key.toUpperCase().charCodeAt(0) : 0);
+    const text =
+      ctrl || alt
+        ? undefined
+        : spec.text !== undefined
+          ? spec.text
+          : key.length === 1
+            ? key
+            : undefined;
+
+    await call("Input.dispatchKeyEvent", {
+      type: text ? "keyDown" : "rawKeyDown",
+      key,
+      code: resolvedCode,
+      windowsVirtualKeyCode: resolvedKeyCode,
+      nativeVirtualKeyCode: resolvedKeyCode,
+      modifiers,
+      ...(text ? { text, unmodifiedText: text } : {}),
+    });
+    await call("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key,
+      code: resolvedCode,
+      windowsVirtualKeyCode: resolvedKeyCode,
+      nativeVirtualKeyCode: resolvedKeyCode,
+      modifiers,
+    });
+  }
+
+  async function type(text) {
+    await call("Input.insertText", { text });
+  }
+
+  // Deterministic HTML5 Drag-and-Drop helper with real DataTransfer + coordinates.
+  async function dragAndDrop(sourceSelector, targetSelector, { yFraction = 0.5, ctrlKey = false } = {}) {
+    const ok = await evaluate(`(async () => {
+      const src = document.querySelector(${JSON.stringify(sourceSelector)});
+      const dst = document.querySelector(${JSON.stringify(targetSelector)});
+      if (!src || !dst) return { ok: false, reason: !src ? "missing source" : "missing target" };
+      const dt = new DataTransfer();
+      const sRect = src.getBoundingClientRect();
+      const dRect = dst.getBoundingClientRect();
+      const targetY = dRect.top + dRect.height * ${Number(yFraction)};
+      const targetX = dRect.left + dRect.width / 2;
+      src.dispatchEvent(new DragEvent("dragstart", {
+        bubbles: true, cancelable: true, dataTransfer: dt,
+        clientX: sRect.left + sRect.width / 2, clientY: sRect.top + sRect.height / 2, ctrlKey: ${Boolean(ctrlKey)}
+      }));
+      await new Promise((r) => requestAnimationFrame(r));
+      dst.dispatchEvent(new DragEvent("dragenter", {
+        bubbles: true, cancelable: true, dataTransfer: dt, clientX: targetX, clientY: targetY, ctrlKey: ${Boolean(ctrlKey)}
+      }));
+      dst.dispatchEvent(new DragEvent("dragover", {
+        bubbles: true, cancelable: true, dataTransfer: dt, clientX: targetX, clientY: targetY, ctrlKey: ${Boolean(ctrlKey)}
+      }));
+      // Flush React dropState update before firing drop
+      await new Promise((r) => setTimeout(r, 40));
+      dst.dispatchEvent(new DragEvent("dragover", {
+        bubbles: true, cancelable: true, dataTransfer: dt, clientX: targetX, clientY: targetY, ctrlKey: ${Boolean(ctrlKey)}
+      }));
+      await new Promise((r) => setTimeout(r, 20));
+      dst.dispatchEvent(new DragEvent("drop", {
+        bubbles: true, cancelable: true, dataTransfer: dt, clientX: targetX, clientY: targetY, ctrlKey: ${Boolean(ctrlKey)}
+      }));
+      src.dispatchEvent(new DragEvent("dragend", {
+        bubbles: true, cancelable: true, dataTransfer: dt, clientX: targetX, clientY: targetY, ctrlKey: ${Boolean(ctrlKey)}
+      }));
+      return { ok: true };
+    })()`);
+    if (!ok.ok) throw new Error(`dragAndDrop(${sourceSelector} -> ${targetSelector}): ${ok.reason}`);
+  }
+
+  async function navigate(url) {
+    await call("Page.navigate", { url });
+  }
+
+  return {
+    call,
+    evaluate,
+    boxCenter,
+    mouseClick,
+    click,
+    dblclick,
+    rightClick,
+    press,
+    type,
+    dragAndDrop,
+    navigate,
+    pageErrors,
+    consoleErrors,
+    close: () => socket.close(),
+  };
+}
+
+async function mcpCall(baseUrl, name, args = {}) {
+  const res = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: Math.floor(Math.random() * 100000),
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  assert.equal(res.status, 200, `MCP HTTP status for ${name}`);
+  const payload = await res.json();
+  assert.equal(payload.result?.isError, false, `MCP error for ${name}: ${JSON.stringify(payload)}`);
+  return JSON.parse(payload.result.content[0].text);
+}
+
+async function run() {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "triage-tree-smoke-"));
+  const dataDir = path.join(tmpDir, "data");
+  const t3Home = path.join(tmpDir, "t3home");
+  const chromeProfile = path.join(tmpDir, "chrome-profile");
+  const opensLog = path.join(tmpDir, "desktop-opens.jsonl");
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.mkdir(t3Home, { recursive: true });
+
+  const t3Port = await freePort();
+  const ttPort = await freePort();
+  const cdpPort = await freePort();
+  const baseUrl = `http://127.0.0.1:${ttPort}`;
+  const fakeT3Url = `http://127.0.0.1:${t3Port}`;
+
+  const isolatedEnv = {
+    ...process.env,
+    T3CODE_HOME: t3Home,
+    XDG_CONFIG_HOME: path.join(tmpDir, "xdg-config"),
+    TRIAGE_TREE_DATA_DIR: dataDir,
+  };
+
+  let t3Proc = null;
+  let serverProc = null;
+  let chromeProc = null;
+  let page = null;
+
+  const startTriageServer = async () => {
+    serverProc = spawnManaged(
+      pythonBin,
+      [
+        path.join(projectRoot, "scripts", "smoke_harness.py"),
+        "--role",
+        "server",
+        "--port",
+        String(ttPort),
+        "--data-dir",
+        dataDir,
+        "--t3-port",
+        String(t3Port),
+        "--t3-home",
+        t3Home,
+        "--opens-log",
+        opensLog,
+      ],
+      { cwd: projectRoot, env: isolatedEnv }
+    );
+    await waitFor(async () => {
+      const r = await fetch(`${baseUrl}/api/tree`).catch(() => null);
+      return r?.ok;
+    }, "TriageTree HTTP server ready");
+  };
+
+  const step = (name) => console.log(`CHECK ${name}`);
+
+  try {
+    // 0. Start fake T3 server, real TriageTree server, and headless Chromium
+    t3Proc = spawnManaged(
+      pythonBin,
+      [
+        path.join(projectRoot, "scripts", "smoke_harness.py"),
+        "--role",
+        "t3",
+        "--port",
+        String(t3Port),
+        "--t3-home",
+        t3Home,
+      ],
+      { cwd: projectRoot, env: isolatedEnv }
+    );
+    await waitFor(async () => {
+      const r = await fetch(`${fakeT3Url}/__fake_t3__/health`).catch(() => null);
+      return r?.ok;
+    }, "Fake T3 server ready");
+
+    await startTriageServer();
+
+    await waitFor(async () => {
+      const st = await fetch(`${baseUrl}/api/t3/status`).then((r) => r.json());
+      const agents = await fetch(`${baseUrl}/api/agents`).then((r) => r.json());
+      return st.connected && agents.some((a) => a.id === "th-smoke-1") && agents.some((a) => a.id === "th-smoke-2");
+    }, "T3Bridge connected and synced unplaced agents");
+
+    chromeProc = spawnManaged(
+      chromiumBin,
+      [
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        `--user-data-dir=${chromeProfile}`,
+        `--remote-debugging-port=${cdpPort}`,
+        "--window-size=1440,900",
+        baseUrl,
+      ],
+      { env: isolatedEnv }
+    );
+
+    const target = await waitFor(async () => {
+      const r = await fetch(`http://127.0.0.1:${cdpPort}/json/list`).catch(() => null);
+      if (!r?.ok) return null;
+      const list = await r.json();
+      return list.find((t) => t.type === "page" && t.webSocketDebuggerUrl && t.url.startsWith(baseUrl));
+    }, "Chromium page target");
+
+    page = await connectCdp(target.webSocketDebuggerUrl);
+
+    // 1. App boot & live WS + T3 unplaced badge (+2, excluding hidden subagent)
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.conn-dot.online')) &&
+           document.querySelector('.buf-t3-pull-btn')?.textContent?.includes('+2')`
+        ),
+      "app connected with +2 unplaced T3 agents"
+    );
+    step("1. Boot, SivKit WS sync, and T3 unplaced count (+2; subagent filtered)");
+
+    // 2. Tree creation, DetailPane Project binding (T3 workspace), child creation via N, inline rename, Esc cancel, Undo/Redo
+    await page.click(".tree-add-input");
+    await page.type("Smoke Project");
+    await page.press("Enter");
+    const projectId = await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const row = [...document.querySelectorAll('#treePane .row')].find(
+            (r) => r.querySelector('.row-title')?.textContent === 'Smoke Project'
+          );
+          return row?.getAttribute('data-id') || null;
+        })()`),
+      "Smoke Project row"
+    );
+
+    // Open DetailPane via double-click, convert to Project, bind T3 workspace proj-smoke-1, add description & metadata, save with Ctrl+S
+    await page.dblclick(`#treePane .row[data-id="${projectId}"] .row-main`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-pane'))`), "DetailPane opened");
+    await page.evaluate(`(() => {
+      const chip = [...document.querySelectorAll('.detail-pane .ctx-chip')].find((b) => b.textContent.trim() === 'Project');
+      if (!chip) throw new Error('Project chip missing');
+      chip.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.detail-t3-project-row select'))`),
+      "T3 Workspace selector"
+    );
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.detail-t3-project-row select');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, 'proj-smoke-1');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.click("#detailNotes");
+    await page.type("Top-level smoke project description");
+    await page.click('.detail-meta-add input[placeholder*="key"]');
+    await page.type("repo");
+    await page.click('.detail-meta-add input[placeholder="value"]');
+    await page.type("triage-tree");
+    await page.press("s", { ctrl: true });
+    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane saved & closed via Ctrl+S");
+
+    // Verify project binding synced over SivKit WS to server
+    const treeSnap1 = await waitFor(async () => {
+      const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+      return snap.nodes[0]?.type_name === "Folder" ? snap : null;
+    }, "Smoke Project Folder synced to server");
+    assert.equal(treeSnap1.nodes[0].t3_project_id, "proj-smoke-1");
+    assert.equal(treeSnap1.nodes[0].metadata.repo, "triage-tree");
+
+    // 3. Bug fciit8e0 regression test: pulling unplaced chats while a Project bound to the same
+    //    t3_project_id is BOTH present and selected MUST import them into Buffer, NOT the folder lobby!
+    await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${projectId}"]')?.classList.contains('selected')`),
+      "Smoke Project selected"
+    );
+    await page.click(".buf-t3-pull-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]')) &&
+           Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-2"]'))`
+        ),
+      "both pulled agents in Buffer"
+    );
+    const folderLobbyAfterPull = await page.evaluate(
+      `document.querySelectorAll('#treePane .row[data-id="${projectId}"] .project-lobby-agents .agent-pill').length`
+    );
+    assert.equal(folderLobbyAfterPull, 0, "Pulled chats must NOT land in bound/selected folder lobby (fciit8e0)");
+    assert.equal(
+      await page.evaluate(`document.querySelector('.buf-t3-pull-btn').disabled`),
+      true,
+      "Pull button disables once all unplaced agents are pulled"
+    );
+
+    // Undo pull -> back to +2 unplaced; Redo -> back into Buffer!
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.buf-t3-pull-btn')?.textContent?.includes('+2') && !document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]')`),
+      "undo pull restored unplaced agents"
+    );
+    await page.press("z", { ctrl: true, shift: true });
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]'))`),
+      "redo pull returned agents to Buffer"
+    );
+    step("2-3. Project creation, DetailPane Ctrl+S save, fciit8e0 Buffer chat import & undo/redo");
+
+    // 4. Child creation via N, empty Escape cancellation, inline rename + undo/redo
+    const createChildUnderProject = async (title) => {
+      await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
+      await page.press("n");
+      await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane input.inline-input'))`), "inline input");
+      await page.type(title);
+      await page.press("Enter");
+      return waitFor(
+        () =>
+          page.evaluate(`(() => {
+            const row = [...document.querySelectorAll('#treePane .row.depth-1')].find(
+              (r) => r.querySelector('.row-title')?.textContent === ${JSON.stringify(title)}
+            );
+            return row?.getAttribute('data-id') || null;
+          })()`),
+        `child row "${title}"`
+      );
+    };
+
+    const taskA = await createChildUnderProject("Build smoke runner");
+    const taskB = await createChildUnderProject("Polish priority queue");
+    const taskC = await createChildUnderProject("Write release notes");
+
+    // Blank create cancelled with Escape removes blank node cleanly
+    const countBeforeEsc = await page.evaluate(`document.querySelectorAll('#treePane .row').length`);
+    await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
+    await page.press("n");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane input.inline-input'))`), "blank inline input");
+    await page.press("Escape");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane input.inline-input') && document.querySelectorAll('#treePane .row').length === ${countBeforeEsc}`),
+      "Escape cancelled blank child creation"
+    );
+
+    // Inline rename on already-selected item, then undo & redo
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-title`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane input.inline-input'))`), "rename inline input");
+    await page.press("a", { ctrl: true });
+    await page.type("Refine priority queue");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"] .row-title')?.textContent === 'Refine priority queue'`),
+      "renamed taskB"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"] .row-title')?.textContent === 'Polish priority queue'`),
+      "undo rename"
+    );
+    await page.press("z", { ctrl: true, shift: true });
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"] .row-title')?.textContent === 'Refine priority queue'`),
+      "redo rename"
+    );
+    step("4. Child creation (N), Escape cancel, inline rename, undo/redo");
+
+    // 5. Gutter multi-select, statuses (Ready / Testing needed / Review needed), tomatoes, importance + Σ10 rescale, Hot/Freeze/Private, Dependencies
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-select-col`);
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-select-col`, { modifiers: 8 }); // Shift
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#treePane .row.selected').length`),
+      3,
+      "Shift-click gutter selected 3 rows"
+    );
+    // Single-click gutter on sole selected row deselects it
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-select-col`);
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-select-col`);
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#treePane .row.selected').length`),
+      0,
+      "Clicking already-selected gutter clears selection"
+    );
+
+    // Status menu: set taskA -> Testing needed, taskB -> Ready
+    const setStatusViaMenu = async (rowId, label) => {
+      await page.click(`#treePane .row[data-id="${rowId}"] .status-menu-btn`);
+      await waitFor(() => page.evaluate(`Boolean(document.querySelector('.status-menu'))`), "status menu");
+      await page.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('.status-menu .status-menu-item')].find(
+          (b) => b.querySelector('.status-menu-label')?.textContent?.trim() === ${JSON.stringify(label)}
+        );
+        if (!btn) throw new Error('Missing status menu option ' + ${JSON.stringify(label)});
+        btn.click();
+      })()`);
+    };
+    await setStatusViaMenu(taskA, "Testing needed");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .status-menu-btn')?.classList.contains('state-testing-needed')`),
+      "taskA status testing-needed"
+    );
+    await setStatusViaMenu(taskB, "Ready");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-ready')`),
+      "taskB status ready"
+    );
+
+    // Tomatoes: focus TomatoesCell on taskA and press + 3 times
+    await page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .row-tomatoes-col').focus()`);
+    await page.press("ArrowRight");
+    await page.press("ArrowRight");
+    await page.press("ArrowRight");
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('#treePane .row[data-id="${taskA}"] .tomato-grid-icon').length === 3`),
+      "3 tomatoes logged on taskA"
+    );
+
+    // Importance via hotkeys (8 on taskA, 4 on taskB) + Σ10 softmax rescale
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
+    await page.press("8");
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
+    await page.press("4");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .imp-label')?.textContent === '8.0' && document.querySelector('#treePane .row[data-id="${taskB}"] .imp-label')?.textContent === '4.0'`),
+      "importances set via digit keys"
+    );
+    await page.click(".col-norm-btn");
+    const rescaledSum = await waitFor(async () => {
+      const vals = await page.evaluate(`[
+        parseFloat(document.querySelector('#treePane .row[data-id="${taskA}"] .imp-label')?.textContent || '0'),
+        parseFloat(document.querySelector('#treePane .row[data-id="${taskB}"] .imp-label')?.textContent || '0')
+      ]`);
+      const sum = vals[0] + vals[1];
+      return Math.abs(sum - 10.0) <= 0.25 && vals[0] > vals[1] ? sum : null;
+    }, "Σ10 softmax rescale");
+    assert.ok(rescaledSum >= 9.8 && rescaledSum <= 10.2);
+
+    // Hot (h) on taskB, Freeze (f) then unfreeze on taskC, Private (p) on taskC + header hide/show toggle
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
+    await page.press("h");
+    await waitFor(() => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"]')?.classList.contains('is-hot')`), "taskB hot");
+
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await page.press("p");
+    await waitFor(() => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-private')`), "taskC private");
+    // Hide private items via header UserIcon button, confirm taskC disappears, then unhide
+    await page.click('.tree-header button[aria-label*="private trees" i]');
+    await waitFor(() => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskC}"]')`), "private taskC hidden");
+    await page.click('.tree-header button[aria-label*="private trees" i]');
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"]'))`), "private taskC shown again");
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await page.press("p"); // clear private so it participates in deps
+
+    // Dependencies: taskC depends on taskA
+    await page.click(`#treePane .row[data-id="${taskC}"] .dep-toggle`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.linking-banner'))`), "dep linking banner");
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.linking-banner') && document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-blocked')`),
+      "taskC blocked by taskA"
+    );
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('.dep-arrows-overlay path').length > 0`),
+      "dependency arrow SVG rendered"
+    );
+
+    // Tree collapse/expand via chevron click
+    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskA}"]')`),
+      "project collapsed hiding children"
+    );
+    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskA}"]'))`),
+      "project expanded showing children"
+    );
+
+    // PhaseCell pointer drag to set start date, then left-edge click to clear it
+    const phaseBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .row-phase-col`);
+    await page.mouseClick(phaseBox.left + phaseBox.width * 0.4, phaseBox.y);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .phase-label')?.textContent)`),
+      "start date set via PhaseCell click"
+    );
+    await page.mouseClick(phaseBox.left + 1, phaseBox.y);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskB}"] .phase-label')`),
+      "start date cleared via PhaseCell left-edge click"
+    );
+
+    // Periodic task toggle (a hotkey) -> mark Done -> right-click Reset done state -> clear periodic
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await page.press("a");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.has-phase.periodic'))`),
+      "taskC toggled periodic via 'a'"
+    );
+    await setStatusViaMenu(taskC, "Done");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-done')`),
+      "periodic taskC marked done"
+    );
+    await page.rightClick(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.item-ctx-menu'))`), "periodic context menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.item-ctx-menu .item-ctx-primary')].find((b) => b.textContent.includes('Reset done state'));
+      if (!btn || btn.disabled) throw new Error('Reset done state missing or disabled');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-done')`),
+      "periodic taskC done state reset"
+    );
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await page.press("a"); // turn periodic off so taskC returns to normal draft
+
+    // DetailPane Discard & Resource attachment (.review.md -> GR badge -> detach)
+    await page.dblclick(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-pane'))`), "DetailPane for taskC");
+    await page.click("#detailTitle");
+    await page.type(" (temp edit)");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-unsaved-badge'))`), "Unsaved badge");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-footer button')].find((b) => b.textContent.trim() === 'Discard');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.detail-unsaved-badge') && document.getElementById('detailTitle')?.value === 'Write release notes'`),
+      "DetailPane Discard restored baseline"
+    );
+    await page.click('.detail-pane input[placeholder*="file://"]');
+    await page.type("/tmp/smoke-plan.review.md");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.detail-pane .note-doc-badge.is-gr')) && Boolean(document.querySelector('#treePane .note-row'))`),
+      "GR review doc attached and rendered as ResourceNoteRow"
+    );
+    await page.click('.detail-pane .detail-meta-del[title="Detach"]');
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .note-row')`),
+      "GR review doc detached"
+    );
+    await page.press("Escape");
+    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
+    step("5. Gutter multi-select, statuses, tomatoes, importance + Σ10, Hot/Private, deps, collapse, phase/periodic, DetailPane discard & attachments");
+
+    // 6. Buffer Notes, Drag Agent to Issue, Dispatch Prompt, Agent Rename/State, Live Active T3 & Context Pie, Spawn New Agent
+    await page.click(".buffer-add input");
+    await page.type("Investigate flaky reconnect");
+    await page.press("Enter");
+    const bufNoteId = await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const card = [...document.querySelectorAll('.buffer-list [data-buffer-entity-id]')].find(
+            (c) => c.textContent.includes('Investigate flaky reconnect')
+          );
+          return card?.getAttribute('data-buffer-entity-id') || null;
+        })()`),
+      "Buffer note created"
+    );
+
+    // Drag Alpha Agent (th-smoke-1) from Buffer onto taskA
+    await page.dragAndDrop(
+      '.buffer-list [data-buffer-entity-id="th-smoke-1"]',
+      `#treePane .row[data-id="${taskA}"]`,
+      { yFraction: 0.5 }
+    );
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]') &&
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-title')?.textContent === 'Alpha Agent' &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-main'))`
+        ),
+      "th-smoke-1 assigned to taskA with pending dispatch button"
+    );
+    // taskA is testing-needed -> default dispatch button says "Test"
+    assert.equal(
+      await page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-main')?.textContent?.includes('Test')`),
+      true,
+      "testing-needed issue suggests Test dispatch"
+    );
+
+    // Click dispatch button -> sends message.dispatch to fake T3 server & clears pending dispatch
+    await page.click(`#treePane .row[data-id="${taskA}"] .agent-dispatch-main`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-restore'))`),
+      "dispatch completed and cleared pending state"
+    );
+    const cmdsAfterDispatch = await fetch(`${fakeT3Url}/__fake_t3__/commands`).then((r) => r.json());
+    const dispatchCmd = cmdsAfterDispatch.find((c) => c.type === "message.dispatch" && c.threadId === "th-smoke-1");
+    assert.ok(dispatchCmd, "Fake T3 received message.dispatch");
+    assert.ok(dispatchCmd.text.includes(taskA) && dispatchCmd.text.includes("Build smoke runner"));
+
+    // Right-click agent pill -> Rename -> "Alpha Renamed"
+    await page.rightClick(`#treePane .row[data-id="${taskA}"] .agent-pill`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-ctx-menu'))`), "agent context menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.agent-ctx-menu .agent-state-menu-item')].find(
+        (b) => b.textContent.includes('Rename') && !b.textContent.includes('Random')
+      );
+      if (!btn) throw new Error('Rename menu item missing');
+      btn.click();
+    })()`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-rename-box input'))`), "agent rename input");
+    await page.press("a", { ctrl: true });
+    await page.type("Alpha Renamed");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-title')?.textContent === 'Alpha Renamed'`),
+      "agent renamed live"
+    );
+
+    // Change agent state via state badge menu -> Read (local) -> Settled (T3 RPC)
+    await page.click(`#treePane .row[data-id="${taskA}"] .agent-pill-state`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-state-menu'))`), "agent state menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.agent-state-menu .agent-state-menu-item')].find(
+        (b) => b.querySelector('.agent-state-menu-label')?.textContent?.trim() === 'Read'
+      );
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.classList.contains('state-regular')`),
+      "agent marked Read"
+    );
+
+    // Verify live active T3 badge + context pie indicator update from fake T3
+    await fetch(`${fakeT3Url}/__fake_t3__/context-usage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: "th-smoke-1", used_tokens: 150_000, max_tokens: 200_000 }),
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-context-percent') === '75' &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-ctx-pie')) &&
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-opened-in-t3') === 'true'`
+        ),
+      "live 75% context pie and active T3 highlight"
+    );
+
+    // Right-click taskB -> AssignNewAgentMenu -> spawn new agent via one-click
+    await page.rightClick(`#treePane .row[data-id="${taskB}"] .row-main`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.item-ctx-menu'))`), "item context menu");
+    await page.click(".item-ctx-menu .item-ctx-split .item-ctx-primary");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.item-ctx-menu') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .agent-pill'))`
+        ),
+      "new agent spawned and assigned to taskB"
+    );
+    // Drag Beta Agent (th-smoke-2) to Smoke Project folder lobby, then unpark back to Buffer
+    await page.dragAndDrop(
+      '.buffer-list [data-buffer-entity-id="th-smoke-2"]',
+      `#treePane .row[data-id="${projectId}"]`,
+      { yFraction: 0.5 }
+    );
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-2"]') &&
+           document.querySelector('#treePane .row[data-id="${projectId}"] .project-lobby-agents .agent-pill-title')?.textContent === 'Beta Agent'`
+        ),
+      "th-smoke-2 parked in Smoke Project lobby"
+    );
+    await page.rightClick(`#treePane .row[data-id="${projectId}"] .project-lobby-agents .agent-pill`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-ctx-menu'))`), "lobby agent context menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.agent-ctx-menu .agent-state-menu-item')].find((b) => b.textContent.includes('Move to Buffer'));
+      if (!btn) throw new Error('Move to Buffer missing');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-2"]'))`),
+      "th-smoke-2 unparked back to Buffer"
+    );
+
+    // Human assignee: Assign taskC to Me -> drag human badge to taskB? Keep taskB agent; unassign taskC via pill menu
+    await page.rightClick(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.item-ctx-menu'))`), "taskC context menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.item-ctx-menu .item-ctx-primary')].find((b) => b.textContent.includes('Assign to Me'));
+      if (!btn) throw new Error('Assign to Me missing');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .agent-pill-avatar.is-human'))`),
+      "human assignee rendered on taskC"
+    );
+    await page.rightClick(`#treePane .row[data-id="${taskC}"] .agent-pill`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-ctx-menu'))`), "human pill context menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.agent-ctx-menu .agent-state-menu-item')].find((b) => b.textContent.includes('Unassign'));
+      if (!btn) throw new Error('Unassign missing');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskC}"] .agent-pill')`),
+      "human assignee unassigned"
+    );
+
+    // Ctrl+drag Alpha Renamed from taskA onto taskC to fork a local T3 agent!
+    await page.dragAndDrop(
+      `#treePane .row[data-id="${taskA}"] .row-assignee-slot`,
+      `#treePane .row[data-id="${taskC}"]`,
+      { yFraction: 0.5, ctrlKey: true }
+    );
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .agent-pill'))`),
+      "forked agent assigned to taskC"
+    );
+    const cmdsAfterFork = await fetch(`${fakeT3Url}/__fake_t3__/commands`).then((r) => r.json());
+    assert.ok(
+      cmdsAfterFork.some((c) => c.type === "thread.fork" && c.sourceThreadId === "th-smoke-1"),
+      "Fake T3 received thread.fork command"
+    );
+
+    // Direct drag of a Buffer note into the Tree (preserves same ID)
+    await page.click(".buffer-add input");
+    await page.type("Direct dragged buffer note");
+    await page.press("Enter");
+    const directBufId = await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const card = [...document.querySelectorAll('.buffer-list [data-buffer-entity-id]')].find(
+            (c) => c.textContent.includes('Direct dragged buffer note')
+          );
+          return card?.getAttribute('data-buffer-entity-id') || null;
+        })()`),
+      "second Buffer note created"
+    );
+    await page.dragAndDrop(
+      `.buffer-list [data-buffer-entity-id="${directBufId}"]`,
+      `#treePane .row[data-id="${projectId}"]`,
+      { yFraction: 0.5 }
+    );
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.buffer-list [data-buffer-entity-id="${directBufId}"]') &&
+           document.querySelector('#treePane .row[data-id="${directBufId}"] .row-title')?.textContent === 'Direct dragged buffer note'`
+        ),
+      "buffer note dragged directly into tree preserving ID"
+    );
+    // Delete that extra dragged note via Delete hotkey to keep tree tidy
+    await page.click(`#treePane .row[data-id="${directBufId}"] .row-main`);
+    await page.press("Delete");
+    await waitFor(() => page.evaluate(`!document.querySelector('#treePane .row[data-id="${directBufId}"]')`), "deleted dragged note");
+
+    const opensAfterSpawn = (await fs.readFile(opensLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(opensAfterSpawn.some((e) => e.kind === "chat-window"), "Default threadOpenTarget opened chat-window stub");
+    step("6. Buffer notes, Agent drag/assign/dispatch/rename/read/lobby/fork, human assignee, live context pie & active T3, spawn agent");
+
+    // 7. Priority Pane (ordering, Buffer dirty badge, threshold, formula, skip/reset, scroll-into-view) & Kanban Board
+    await page.click('.tree-header button[title="Toggle Priority queue"]');
+    await waitFor(() => page.evaluate(`!document.querySelector('.priority-pane')?.classList.contains('collapsed')`), "Priority pane opened");
+
+    // Buffer still has th-smoke-2 + bufNote -> Buffer dirty badge must appear!
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('.priority-buffer-dirty-btn'))`),
+      true,
+      "Priority header shows Buffer dirty badge when Buffer is non-empty"
+    );
+    // taskB is Hot -> must rank #1 in Priority queue; taskC is blocked -> excluded!
+    const prioTitles = await page.evaluate(
+      `[...document.querySelectorAll('.priority-card .priority-card-title')].map((el) => el.textContent)`
+    );
+    assert.equal(prioTitles[0], "Refine priority queue", "Hot item ranks #1 in Priority queue");
+    assert.ok(!prioTitles.includes("Write release notes"), "Blocked item is excluded from Priority queue");
+
+    // Test Threshold slider filtering + Reset to All
+    const prioCountAll = await page.evaluate(`document.querySelectorAll('.priority-card').length`);
+    assert.ok(prioCountAll >= 2);
+    await page.evaluate(`(() => {
+      const sl = document.getElementById('priority-threshold-slider');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(sl, '9.5');
+      sl.dispatchEvent(new Event('input', { bubbles: true }));
+      sl.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('.priority-card').length < ${prioCountAll}`),
+      "threshold slider filtered lower-score priority items"
+    );
+    await page.click(".priority-threshold-val");
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('.priority-card').length === ${prioCountAll}`),
+      "threshold reset restored all priority items"
+    );
+
+    // Test Formula switcher, Policy box, Skip & Reset skips
+    await page.evaluate(`(() => {
+      const sel = document.getElementById('priority-formula-select');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, 'eisenhower');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.click(".priority-info-btn");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-policy-box'))`), "priority policy box");
+    await page.click(".priority-info-btn");
+    await page.click(".priority-card:first-child .priority-skip-btn");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-reset-skips-btn'))`), "priority skip applied");
+    await page.click(".priority-reset-skips-btn");
+    await waitFor(() => page.evaluate(`!document.querySelector('.priority-reset-skips-btn')`), "priority skips reset");
+
+    // Verify clicking a Priority card scrolls the target row into view (validates .row[data-id] selector!)
+    const priorityScrollWorked = await page.evaluate(`(async () => {
+      const row = document.querySelector('#treePane .row[data-id="${taskA}"]');
+      let called = false;
+      const orig = row.scrollIntoView.bind(row);
+      row.scrollIntoView = (...args) => { called = true; return orig(...args); };
+      const card = [...document.querySelectorAll('.priority-card')].find((c) => c.textContent.includes('Build smoke runner'));
+      card.click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      row.scrollIntoView = orig;
+      return called;
+    })()`);
+    assert.equal(priorityScrollWorked, true, "Clicking Priority card must scroll its TreeRow into view");
+
+    // Kanban board starts open by default; verify toggle collapse -> reopen works cleanly
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('.kanban-pane'))`),
+      true,
+      "Kanban pane visible by default"
+    );
+    await page.click('.tree-header button[title="Toggle Kanban board"]');
+    await waitFor(() => page.evaluate(`!document.querySelector('.kanban-pane')`), "Kanban pane collapsed");
+    await page.click('.tree-header button[title="Toggle Kanban board"]');
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.kanban-pane'))`), "Kanban pane reopened");
+    await page.click(".kanban-add-col button");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.kanban-add-col-form input'))`), "new column input");
+    await page.type("Today");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`[...document.querySelectorAll('.kanban-col-title')].some((el) => el.textContent === 'Today')`),
+      "Kanban column 'Today'"
+    );
+    await page.click(".kanban-col .kanban-col-add input");
+    await page.type("Daily standup");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`[...document.querySelectorAll('.kanban-card-title')].some((el) => el.textContent === 'Daily standup')`),
+      "standalone Kanban card"
+    );
+
+    // Drag taskA card from Priority pane onto Kanban column -> becomes linked Kanban card & leaves Priority queue
+    await page.dragAndDrop(
+      '.priority-card:nth-child(2)',
+      '.kanban-col',
+      { yFraction: 0.5 }
+    );
+    await waitFor(
+      () =>
+        page.evaluate(
+          `[...document.querySelectorAll('.kanban-card.linked .kanban-card-title')].some((el) => el.textContent === 'Build smoke runner') &&
+           ![...document.querySelectorAll('.priority-card .priority-card-title')].some((el) => el.textContent === 'Build smoke runner')`
+        ),
+      "linked Kanban card created from Priority drag"
+    );
+    // Clicking linked Kanban card scrolls its TreeRow into view too
+    const kanbanScrollWorked = await page.evaluate(`(async () => {
+      const row = document.querySelector('#treePane .row[data-id="${taskA}"]');
+      let called = false;
+      const orig = row.scrollIntoView.bind(row);
+      row.scrollIntoView = (...args) => { called = true; return orig(...args); };
+      const card = [...document.querySelectorAll('.kanban-card.linked .kanban-card-title')].find((c) => c.textContent === 'Build smoke runner');
+      card.click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      row.scrollIntoView = orig;
+      return called;
+    })()`);
+    assert.equal(kanbanScrollWorked, true, "Clicking linked Kanban card must scroll its TreeRow into view");
+    step("7. Priority queue, Buffer dirty badge, Kanban board, linked cards & tree scroll-into-view");
+
+    // 8. MCP Suggestions + Inline Buffer Promotion + Cross-Pane LinkOverlay + Edit/Accept/Decline
+    // Switch side pane back to Buffer
+    await page.click('.tree-header button[title="Toggle Buffer panel"]');
+    await waitFor(() => page.evaluate(`!document.querySelector('.buffer-pane:not(.priority-pane)')?.classList.contains('collapsed')`), "Buffer reopened");
+
+    const mcpSugg1 = await mcpCall(baseUrl, "triage_add_suggestions", {
+      suggestions: [
+        {
+          note: "Promote buffer note into Smoke Project",
+          tree_ops: [
+            {
+              op: "promote",
+              id: bufNoteId,
+              parent_id: projectId,
+              title: "Fix flaky WS reconnect",
+            },
+          ],
+        },
+        {
+          note: "Optional declined suggestion",
+          tree_items: [{ title: "Discard me", parent_id: projectId }],
+        },
+      ],
+    });
+    assert.equal(mcpSugg1.added.length, 2);
+
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.buf-inline-sugg')) &&
+           Boolean(document.querySelector('.tandem-card')) &&
+           document.querySelectorAll('.tree-tandem-slot').length >= 2 &&
+           document.querySelectorAll('.tandem-link-overlay path').length > 0`
+        ),
+      "inline + standalone suggestions, tree slots, and LinkOverlay SVG paths"
+    );
+
+    // Edit the inline promoted suggestion before accepting
+    await page.click('.buf-inline-sugg-actions button[title*="Edit"]');
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.sugg-edit-input'))`), "suggestion inline editor");
+    await page.press("a", { ctrl: true });
+    await page.type("Fix flaky WS reconnect (edited)");
+    await page.click('.sugg-edit-bar button.primary');
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.sugg-edit-input') && document.querySelector('.buf-inline-sugg')?.textContent?.includes('(edited)')`),
+      "edited suggestion saved"
+    );
+    await page.click('.buf-inline-sugg-actions button.primary');
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.buf-inline-sugg') &&
+           [...document.querySelectorAll('#treePane .row .row-title')].some((el) => el.textContent === 'Fix flaky WS reconnect (edited)')`
+        ),
+      "accepted inline suggestion moved into tree"
+    );
+
+    // Decline the standalone suggestion
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.tandem-card .tandem-card-actions button')].find((b) => b.textContent.trim() === 'Decline');
+      btn.click();
+    })()`);
+    await waitFor(() => page.evaluate(`document.querySelectorAll('.tandem-card').length === 0`), "declined standalone suggestion");
+    step("8. MCP suggestions, LinkOverlay SVG connectors, inline edit, accept & decline");
+
+    // 9. Review Mode, Archive Settled Modal & Archive Section Restore
+    await page.click('.tree-header button[title="Toggle Review Mode (r)"]');
+    await waitFor(() => page.evaluate(`document.querySelector('#treePane')?.classList.contains('review-mode')`), "Review mode entered");
+    await page.press(" ");
+    await page.press("Escape");
+    await waitFor(() => page.evaluate(`!document.querySelector('#treePane')?.classList.contains('review-mode')`), "Review mode exited");
+
+    // Mark taskC's forked agent Settled + taskC Done, and archive both via Archive Settled modal
+    await page.click(`#treePane .row[data-id="${taskC}"] .agent-pill-state`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-state-menu'))`), "taskC agent state menu");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.agent-state-menu .agent-state-menu-item')].find(
+        (b) => b.querySelector('.agent-state-menu-label')?.textContent?.trim() === 'Settled'
+      );
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskC}"] .agent-pill')?.classList.contains('state-settled')`),
+      "forked agent marked Settled"
+    );
+    await setStatusViaMenu(taskC, "Done");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.archive-settled-btn').disabled`),
+      "Archive Settled button enabled"
+    );
+    await page.click(".archive-settled-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.archive-modal')) &&
+           Boolean(document.querySelector('.archive-stat-pill.agent'))`
+        ),
+      "Archive Settled modal opened showing settled item + settled agent"
+    );
+    await page.click(".archive-modal .archive-modal-footer button.primary, .archive-modal .tandem-btn.primary");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.archive-modal') && !document.querySelector('#treePane .row[data-id="${taskC}"]')`),
+      "taskC and its settled agent archived"
+    );
+    const cmdsAfterArchive = await fetch(`${fakeT3Url}/__fake_t3__/commands`).then((r) => r.json());
+    assert.ok(
+      cmdsAfterArchive.some((c) => c.type === "thread.archive"),
+      "Archive Settled dispatched thread.archive for settled agent"
+    );
+
+    // Toggle Archive section & restore taskC
+    await page.click(".archive-toggle-btn");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.archive-section')) && document.querySelector('.archive-section').textContent.includes('Write release notes')`),
+      "Archive section displays archived taskC"
+    );
+    await page.click(".archive-row .archive-action-btn.restore");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"]'))`),
+      "taskC restored from Archive"
+    );
+    await page.click(".archive-toggle-btn");
+    step("9. Review Mode, Archive Settled modal & Archive restore");
+
+    // 10. Settings Modal -> ConfigStore sync to settings.json on disk
+    await page.click('.tree-header button[aria-label="Settings"]');
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.settings-modal')) && document.querySelector('.settings-sync-pill')?.classList.contains('online')`),
+      "Settings modal opened and ConfigStore synced"
+    );
+    await page.evaluate(`(() => {
+      const card = [...document.querySelectorAll('.settings-choice-card')].find((c) => c.textContent.includes('T3 Code'));
+      card.click();
+    })()`);
+    await waitFor(async () => {
+      const raw = await fs.readFile(path.join(dataDir, "settings.json"), "utf8").catch(() => "");
+      return raw.includes('"t3"');
+    }, "settings.json persisted thread_open_target=t3");
+    await page.press("Escape");
+    await waitFor(() => page.evaluate(`!document.querySelector('.settings-modal')`), "Settings modal closed");
+
+    // Verify clicking an agent pill now routes to T3 desktop (not chat-window) per updated setting!
+    await page.click(`#treePane .row[data-id="${taskA}"] .agent-pill-body`);
+    await waitFor(async () => {
+      const lines = (await fs.readFile(opensLog, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      return lines.some((e) => e.kind === "t3-desktop" && e.url.includes("th-smoke-1"));
+    }, "agent pill click routed to T3 desktop per thread_open_target=t3");
+    step("10. Settings modal, ConfigStore persistence & threadOpenTarget routing");
+
+    // 11. Standalone /chat/<threadId> route (live @misli/chat-ui projection & reply)
+    await page.navigate(`${baseUrl}/chat/th-smoke-1`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.body.textContent.includes('Investigate smoke fixture') &&
+           document.body.textContent.includes('Smoke fixture looks healthy.')`
+        ),
+      "/chat route loaded live T3 projection messages"
+    );
+    await page.evaluate(`(() => {
+      const ta = document.querySelector('textarea');
+      if (!ta) throw new Error('Chat composer textarea not found');
+      ta.focus();
+    })()`);
+    await page.type("Hello from smoke test chat");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`document.body.textContent.includes('Ack: Hello from smoke test chat')`),
+      "live chat reply streamed back from fake T3"
+    );
+    step("11. Standalone /chat/<threadId> live streaming & composer reply");
+
+    // 12. Full Server Restart & Browser Reload Persistence Check (SQLite WAL + settings.json)
+    await serverProc.stop();
+    serverProc = null;
+    await startTriageServer();
+
+    await page.navigate(baseUrl);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.conn-dot.online')) &&
+           Boolean(document.querySelector('#treePane .row[data-id="${projectId}"]')) &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskA}"]')) &&
+           document.querySelectorAll('#treePane .row[data-id="${taskA}"] .tomato-grid-icon').length === 3 &&
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-title')?.textContent === 'Alpha Renamed' &&
+           Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-2"]'))`
+        ),
+      "full state restored after TriageTree server restart"
+    );
+    // Check settings persisted across restart too
+    await page.click('.tree-header button[aria-label="Settings"]');
+    await waitFor(
+      () =>
+        page.evaluate(
+          `[...document.querySelectorAll('.settings-choice-card')].find((c) => c.textContent.includes('T3 Code'))?.getAttribute('aria-checked') === 'true'`
+        ),
+      "Settings thread_open_target=t3 survived server restart"
+    );
+    await page.press("Escape");
+    step("12. Full server restart + browser reload SQLite & settings.json persistence");
+
+    // 13. Zero console errors / uncaught page exceptions gate
+    assert.deepEqual(page.pageErrors, [], `Uncaught page errors: ${page.pageErrors.join("\n")}`);
+    assert.deepEqual(page.consoleErrors, [], `Console errors: ${page.consoleErrors.join("\n")}`);
+    step("13. Zero uncaught exceptions and zero console.error logs");
+
+    console.log("FINISHED Triage Tree end-to-end smoke test passed.");
+  } catch (err) {
+    console.error("SMOKE FAILED:", err.stack || err.message);
+    if (page) {
+      const domDiag = await page.evaluate(`(() => ({
+        url: location.href,
+        rows: [...document.querySelectorAll('#treePane .row')].map(r => ({
+          id: r.getAttribute('data-id'),
+          cls: r.className,
+          title: r.querySelector('.row-title')?.textContent,
+          inputVal: r.querySelector('input.inline-input')?.value,
+        })),
+        activeTag: document.activeElement?.tagName,
+        activeCls: document.activeElement?.className,
+      }))()`).catch(() => null);
+      if (domDiag) console.error("DOM diagnostic:", JSON.stringify(domDiag, null, 2));
+      if (page.pageErrors.length) console.error("Page errors:", page.pageErrors);
+      if (page.consoleErrors.length) console.error("Console errors:", page.consoleErrors);
+    }
+    if (serverProc) {
+      const l = serverProc.logs();
+      if (l.stderr || l.stdout) console.error("Server logs:\n", l.stdout.slice(-4000), l.stderr.slice(-4000));
+    }
+    if (t3Proc) {
+      const l = t3Proc.logs();
+      if (l.stderr || l.stdout) console.error("Fake T3 logs:\n", l.stdout.slice(-4000), l.stderr.slice(-4000));
+    }
+    process.exitCode = 1;
+  } finally {
+    if (page) page.close();
+    await Promise.all([
+      chromeProc?.stop(),
+      serverProc?.stop(),
+      t3Proc?.stop(),
+    ]);
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }).catch(() => {});
+  }
+}
+
+run();

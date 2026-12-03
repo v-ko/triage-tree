@@ -5,6 +5,7 @@
   ],
   "scripts": {
     "dev": "npm run --workspace=web-app dev",
-    "build": "npm run --workspace=web-app build"
+    "build": "npm run --workspace=web-app build",
+    "smoke": "node scripts/smoke.mjs"
   }
 }

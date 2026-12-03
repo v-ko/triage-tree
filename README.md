@@ -27,4 +27,7 @@ triage-tree --port 4180 --data-dir ~/triage_tree_data
 
 # 4. Run backend tests
 /sync/projects/misli/dev_venv/bin/pytest server/tests -v
+
+# 5. Run end-to-end smoke test (isolated server + fake T3 + headless Chromium)
+npm run smoke
 ```
