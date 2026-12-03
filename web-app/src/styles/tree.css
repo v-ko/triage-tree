@@ -1211,6 +1211,69 @@
 .agent-pill.is-chat-open .agent-pill-avatar {
   border-color: #5b97df;
 }
+.agent-pill-avatar.has-context {
+  background: #ffffff;
+  border-color: rgba(148, 163, 184, 0.55);
+}
+.agent-pill-avatar svg.agent-pill-ctx-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.agent-pill-ctx-track {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.28);
+  stroke-width: 2.4;
+}
+.agent-pill-ctx-fill {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 220ms ease, stroke 160ms ease;
+}
+.agent-pill-avatar.ctx-ok .agent-pill-ctx-fill {
+  stroke: #3b82f6;
+}
+.agent-pill-avatar.ctx-warn .agent-pill-ctx-fill {
+  stroke: #d97706;
+}
+.agent-pill-avatar.ctx-high .agent-pill-ctx-fill {
+  stroke: #dc2626;
+}
+.agent-pill-ctx-pct {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+.agent-pill-ctx-pct.is-full {
+  font-size: 7.5px;
+  letter-spacing: -0.06em;
+}
+.agent-pill-ctx-unit {
+  font-size: 6.5px;
+  font-weight: 600;
+  opacity: 0.78;
+}
+.agent-pill-avatar.ctx-ok .agent-pill-ctx-pct {
+  color: #1e40af;
+}
+.agent-pill-avatar.ctx-warn .agent-pill-ctx-pct {
+  color: #92400e;
+}
+.agent-pill-avatar.ctx-high .agent-pill-ctx-pct {
+  color: #991b1b;
+}
 
 .agent-pill-body {
   flex: 1 1 auto;

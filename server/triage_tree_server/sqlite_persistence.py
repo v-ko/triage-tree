@@ -69,6 +69,8 @@ def _make_t3_thread_dict(
         "pinned": False,
         "is_subagent": False,
         "is_running": False,
+        "context_used_tokens": None,
+        "context_max_tokens": None,
         "snoozed_until": None,
         "pending_request": None,
         "updated_at": "",

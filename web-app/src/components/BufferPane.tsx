@@ -363,6 +363,8 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   isLocalT3={isLocalT3}
                   isActiveChat={isActiveChat}
                   isArchived={agent.archived}
+                  contextUsedTokens={agent.contextUsedTokens}
+                  contextMaxTokens={agent.contextMaxTokens}
                   snoozedUntil={agent.snoozedUntil}
                   connected={state.t3Connected}
                   fillWidth

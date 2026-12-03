@@ -278,6 +278,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             isLocalT3={isLocalT3}
             isActiveChat={isLocalT3 && state.activeChatThreadId === ag.id}
             isArchived={ag.archived}
+            contextUsedTokens={ag.contextUsedTokens}
+            contextMaxTokens={ag.contextMaxTokens}
             snoozedUntil={ag.snoozedUntil}
             connected={state.t3Connected}
             fillWidth

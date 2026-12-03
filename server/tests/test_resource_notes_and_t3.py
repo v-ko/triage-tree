@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import socket
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -948,3 +949,135 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
             "launcher": "t3code",
         }
         assert opened_links == ["t3code://threads/env-local-1/agent-1"]
+
+
+def test_t3_context_usage_sync_and_live_updates(tmp_path: Path) -> None:
+    t3_home = tmp_path / "t3home"
+    userdata = t3_home / "userdata"
+    userdata.mkdir(parents=True)
+    (userdata / "environment-id").write_text("env-local-1\n", encoding="utf-8")
+
+    # Seed a mock T3 statev2.sqlite matching T3's orchestration_v2 projection tables
+    state_db = userdata / "statev2.sqlite"
+    with sqlite3.connect(state_db) as conn:
+        conn.execute(
+            """
+            CREATE TABLE orchestration_v2_projection_threads (
+                thread_id TEXT PRIMARY KEY,
+                active_provider_thread_id TEXT,
+                deleted_at TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE orchestration_v2_projection_provider_threads (
+                provider_thread_id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, NULL)",
+            ("th-ctx-1", "pt-1"),
+        )
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, NULL)",
+            ("th-ctx-empty", "pt-empty"),
+        )
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+            (
+                "pt-1",
+                "th-ctx-1",
+                json.dumps({"contextUsage": {"usedTokens": 108160, "maxTokens": 200000}}),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)",
+            ("pt-empty", "th-ctx-empty", json.dumps({"contextUsage": None})),
+        )
+        conn.commit()
+
+    bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
+    with TestClient(app) as client:
+        assert client.portal is not None
+
+        # 1. Initial shell snapshot hydrates context usage from T3 statev2.sqlite
+        client.portal.call(
+            bridge._apply_shell_snapshot,
+            {
+                "threads": [
+                    {
+                        "id": "th-ctx-1",
+                        "projectId": "proj-1",
+                        "title": "Agent With Context",
+                        "status": "completed",
+                        "updatedAt": "2026-12-03T01:00:00.000Z",
+                    },
+                    {
+                        "id": "th-ctx-empty",
+                        "projectId": "proj-1",
+                        "title": "Fresh Agent",
+                        "status": "idle",
+                        "updatedAt": "2026-12-03T01:00:00.000Z",
+                    },
+                ],
+                "archivedThreads": [],
+            },
+        )
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-ctx-1"]["context_used_tokens"] == 108160
+        assert agents["th-ctx-1"]["context_max_tokens"] == 200000
+        assert agents["th-ctx-empty"]["context_used_tokens"] is None
+        assert agents["th-ctx-empty"]["context_max_tokens"] is None
+
+        # 2. Shell event refreshes context usage for the updated thread from statev2.sqlite
+        with sqlite3.connect(state_db) as conn:
+            conn.execute(
+                "UPDATE orchestration_v2_projection_provider_threads SET payload_json = ? WHERE provider_thread_id = ?",
+                (
+                    json.dumps({"contextUsage": {"usedTokens": 164000, "maxTokens": 200000}}),
+                    "pt-1",
+                ),
+            )
+            conn.commit()
+
+        client.portal.call(
+            bridge._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-ctx-1",
+                    "projectId": "proj-1",
+                    "title": "Agent With Context",
+                    "status": "running",
+                    "updatedAt": "2026-12-03T01:05:00.000Z",
+                },
+            },
+        )
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-ctx-1"]["context_used_tokens"] == 164000
+        assert agents["th-ctx-1"]["context_max_tokens"] == 200000
+
+        # 3. Direct contextUsage field on a thread event is honored and preserved on subsequent syncs
+        client.portal.call(
+            bridge._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-ctx-empty",
+                    "projectId": "proj-1",
+                    "title": "Fresh Agent",
+                    "status": "completed",
+                    "contextUsage": {"usedTokens": 42000, "maxTokens": 100000},
+                    "updatedAt": "2026-12-03T01:06:00.000Z",
+                },
+            },
+        )
+        agents = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents["th-ctx-empty"]["context_used_tokens"] == 42000
+        assert agents["th-ctx-empty"]["context_max_tokens"] == 100000
+

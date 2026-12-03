@@ -20,6 +20,8 @@ interface AgentChatPillProps {
   isHuman?: boolean;
   isActiveChat: boolean;
   isArchived?: boolean;
+  contextUsedTokens?: number | null;
+  contextMaxTokens?: number | null;
   snoozedUntil?: string | null;
   hasNotes?: boolean;
   notesHint?: string;
@@ -71,9 +73,23 @@ function formatSnoozeUntil(iso: string | null | undefined): string {
   return `${month} ${dt.getDate()} ${hh}:${mm}`;
 }
 
+function formatTokenCount(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const m = tokens / 1_000_000;
+    return `${m >= 10 ? Math.round(m) : m.toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}k`;
+  }
+  return String(Math.round(tokens));
+}
+
+const CTX_RING_RADIUS = 11.5;
+const CTX_RING_CIRCUMFERENCE = 2 * Math.PI * CTX_RING_RADIUS;
+
 /**
  * Visually distinct pill for T3 chat threads / assigned agents:
- * - Left: oversized blank avatar circle (placeholder for generated agent heads)
+ * - Left: circular avatar badge (human icon, or agent context usage ring + percentage)
  * - Middle: rounded pill body with title & optional micro-indicators
  * - Right: oversized circular agent state badge that opens a full state switcher menu
  * - Right-click anywhere on the pill: agent context menu (rename / random Bulgarian name)
@@ -86,6 +102,8 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
   isHuman = false,
   isActiveChat,
   isArchived = false,
+  contextUsedTokens = null,
+  contextMaxTokens = null,
   snoozedUntil = null,
   hasNotes = false,
   notesHint = "",
@@ -540,6 +558,28 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
         )
       : null;
 
+  const contextPercent =
+    !isHuman &&
+    typeof contextUsedTokens === "number" &&
+    typeof contextMaxTokens === "number" &&
+    contextUsedTokens >= 0 &&
+    contextMaxTokens > 0
+      ? Math.min(100, Math.max(0, Math.round((contextUsedTokens / contextMaxTokens) * 100)))
+      : null;
+  const contextLevel =
+    contextPercent === null
+      ? null
+      : contextPercent >= 80
+        ? "high"
+        : contextPercent >= 60
+          ? "warn"
+          : "ok";
+  const contextTooltip =
+    contextPercent !== null && contextUsedTokens !== null && contextMaxTokens !== null
+      ? `Context: ${contextPercent}% (${formatTokenCount(contextUsedTokens)} / ${formatTokenCount(contextMaxTokens)} tokens)`
+      : null;
+  const avatarTitle = isHuman ? title : contextTooltip || "Agent avatar";
+
   return (
     <div
       className={[
@@ -552,6 +592,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
       ]
         .filter(Boolean)
         .join(" ")}
+      data-context-percent={contextPercent !== null ? String(contextPercent) : undefined}
       onContextMenu={
         hasCtxMenu
           ? (e) => {
@@ -567,18 +608,59 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
       }
     >
       <span
-        className={`agent-pill-avatar ${isHuman ? "is-human" : ""}`}
-        title={isHuman ? title : "Agent avatar"}
-        aria-hidden="true"
+        className={[
+          "agent-pill-avatar",
+          isHuman ? "is-human" : "",
+          contextLevel ? `has-context ctx-${contextLevel}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        title={avatarTitle}
+        aria-label={contextTooltip ?? undefined}
+        aria-hidden={contextTooltip ? undefined : true}
         onClick={onOpen}
       >
-        {isHuman && <UserIcon />}
+        {isHuman ? (
+          <UserIcon />
+        ) : contextPercent !== null ? (
+          <>
+            <svg
+              className="agent-pill-ctx-ring"
+              viewBox="0 0 28 28"
+              aria-hidden="true"
+            >
+              <circle
+                className="agent-pill-ctx-track"
+                cx="14"
+                cy="14"
+                r={CTX_RING_RADIUS}
+              />
+              <circle
+                className="agent-pill-ctx-fill"
+                cx="14"
+                cy="14"
+                r={CTX_RING_RADIUS}
+                strokeDasharray={CTX_RING_CIRCUMFERENCE}
+                strokeDashoffset={
+                  CTX_RING_CIRCUMFERENCE * (1 - contextPercent / 100)
+                }
+                transform="rotate(-90 14 14)"
+              />
+            </svg>
+            <span
+              className={`agent-pill-ctx-pct ${contextPercent >= 100 ? "is-full" : ""}`}
+            >
+              {contextPercent}
+              <span className="agent-pill-ctx-unit">%</span>
+            </span>
+          </>
+        ) : null}
       </span>
 
       <button
         type="button"
         className="agent-pill-body"
-        title={tooltip}
+        title={contextTooltip ? `${tooltip}\n${contextTooltip}` : tooltip}
         onClick={onOpen}
       >
         <span className="agent-pill-title">{title}</span>

@@ -7,7 +7,8 @@ and write-behind persist to SQLite.
 Field ownership boundary on `T3Thread`:
   - T3-owned (synced here): `name`, `environment_id`, `t3_project_id`, `raw_status`,
     `display_state`, `settled`, `unread`, `archived`, `pinned`, `is_subagent`,
-    `is_running`, `snoozed_until`, `pending_request`, `updated_at`.
+    `is_running`, `context_used_tokens`, `context_max_tokens`, `snoozed_until`,
+    `pending_request`, `updated_at`.
   - TriageTree-owned (always preserved here): `parent_id`, `rank`,
     `pending_dispatch`, `metadata`, `created_at`.
 """
@@ -101,6 +102,15 @@ def _next_unplaced_rank(store: InMemoryStore) -> float:
     return (max(ranks) + 1.0) if ranks else 1.0
 
 
+def _parse_optional_nonneg_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        ival = int(value)
+        return ival if ival >= 0 else None
+    return None
+
+
 def _t3_owned_fields(
     state: dict[str, Any],
     *,
@@ -109,6 +119,11 @@ def _t3_owned_fields(
 ) -> dict[str, Any]:
     pending_req = state.get("pending_request")
     is_unread, display_state = _resolve_read_state(state, metadata)
+    ctx_used = _parse_optional_nonneg_int(state.get("context_used_tokens"))
+    ctx_max = _parse_optional_nonneg_int(state.get("context_max_tokens"))
+    if ctx_max is not None and ctx_max <= 0:
+        ctx_used = None
+        ctx_max = None
     return {
         "name": str(state.get("title") or "").strip() or "New thread",
         "environment_id": environment_id,
@@ -121,6 +136,8 @@ def _t3_owned_fields(
         "pinned": bool(state.get("pinned", False)),
         "is_subagent": bool(state.get("is_subagent", False)),
         "is_running": bool(state.get("is_running", False)),
+        "context_used_tokens": ctx_used,
+        "context_max_tokens": ctx_max,
         "snoozed_until": state.get("snoozed_until") or None,
         "pending_request": dict(pending_req) if isinstance(pending_req, dict) else None,
         "updated_at": str(state.get("updated_at") or ""),
@@ -215,6 +232,39 @@ def sync_t3_threads(
         if prune_missing or existing.parent_id == UNPLACED_AGENTS_ROOT_ID:
             changes.append(Change.delete(existing))
 
+    if changes:
+        store.apply_delta(Delta.from_changes(changes))
+    return len(changes)
+
+
+@action("triage.update_t3_context_usage", issuer="service")
+def update_t3_context_usage(
+    store: InMemoryStore,
+    usage_by_thread: dict[str, tuple[int | None, int | None]],
+) -> int:
+    """Atomically update `context_used_tokens` / `context_max_tokens` for changed T3 threads."""
+    changes: list[Change] = []
+    for tid, (raw_used, raw_max) in usage_by_thread.items():
+        if not tid:
+            continue
+        existing = store.find_one(id=tid)
+        if not isinstance(existing, T3Thread):
+            continue
+        used = _parse_optional_nonneg_int(raw_used)
+        max_tok = _parse_optional_nonneg_int(raw_max)
+        if max_tok is not None and max_tok <= 0:
+            used = None
+            max_tok = None
+        if (
+            existing.context_used_tokens != used
+            or existing.context_max_tokens != max_tok
+        ):
+            updated = attrs.evolve(
+                existing,
+                context_used_tokens=used,
+                context_max_tokens=max_tok,
+            )
+            changes.append(Change.update(existing, updated))
     if changes:
         store.apply_delta(Delta.from_changes(changes))
     return len(changes)

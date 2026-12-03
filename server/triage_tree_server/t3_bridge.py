@@ -12,6 +12,7 @@ import asyncio
 import datetime
 import logging
 import os
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
@@ -21,6 +22,7 @@ from typing import Any
 from triage_tree_server.actions.agents import (
     remove_t3_thread,
     sync_t3_threads,
+    update_t3_context_usage,
     upsert_t3_thread,
 )
 from triage_tree_server.bulgarian_names import pick_bulgarian_name
@@ -79,6 +81,125 @@ except ImportError:  # pragma: no cover - fallback when vii-assistant isn't inst
 def _default_triage_token_cache() -> Path:
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return config_home / "triage-tree" / "t3-session.json"
+
+
+def _resolve_t3_state_db_path(t3_home: Path | None = None) -> Path:
+    home = t3_home or Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3")
+    return home / "userdata" / "statev2.sqlite"
+
+
+def _parse_context_usage(raw: Any) -> tuple[int, int] | None:
+    if not isinstance(raw, dict):
+        return None
+    used = raw.get("usedTokens")
+    max_tok = raw.get("maxTokens")
+    if isinstance(used, bool) or isinstance(max_tok, bool):
+        return None
+    if not isinstance(used, (int, float)) or not isinstance(max_tok, (int, float)):
+        return None
+    used_i = int(used)
+    max_i = int(max_tok)
+    if used_i < 0 or max_i <= 0:
+        return None
+    return used_i, max_i
+
+
+def _extract_projection_context_usage(
+    projection: dict[str, Any], active_provider_thread_id: str | None = None
+) -> tuple[int, int] | None:
+    pthreads = projection.get("providerThreads")
+    if not isinstance(pthreads, list) or not pthreads:
+        return None
+    if active_provider_thread_id:
+        for pt in pthreads:
+            if isinstance(pt, dict) and pt.get("id") == active_provider_thread_id:
+                parsed = _parse_context_usage(pt.get("contextUsage"))
+                if parsed is not None:
+                    return parsed
+    for pt in reversed(pthreads):
+        if isinstance(pt, dict):
+            parsed = _parse_context_usage(pt.get("contextUsage"))
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def read_t3_context_usage_map(
+    t3_home: Path | None = None,
+) -> dict[str, tuple[int, int]] | None:
+    """Read `{thread_id: (used_tokens, max_tokens)}` from T3's local SQLite state (read-only).
+
+    Returns ``None`` if the DB does not exist or cannot be read transiently.
+    """
+    db_path = _resolve_t3_state_db_path(t3_home)
+    if not db_path.is_file():
+        return None
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=1.0)
+        rows = conn.execute(
+            """
+            SELECT t.thread_id,
+                   json_extract(pt.payload_json, '$.contextUsage.usedTokens'),
+                   json_extract(pt.payload_json, '$.contextUsage.maxTokens')
+            FROM orchestration_v2_projection_threads t
+            JOIN orchestration_v2_projection_provider_threads pt
+              ON pt.provider_thread_id = t.active_provider_thread_id
+            WHERE t.deleted_at IS NULL
+              AND json_extract(pt.payload_json, '$.contextUsage.maxTokens') > 0
+            """
+        ).fetchall()
+    except (sqlite3.Error, OSError) as exc:
+        log.debug("Failed to read T3 context usage from %s: %s", db_path, exc)
+        return None
+    finally:
+        if conn is not None:
+            with suppress(Exception):
+                conn.close()
+
+    out: dict[str, tuple[int, int]] = {}
+    for tid, used, max_tok in rows:
+        if not tid:
+            continue
+        parsed = _parse_context_usage({"usedTokens": used, "maxTokens": max_tok})
+        if parsed is not None:
+            out[str(tid)] = parsed
+    return out
+
+
+def read_t3_context_usage_for_thread(
+    thread_id: str, t3_home: Path | None = None
+) -> tuple[int, int] | None:
+    """Read `(used_tokens, max_tokens)` for a single thread from T3's local SQLite state."""
+    db_path = _resolve_t3_state_db_path(t3_home)
+    if not thread_id or not db_path.is_file():
+        return None
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=1.0)
+        row = conn.execute(
+            """
+            SELECT json_extract(pt.payload_json, '$.contextUsage.usedTokens'),
+                   json_extract(pt.payload_json, '$.contextUsage.maxTokens')
+            FROM orchestration_v2_projection_threads t
+            JOIN orchestration_v2_projection_provider_threads pt
+              ON pt.provider_thread_id = t.active_provider_thread_id
+            WHERE t.thread_id = ?
+              AND t.deleted_at IS NULL
+              AND json_extract(pt.payload_json, '$.contextUsage.maxTokens') > 0
+            """,
+            (thread_id,),
+        ).fetchone()
+    except (sqlite3.Error, OSError) as exc:
+        log.debug("Failed to read T3 context usage for %s: %s", thread_id, exc)
+        return None
+    finally:
+        if conn is not None:
+            with suppress(Exception):
+                conn.close()
+    if not row:
+        return None
+    return _parse_context_usage({"usedTokens": row[0], "maxTokens": row[1]})
 
 
 def _parse_iso_dt(value: Any) -> datetime.datetime | None:
@@ -187,6 +308,8 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         else None
     )
 
+    ctx_usage = _parse_context_usage(thread.get("contextUsage"))
+
     return {
         "thread_id": tid,
         "title": str(thread.get("title") or "New thread"),
@@ -202,6 +325,8 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         "snoozed_until": snoozed_until,
         "is_subagent": is_subagent,
         "is_running": is_running,
+        "context_used_tokens": ctx_usage[0] if ctx_usage is not None else None,
+        "context_max_tokens": ctx_usage[1] if ctx_usage is not None else None,
         "pending_request": pending_request,
         "updated_at": str(thread.get("updatedAt") or thread.get("createdAt") or ""),
     }
@@ -366,10 +491,12 @@ class T3BridgeService:
         token_provider: Any | None = None,
         endpoint_finder: Callable[[], Any | None] | None = None,
         retry_delay: float = 5.0,
+        context_poll_interval: float = 4.0,
     ) -> None:
         self._storage = storage
         self._t3_home = t3_home
         self._retry_delay = retry_delay
+        self._context_poll_interval = context_poll_interval
         self._endpoint_finder = endpoint_finder
         if T3_DEPS_AVAILABLE:
             env_token = os.environ.get("TRIAGE_T3_TOKEN") or os.environ.get("VII_T3_TOKEN")
@@ -390,6 +517,7 @@ class T3BridgeService:
         self._providers: list[dict[str, Any]] = []
         self._threads: dict[str, dict[str, Any]] = {}
         self._states: dict[str, dict[str, Any]] = {}
+        self._context_usage: dict[str, tuple[int, int]] = {}
         self._task: asyncio.Task[None] | None = None
 
     def attach_storage(self, storage: Any) -> None:
@@ -578,6 +706,11 @@ class T3BridgeService:
 
             closed_waiter = asyncio.create_task(conn.closed.wait())
             shell_waiter = asyncio.create_task(shell_ended.wait())
+            ctx_poller = (
+                asyncio.create_task(self._poll_context_usage_loop())
+                if self._context_poll_interval > 0
+                else None
+            )
             try:
                 _done, pending = await asyncio.wait(
                     {closed_waiter, shell_waiter},
@@ -588,14 +721,41 @@ class T3BridgeService:
                     with suppress(asyncio.CancelledError):
                         await task
             finally:
-                for task in (closed_waiter, shell_waiter):
-                    if not task.done():
+                for task in (closed_waiter, shell_waiter, ctx_poller):
+                    if task is not None and not task.done():
                         task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await task
         finally:
             await conn.close()
             if self._connection is conn:
                 self._connection = None
                 self._set_connected(False)
+
+    async def _poll_context_usage_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self._context_poll_interval)
+            usage_map = await asyncio.to_thread(read_t3_context_usage_map, self._t3_home)
+            if usage_map is None:
+                continue
+            changed: dict[str, tuple[int | None, int | None]] = {}
+            for tid, st in list(self._states.items()):
+                pair = usage_map.get(tid)
+                used = pair[0] if pair is not None else None
+                max_tok = pair[1] if pair is not None else None
+                if (
+                    st.get("context_used_tokens") != used
+                    or st.get("context_max_tokens") != max_tok
+                ):
+                    st["context_used_tokens"] = used
+                    st["context_max_tokens"] = max_tok
+                    if pair is not None:
+                        self._context_usage[tid] = pair
+                    else:
+                        self._context_usage.pop(tid, None)
+                    changed[tid] = (used, max_tok)
+            if changed and self._storage is not None:
+                update_t3_context_usage(self._storage.store, changed)
 
     async def _fetch_provider_catalog(self, conn: Any) -> None:
         if _extract_providers_from_config is None:
@@ -619,6 +779,9 @@ class T3BridgeService:
         next_threads: dict[str, dict[str, Any]] = {}
         next_states: dict[str, dict[str, Any]] = {}
         deleted_ids: set[str] = set()
+        usage_map = read_t3_context_usage_map(self._t3_home)
+        if usage_map is not None:
+            self._context_usage = dict(usage_map)
         for bucket in (snapshot.get("threads") or [], snapshot.get("archivedThreads") or []):
             for thread in bucket:
                 if not isinstance(thread, dict) or not thread.get("id"):
@@ -628,7 +791,18 @@ class T3BridgeService:
                     deleted_ids.add(tid)
                     continue
                 next_threads[tid] = thread
-                next_states[tid] = derive_t3_thread_state(thread)
+                st = derive_t3_thread_state(thread)
+                if st["context_max_tokens"] is not None:
+                    self._context_usage[tid] = (
+                        st["context_used_tokens"],
+                        st["context_max_tokens"],
+                    )
+                else:
+                    cached_ctx = self._context_usage.get(tid)
+                    if cached_ctx is not None:
+                        st["context_used_tokens"] = cached_ctx[0]
+                        st["context_max_tokens"] = cached_ctx[1]
+                next_states[tid] = st
         self._threads = next_threads
         self._states = next_states
         if self._storage is not None:
@@ -677,6 +851,21 @@ class T3BridgeService:
                 return
             self._threads[tid] = thread
             state = derive_t3_thread_state(thread)
+            if state["context_max_tokens"] is not None:
+                self._context_usage[tid] = (
+                    state["context_used_tokens"],
+                    state["context_max_tokens"],
+                )
+            else:
+                db_ctx = read_t3_context_usage_for_thread(tid, self._t3_home)
+                if db_ctx is not None:
+                    self._context_usage[tid] = db_ctx
+                    state["context_used_tokens"] = db_ctx[0]
+                    state["context_max_tokens"] = db_ctx[1]
+                elif tid in self._context_usage:
+                    cached_ctx = self._context_usage[tid]
+                    state["context_used_tokens"] = cached_ctx[0]
+                    state["context_max_tokens"] = cached_ctx[1]
             self._states[tid] = state
             if self._storage is not None:
                 upsert_t3_thread(
@@ -696,6 +885,7 @@ class T3BridgeService:
     def _remove_thread(self, tid: str) -> None:
         self._threads.pop(tid, None)
         self._states.pop(tid, None)
+        self._context_usage.pop(tid, None)
         if self._storage is not None:
             remove_t3_thread(self._storage.store, tid)
 
@@ -1034,6 +1224,24 @@ class T3BridgeService:
                         merged_thread["pendingRuntimeRequest"] = req
                         break
             state = derive_t3_thread_state(merged_thread)
+            active_pt_id = merged_thread.get("activeProviderThreadId")
+            proj_ctx = _extract_projection_context_usage(
+                projection,
+                active_provider_thread_id=(
+                    str(active_pt_id) if isinstance(active_pt_id, str) else None
+                ),
+            )
+            if proj_ctx is not None:
+                state["context_used_tokens"] = proj_ctx[0]
+                state["context_max_tokens"] = proj_ctx[1]
+                if self._context_usage.get(thread_id) != proj_ctx:
+                    self._context_usage[thread_id] = proj_ctx
+                    cached_state = self._states.get(thread_id)
+                    if cached_state is not None:
+                        cached_state["context_used_tokens"] = proj_ctx[0]
+                        cached_state["context_max_tokens"] = proj_ctx[1]
+                    if self._storage is not None:
+                        update_t3_context_usage(self._storage.store, {thread_id: proj_ctx})
             return {
                 "type": frame_type,
                 "thread_id": thread_id,

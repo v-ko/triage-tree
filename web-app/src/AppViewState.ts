@@ -671,6 +671,20 @@ export class AgentViewState extends ProjectedViewState {
   get isRunning(): boolean {
     return Boolean(this._t3?.is_running);
   }
+  get contextUsedTokens(): number | null {
+    const v = this._t3?.context_used_tokens;
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+  }
+  get contextMaxTokens(): number | null {
+    const v = this._t3?.context_max_tokens;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  get contextPercent(): number | null {
+    const used = this.contextUsedTokens;
+    const max = this.contextMaxTokens;
+    if (used === null || max === null || max <= 0) return null;
+    return Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+  }
   get snoozedUntil(): string | null {
     return this._t3?.snoozed_until ?? null;
   }

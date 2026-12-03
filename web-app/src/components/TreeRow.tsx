@@ -142,6 +142,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             isLocalT3={isLocalT3}
             isActiveChat={isActiveChat}
             isArchived={ag.archived}
+            contextUsedTokens={ag.contextUsedTokens}
+            contextMaxTokens={ag.contextMaxTokens}
             snoozedUntil={ag.snoozedUntil}
             connected={state.t3Connected}
             compact
