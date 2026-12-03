@@ -104,7 +104,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> per temporary skip today.
               </li>
               <li>
-                <strong>Status / urgency</strong>: In progress → Ready → Due now → Upcoming in horizon → Open.
+                <strong>Status / urgency</strong>: Review needed → In progress → Ready → Due now → Upcoming in horizon → Draft.
               </li>
               <li>
                 <strong>Earliest due / tick date</strong>.
@@ -135,6 +135,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               item,
               chain,
               hot,
+              reviewNeeded,
               inProgress,
               ready,
               periodicDue,
@@ -213,11 +214,12 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                   </div>
                 )}
 
-                {(hot || inProgress || ready || periodicDue || periodicUpcoming || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
+                {(hot || reviewNeeded || inProgress || ready || periodicDue || periodicUpcoming || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
                   <div className="priority-card-meta">
                     {hot && <span className="priority-badge hot">🔥 Hot</span>}
-                    {inProgress && <span className="priority-badge status-in-progress">In progress</span>}
-                    {!inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
+                    {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
+                    {!reviewNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
+                    {!reviewNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
                     {periodicDue && (
                       <span
                         className="priority-badge due"

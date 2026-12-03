@@ -7,16 +7,13 @@ import { triage } from "../facade";
 import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
-  DoneIcon,
   FlameIcon,
-  InProgressIcon,
-  ReadyIcon,
-  RejectIcon,
   SnowflakeIcon,
 } from "./Icons";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import type { ItemContextMenuState } from "./AssignNewAgentMenu";
+import { StatusMenuButton } from "./StatusMenuButton";
 import { ImportanceCell, PhaseCell } from "./TreeRowCells";
 import type { DragPayload } from "./TreePane";
 
@@ -477,15 +474,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             )}
 
             <div className="row-status-controls">
-              {!isFolder && row.reviewable && (
-                <span
-                  className="untriaged-badge"
-                  title="Untriaged (pending review)"
-                  aria-label="Untriaged"
-                >
-                  <span className="untriaged-dot" />
-                </span>
-              )}
+              <StatusMenuButton state={state} row={row} />
 
               <button
                 type="button"
@@ -513,26 +502,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               >
                 <BlockedIcon />
               </button>
-
-              {!isFolder && (
-                <button
-                  type="button"
-                  className={`ready-toggle ${item.isReady ? "active" : ""}`}
-                  title={item.isReady ? "Ready (click to clear)" : "Mark ready"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    treeActions.toggleReadyItem(state, item.id);
-                  }}
-                >
-                  <ReadyIcon />
-                </button>
-              )}
-
-              {!isFolder && item.isInProgressExplicit && !primaryAgent && !assigneeIsHuman && (
-                <span className="in-progress-badge" title="In progress" aria-label="In progress">
-                  <InProgressIcon />
-                </span>
-              )}
 
               <span className="temp-toggle-group">
                 <button
@@ -566,38 +535,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                   <FlameIcon />
                 </button>
               </span>
-
-              <button
-                type="button"
-                className={`done-toggle ${item.isDone ? "active" : ""}`}
-                title={
-                  item.isPeriodicSelf
-                    ? "Complete current cycle and schedule next"
-                    : item.isDone
-                      ? "Done (click to reopen)"
-                      : "Mark done"
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  treeActions.toggleDoneItem(state, item.id);
-                }}
-              >
-                <DoneIcon />
-              </button>
-
-              {!isFolder && (
-                <button
-                  type="button"
-                  className={`reject-toggle ${item.isRejected ? "active" : ""}`}
-                  title={item.isRejected ? "Rejected (click to clear)" : "Mark rejected"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    treeActions.toggleRejectItem(state, item.id);
-                  }}
-                >
-                  <RejectIcon />
-                </button>
-              )}
             </div>
 
             {/* Folder lobby: 0..N agents parked directly on the Folder row */}

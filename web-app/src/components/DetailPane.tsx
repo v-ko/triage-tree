@@ -796,15 +796,16 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             <div className="ctx-chips" style={{ marginTop: 4 }}>
               {(
                 [
-                  ["", "Untriaged"],
+                  ["", "Draft"],
                   ["ready", "Ready"],
                   ["in-progress", "In Progress"],
+                  ["review-needed", "Review needed"],
                   ["done", "Done"],
                   ["rejected", "Rejected"],
                 ] as [IssueStatus, string][]
               ).map(([val, label]) => (
                 <button
-                  key={val || "untriaged"}
+                  key={val || "draft"}
                   type="button"
                   className={`ctx-chip ${activeDraft.status === val ? "chosen" : ""}`}
                   onClick={() =>
@@ -813,7 +814,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                       kind: val && cur.kind === "note" ? "issue" : cur.kind,
                       status: val,
                       done: val === "done",
-                      ...(val ? { frozen: false, frozenUntil: "" } : {}),
+                      ...(val ? { frozen: false } : {}),
+                      ...(val === "done" || val === "rejected" ? { frozenUntil: "" } : {}),
                       ...(val === "rejected" ? { period: "", periodDays: "", nextDue: "" } : {}),
                     }))
                   }

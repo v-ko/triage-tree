@@ -225,7 +225,11 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
     if (st === "running") return <SpinnerIcon />;
     if (st === "waiting") return <WaitingQuestionIcon />;
     if (st === "error") return <ErrorAlertIcon />;
-    return null;
+    return (
+      <span className="agent-pill-state-emoji" aria-hidden="true">
+        🫡
+      </span>
+    );
   };
 
   const snoozeLabel = effectiveState === "frozen" ? formatSnoozeUntil(snoozedUntil) : "";
@@ -302,7 +306,11 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
               className={`agent-state-menu-item ${effectiveState === "regular" ? "active" : ""}`}
               onClick={() => pick("regular")}
             >
-              <span className="agent-state-menu-dot state-regular" />
+              <span className="agent-state-menu-dot state-regular">
+                <span className="agent-state-menu-emoji" aria-hidden="true">
+                  🫡
+                </span>
+              </span>
               <span className="agent-state-menu-label">Open (read)</span>
               {effectiveState === "regular" && <span className="agent-state-menu-check">✓</span>}
             </button>

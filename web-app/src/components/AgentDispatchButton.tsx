@@ -59,6 +59,7 @@ export const AgentDispatchButton: React.FC<{
 
   const defaultKind = defaultDispatchKindForItem({
     isDone: item.isDone,
+    isReviewNeeded: item.isReviewNeeded,
     isReady: item.isReady,
     isInProgressExplicit: item.isInProgressExplicit,
     isFrozen: item.isFrozenSelf,

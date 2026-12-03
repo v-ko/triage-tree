@@ -777,7 +777,10 @@ class TreeActions {
     const focused = rows.filter(
       (r) =>
         r.item.nodeKind === "issue" &&
-        (r.item.isReady || state.isNodeInProgress(r.item) || r.item.isPeriodicSelf) &&
+        (r.item.isReady ||
+          r.item.isReviewNeeded ||
+          state.isNodeInProgress(r.item) ||
+          r.item.isPeriodicSelf) &&
         !r.item.isDone &&
         !r.item.isRejected &&
         r.item.importance > 0
@@ -1244,9 +1247,11 @@ class TreeActions {
       const patch: Partial<TaskItem["_data"]> = {
         status,
         frozen: false,
-        frozen_until: null,
-        frozen_since: null,
       };
+      if (status === "done" || status === "rejected") {
+        patch.frozen_until = null;
+        patch.frozen_since = null;
+      }
       if (status === "rejected") {
         patch.period = null;
         patch.period_days = null;

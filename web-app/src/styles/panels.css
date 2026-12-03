@@ -321,6 +321,12 @@
   border-color: #bfd6ee;
   color: #2b5b8c;
 }
+.priority-badge.status-review-needed {
+  background: #f1eafd;
+  border-color: #ccb4f3;
+  color: #6236a8;
+  font-weight: 600;
+}
 .priority-badge.status-in-progress {
   background: #e9f2fe;
   border-color: #b7d3f7;

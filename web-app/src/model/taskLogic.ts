@@ -4,7 +4,7 @@
  */
 
 export type ItemMetadata = Record<string, string>;
-export type IssueStatus = "" | "ready" | "in-progress" | "done" | "rejected";
+export type IssueStatus = "" | "ready" | "in-progress" | "review-needed" | "done" | "rejected";
 export type ItemKind = "issue" | "folder" | "note";
 
 export interface DurationStep {
@@ -283,6 +283,7 @@ export interface DerivedNodeState {
   rejected: boolean;
   ready: boolean;
   inProgress: boolean;
+  reviewNeeded: boolean;
   periodic: boolean;
   frozen: boolean;
   /** Project with >=1 child, zero pending items, and not all frozen. */
@@ -322,6 +323,7 @@ export function computeDerivedNodeStates(
         rejected: false,
         ready: false,
         inProgress: false,
+        reviewNeeded: false,
         periodic: false,
         frozen: false,
         settled: false,
@@ -333,7 +335,8 @@ export function computeDerivedNodeStates(
     const ownRejected = node.status === "rejected";
     const ownClosed = ownDone || ownRejected;
     const ownInProgress = !ownClosed && node.status === "in-progress";
-    const ownReady = !ownClosed && !ownInProgress && node.status === "ready";
+    const ownReviewNeeded = !ownClosed && !ownInProgress && node.status === "review-needed";
+    const ownReady = !ownClosed && !ownInProgress && !ownReviewNeeded && node.status === "ready";
     const ownPeriodic =
       !ownClosed && isPeriodicTask(node) && !isPeriodicDueTask(node, today);
     const ownFrozen = !ownClosed && isFrozenTask(node);
@@ -343,6 +346,7 @@ export function computeDerivedNodeStates(
       rejected: ownRejected,
       ready: ownReady,
       inProgress: ownInProgress,
+      reviewNeeded: ownReviewNeeded,
       periodic: ownPeriodic,
       frozen: ownFrozen,
       settled: false,
@@ -358,6 +362,7 @@ export function computeDerivedNodeStates(
             kr.state.rejected ||
             kr.state.ready ||
             kr.state.inProgress ||
+            kr.state.reviewNeeded ||
             kr.state.periodic ||
             kr.state.frozen ||
             kr.state.settled
@@ -369,6 +374,7 @@ export function computeDerivedNodeStates(
             !kr.state.rejected &&
             !kr.state.ready &&
             !kr.state.inProgress &&
+            !kr.state.reviewNeeded &&
             !kr.state.periodic &&
             !kr.state.settled
         );
@@ -397,6 +403,7 @@ export function computeDerivedNodeStates(
             rejected: false,
             ready: false,
             inProgress: false,
+            reviewNeeded: false,
             periodic: false,
             frozen: true,
             settled: false,
@@ -409,6 +416,7 @@ export function computeDerivedNodeStates(
             rejected: false,
             ready: false,
             inProgress: false,
+            reviewNeeded: false,
             periodic: false,
             frozen: false,
             settled,
@@ -648,7 +656,13 @@ export function isReviewableNode(
     return !effFrozen;
   }
   if (isClosedStatus(node.status)) return false;
-  if (node.status === "ready" || node.status === "in-progress") return false;
+  if (
+    node.status === "ready" ||
+    node.status === "in-progress" ||
+    node.status === "review-needed"
+  ) {
+    return false;
+  }
   if (node.metadata?.["skip-review"] === "true") return false;
   if (isBlocked) return false;
   if (effFrozen) return false;

@@ -18,7 +18,7 @@ class TaskItem(TreeNode):
 
     title: str = ""
     description: str = ""
-    status: str = ""  # "" | "ready" | "in-progress" | "done" | "rejected"
+    status: str = ""  # "" | "ready" | "in-progress" | "review-needed" | "done" | "rejected"
     importance: float = 0.0
     frozen: bool = False
     frozen_until: str | None = None

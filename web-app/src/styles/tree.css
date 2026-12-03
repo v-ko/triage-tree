@@ -367,17 +367,107 @@
   flex-shrink: 0;
 }
 
-.untriaged-badge {
+.status-menu-btn {
   width: 26px;
   height: 26px;
   min-width: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   order: -2;
+  cursor: pointer;
+  transition: opacity 0.1s ease, background 0.1s ease, border-color 0.1s ease;
 }
-.untriaged-dot {
+.status-menu-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.status-menu-btn.is-subtle {
+  opacity: 0;
+}
+.row:hover .status-menu-btn.is-subtle,
+.row.selected .status-menu-btn.is-subtle,
+.row.review-current .status-menu-btn.is-subtle,
+.status-menu-btn.is-subtle.menu-open {
+  opacity: 0.72;
+}
+.status-menu-btn:hover,
+.status-menu-btn.menu-open {
+  opacity: 1 !important;
+}
+
+.status-menu-btn.state-draft:hover,
+.status-menu-btn.state-draft.menu-open {
+  background: #fef9e7;
+  border-color: #eed47a;
+}
+.status-menu-btn.state-folder-open {
+  color: var(--text-faded);
+}
+.status-menu-btn.state-folder-open:hover,
+.status-menu-btn.state-folder-open.menu-open {
+  background: #f2f5fa;
+  border-color: #d4dde9;
+  color: var(--text);
+}
+.status-menu-btn.state-ready {
+  color: #1f7a49;
+  background: #eaf7f0;
+  border-color: #b4dfc7;
+}
+.status-menu-btn.state-ready:hover,
+.status-menu-btn.state-ready.menu-open {
+  background: #dff3e8;
+  border-color: #93d0af;
+}
+.status-menu-btn.state-in-progress {
+  color: #c77412;
+  background: #fef5e7;
+  border-color: #f0ce99;
+}
+.status-menu-btn.state-in-progress:hover,
+.status-menu-btn.state-in-progress.menu-open {
+  background: #fdecd3;
+  border-color: #e6b86e;
+}
+.status-menu-btn.state-review-needed {
+  color: #6236a8;
+  background: #f1eafd;
+  border-color: #ccb4f3;
+}
+.status-menu-btn.state-review-needed:hover,
+.status-menu-btn.state-review-needed.menu-open {
+  background: #e7dbfb;
+  border-color: #b592eb;
+}
+.status-menu-btn.state-done {
+  color: #1f7a49;
+  background: #e4f4ec;
+  border-color: #abd9c2;
+}
+.status-menu-btn.state-done:hover,
+.status-menu-btn.state-done.menu-open {
+  background: #d5eee1;
+  border-color: #8cc9ab;
+}
+.status-menu-btn.state-rejected {
+  color: #c23b3b;
+  background: #fdf0ef;
+  border-color: #ecc0bc;
+}
+.status-menu-btn.state-rejected:hover,
+.status-menu-btn.state-rejected.menu-open {
+  background: #fae2e0;
+  border-color: #e2a29c;
+}
+
+.draft-dot {
   width: 11px;
   height: 11px;
   min-width: 11px;
@@ -385,6 +475,93 @@
   background: #eab308;
   box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.25);
   flex-shrink: 0;
+}
+
+.status-menu {
+  position: fixed;
+  z-index: 2000;
+  width: 168px;
+  background: #ffffff;
+  border: 1px solid #d4dde9;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(18, 32, 54, 0.16), 0 1px 3px rgba(18, 32, 54, 0.08);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  user-select: none;
+}
+.status-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  padding: 5px 7px;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 90ms ease;
+}
+.status-menu-item:hover {
+  background: #f2f5fa;
+}
+.status-menu-item.active {
+  background: #eef4fc;
+  color: #183a66;
+  font-weight: 600;
+}
+.status-menu-item.danger {
+  color: #b52e2e;
+}
+.status-menu-item.danger:hover {
+  background: #fdeeee;
+}
+.status-menu-icon {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.status-menu-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.status-menu-icon .draft-dot {
+  width: 9px;
+  height: 9px;
+  min-width: 9px;
+}
+.status-menu-icon.state-folder-open { color: var(--text-faded); }
+.status-menu-icon.state-ready { color: #1f7a49; }
+.status-menu-icon.state-in-progress { color: #c77412; }
+.status-menu-icon.state-review-needed { color: #6236a8; }
+.status-menu-icon.state-done { color: #1f7a49; }
+.status-menu-icon.state-rejected { color: #c23b3b; }
+.status-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-menu-check {
+  font-size: 11px;
+  color: #1c5ca8;
+  font-weight: 700;
+}
+.status-menu-sep {
+  height: 1px;
+  background: #e9eef5;
+  margin: 3px 4px;
 }
 
 .chevron {
@@ -482,14 +659,11 @@
   line-height: 1;
 }
 
-/* Inline row action buttons (Blocked, Ready, Freeze, Hot, Done, Reject) */
+/* Inline row action buttons (Blocked, Freeze, Hot) */
 .dep-toggle,
-.ready-toggle,
 .active-toggle,
 .freeze-toggle,
-.hot-toggle,
-.done-toggle,
-.reject-toggle {
+.hot-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -504,31 +678,18 @@
   opacity: 0;
   transition: opacity 0.1s ease, background 0.1s ease, border-color 0.1s ease;
 }
-.dep-toggle { padding: 0 5px; color: #b56565; }
-.dep-toggle svg { width: 15px; height: 15px; flex-shrink: 0; }
-.ready-toggle { padding: 0 5px; color: #2b935d; }
-.ready-toggle svg { width: 15px; height: 15px; flex-shrink: 0; }
-.done-toggle { padding: 0 5px; color: #2b935d; }
-.done-toggle svg { width: 15px; height: 15px; flex-shrink: 0; }
-.reject-toggle { padding: 0 5px; color: #b56565; }
-.reject-toggle svg { width: 14px; height: 14px; flex-shrink: 0; }
-
-.in-progress-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  color: #d98218;
-  flex-shrink: 0;
+.dep-toggle {
+  padding: 0 5px;
+  color: #b56565;
   order: -1;
 }
-.in-progress-badge svg { width: 15px; height: 15px; }
+.dep-toggle svg { width: 15px; height: 15px; flex-shrink: 0; }
 
 .temp-toggle-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  order: 0;
 }
 
 .active-toggle,
@@ -549,9 +710,6 @@
 .row:hover .dep-toggle,
 .row.selected .dep-toggle,
 .row.review-current .dep-toggle,
-.row:hover .ready-toggle,
-.row.selected .ready-toggle,
-.row.review-current .ready-toggle,
 .row:hover .active-toggle,
 .row.selected .active-toggle,
 .row.review-current .active-toggle,
@@ -560,13 +718,7 @@
 .row.review-current .freeze-toggle,
 .row:hover .hot-toggle,
 .row.selected .hot-toggle,
-.row.review-current .hot-toggle,
-.row:hover .done-toggle,
-.row.selected .done-toggle,
-.row.review-current .done-toggle,
-.row:hover .reject-toggle,
-.row.selected .reject-toggle,
-.row.review-current .reject-toggle {
+.row.review-current .hot-toggle {
   display: inline-flex;
   opacity: 0.85;
 }
@@ -587,6 +739,7 @@
 }
 .dep-toggle.linking-active {
   display: inline-flex;
+  order: -1;
   opacity: 1 !important;
   background: #fdecec;
   border-color: #e09696;
@@ -623,7 +776,7 @@
   color: #2c5b8f;
 }
 .freeze-toggle.active {
-  order: -1;
+  display: inline-flex;
   opacity: 1;
   background: #dceaf8;
   border-color: #a6c4e4;
@@ -636,7 +789,7 @@
   color: #b84218;
 }
 .hot-toggle.active {
-  order: -1;
+  display: inline-flex;
   opacity: 1;
   background: #fce6da;
   border-color: #ebaa8a;
@@ -662,51 +815,6 @@
   background: var(--ripened-pill-bg);
   color: #a84d32;
   font-weight: 600;
-}
-
-.reject-toggle:hover {
-  opacity: 1 !important;
-  background: #fdf0ef;
-  border-color: #ecc0bc;
-  color: #b83737;
-}
-.reject-toggle.active {
-  display: inline-flex;
-  order: -1;
-  opacity: 1;
-  background: #fdf0ef;
-  border-color: #ecc0bc;
-  color: #c23b3b;
-}
-
-.ready-toggle:hover {
-  opacity: 1 !important;
-  background: #e2f4eb;
-  border-color: #a6d6be;
-  color: #1f7a49;
-}
-.ready-toggle.active {
-  display: inline-flex;
-  order: -1;
-  opacity: 1;
-  background: #eaf7f0;
-  border-color: #b4dfc7;
-  color: #1f7a49;
-}
-
-.done-toggle:hover {
-  opacity: 1 !important;
-  background: #e2f4eb;
-  border-color: #a6d6be;
-  color: #1f7a49;
-}
-.done-toggle.active {
-  display: inline-flex;
-  order: -1;
-  opacity: 1;
-  background: #e4f4ec;
-  border-color: #abd9c2;
-  color: #1f7a49;
 }
 
 /* Full-bleed Phase & Importance columns (equal width, zero margin) */
@@ -1715,6 +1823,20 @@ button.agent-pill-state:disabled {
 .agent-pill-state svg {
   width: 13px;
   height: 13px;
+}
+.agent-pill-state-emoji {
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.agent-state-menu-emoji {
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .agent-pill-state.state-regular {
   background: #f8fafc;

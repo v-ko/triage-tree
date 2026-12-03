@@ -77,6 +77,20 @@ export const InProgressIcon: React.FC = () => (
   </svg>
 );
 
+export const ReviewNeededIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.3"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M2.5 12s3.8-6.5 9.5-6.5S21.5 12 21.5 12s-3.8 6.5-9.5 6.5S2.5 12 2.5 12Z" />
+    <circle cx="12" cy="12" r="2.7" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 export const DoneIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"

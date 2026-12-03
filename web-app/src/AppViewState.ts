@@ -70,6 +70,7 @@ export interface PriorityQueueEntry {
   item: TaskItemViewState;
   chain: string[];
   hot: boolean;
+  reviewNeeded: boolean;
   inProgress: boolean;
   ready: boolean;
   periodicDue: boolean;
@@ -201,6 +202,9 @@ export class FolderViewState extends ProjectedViewState {
     return false;
   }
   get isInProgressExplicit(): boolean {
+    return false;
+  }
+  get isReviewNeeded(): boolean {
     return false;
   }
   get isFrozenSelf(): boolean {
@@ -374,6 +378,9 @@ export class TaskItemViewState extends ProjectedViewState {
   get isInProgressExplicit(): boolean {
     return this.status === "in-progress";
   }
+  get isReviewNeeded(): boolean {
+    return this.status === "review-needed";
+  }
   get isPrivateSelf(): boolean {
     return Boolean(this._data.private);
   }
@@ -515,6 +522,9 @@ export class NoteViewState extends ProjectedViewState {
     return false;
   }
   get isInProgressExplicit(): boolean {
+    return false;
+  }
+  get isReviewNeeded(): boolean {
     return false;
   }
   get isFrozenSelf(): boolean {
@@ -1434,6 +1444,7 @@ export class AppViewState {
               item: node,
               chain,
               hot: node.isHotSelf,
+              reviewNeeded: node.isReviewNeeded,
               inProgress: node.isInProgressExplicit,
               ready: node.isReady,
               periodicDue,
@@ -1458,6 +1469,7 @@ export class AppViewState {
     walk(TREE_ROOT_ID, [], false, false);
 
     const statusTier = (e: PriorityQueueEntry): number => {
+      if (e.reviewNeeded) return 5;
       if (e.inProgress) return 4;
       if (e.ready) return 3;
       if (e.periodicDue || e.dueNow) return 2;

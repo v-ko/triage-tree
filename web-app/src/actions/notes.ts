@@ -39,12 +39,13 @@ export type AgentDispatchKind =
 
 export function defaultDispatchKindForItem(opts: {
   isDone: boolean;
+  isReviewNeeded: boolean;
   isReady: boolean;
   isInProgressExplicit: boolean;
   isFrozen: boolean;
   isRejected: boolean;
 }): AgentDispatchKind | null {
-  if (opts.isDone) return "review";
+  if (opts.isReviewNeeded) return "review";
   if (opts.isReady) return "implement";
   if (opts.isInProgressExplicit) return "continue";
   if (opts.isFrozen || opts.isRejected) return "plan";
