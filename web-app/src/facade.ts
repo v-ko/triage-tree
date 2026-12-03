@@ -1,9 +1,10 @@
 import { action } from "sivkit/registries/Action";
 import { getLogger } from "sivkit/logging";
 import { AppViewState } from "./AppViewState";
+import { ConfigStorage, ConfigStore } from "./ConfigStorage";
 import { TriageStorage } from "./TriageStorage";
 import { mainProjection } from "./actions/projector";
-import { storeWsUrl } from "./config";
+import { configStoreWsUrl, storeWsUrl } from "./config";
 import { LinkOverlayService } from "./services/LinkOverlayService";
 import { T3Service } from "./services/T3Service";
 import { bindUiStatePersistence } from "./services/UiStatePersistence";
@@ -16,6 +17,11 @@ class TriageFacade {
     storeWsUrl(),
     (delta, store) => mainProjection(this.appViewState, delta, store),
     (connected) => this._setConnected(connected)
+  );
+  configStorage = new ConfigStorage(
+    configStoreWsUrl(),
+    (_delta, store) => this._projectConfig(store),
+    (connected) => this._setConfigConnected(connected)
   );
   linkOverlay = new LinkOverlayService();
 
@@ -36,7 +42,7 @@ class TriageFacade {
   }
 
   async initialize(): Promise<void> {
-    await this.storage.initialize();
+    await Promise.all([this.storage.initialize(), this.configStorage.initialize()]);
     if (this._appViewState) {
       this.t3.start(this._appViewState);
     }
@@ -47,6 +53,21 @@ class TriageFacade {
   private _setConnected(connected: boolean): void {
     if (this._appViewState) {
       this._appViewState.connected = connected;
+    }
+  }
+
+  @action
+  private _setConfigConnected(connected: boolean): void {
+    if (this._appViewState) {
+      this._appViewState.configConnected = connected;
+    }
+  }
+
+  private _projectConfig(store: ConfigStore): void {
+    if (!this._appViewState) return;
+    const settings = store.getUserSettings();
+    if (settings) {
+      this._appViewState.threadOpenTarget = settings.threadOpenTarget;
     }
   }
 }

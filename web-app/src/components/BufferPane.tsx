@@ -356,7 +356,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   title={agent.name}
                   tooltip={
                     isLocalT3
-                      ? `${agent.name}\nClick to open in T3 · right-click to open here or rename · drag onto a folder or issue · Ctrl+drag to fork`
+                      ? `${agent.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3" : "TriageTree"} · right-click for options · drag onto a folder or issue · Ctrl+drag to fork`
                       : agent.uri
                   }
                   displayState={agent.displayState}
@@ -368,10 +368,25 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   fillWidth
                   onOpen={(e) => {
                     e.stopPropagation();
-                    void noteActions.openInT3(state, agent.t3Ref, webUrl);
+                    void noteActions.openThread(state, agent.t3Ref, webUrl);
                   }}
-                  onOpenHere={
-                    isLocalT3 ? () => noteActions.openT3Chat(state, agent.id) : undefined
+                  altOpenLabel={
+                    state.threadOpenTarget === "t3"
+                      ? isActiveChat
+                        ? "Close chat here"
+                        : "Open in TriageTree"
+                      : "Open in T3 Code"
+                  }
+                  onOpenAlt={
+                    isLocalT3
+                      ? () => {
+                          if (state.threadOpenTarget === "t3") {
+                            noteActions.openT3Chat(state, agent.id);
+                          } else {
+                            void noteActions.openInT3(state, agent.t3Ref, webUrl);
+                          }
+                        }
+                      : undefined
                   }
                   onSelectState={
                     isLocalT3

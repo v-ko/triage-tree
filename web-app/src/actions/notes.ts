@@ -33,6 +33,7 @@ export type T3TargetState =
 export type AgentDispatchKind =
   | "implement"
   | "review"
+  | "assess"
   | "plan"
   | "continue"
   | "next-step";
@@ -45,11 +46,12 @@ export function defaultDispatchKindForItem(opts: {
   isFrozen: boolean;
   isRejected: boolean;
 }): AgentDispatchKind | null {
+  if (opts.isDone) return null;
   if (opts.isReviewNeeded) return "review";
   if (opts.isReady) return "implement";
   if (opts.isInProgressExplicit) return "continue";
   if (opts.isFrozen || opts.isRejected) return "plan";
-  return null;
+  return "assess";
 }
 
 export function formatAgentDispatchPrompt(
@@ -66,6 +68,7 @@ export function formatAgentDispatchPrompt(
   const introByKind: Record<AgentDispatchKind, string> = {
     implement: `You have been assigned to implement TriageTree issue \`${item.id}\`: **${item.title}**`,
     review: `You have been assigned to review TriageTree issue \`${item.id}\`: **${item.title}**`,
+    assess: `You have been assigned to assess TriageTree issue \`${item.id}\`: **${item.title}**`,
     plan: `You have been assigned to triage & plan TriageTree issue \`${item.id}\`: **${item.title}**`,
     continue: `You have been assigned to continue TriageTree issue \`${item.id}\`: **${item.title}**`,
     "next-step": `You have been assigned to TriageTree issue \`${item.id}\`: **${item.title}**`,
@@ -74,6 +77,7 @@ export function formatAgentDispatchPrompt(
   const directiveByKind: Record<AgentDispatchKind, string> = {
     implement: "Please start implementing this issue.",
     review: "Please review the completed work for this issue and report any findings.",
+    assess: "Please assess this issue, inspect the relevant context, clarify open questions, and report back before implementing.",
     plan: "Please inspect the relevant context, clarify open questions, and propose a plan before implementing.",
     continue: "Please check the current progress and continue implementing the remaining work.",
     "next-step": "Please inspect the context and take or propose the next step for this issue.",
@@ -123,14 +127,6 @@ class NoteActions {
       return;
     }
     state.activeChatThreadId = threadId;
-
-    // Opening a T3 "done" (unread) thread in the split chat marks it read in T3
-    const agent = state.agentsById.get(threadId);
-    if (agent && agent.unread) {
-      void triage.t3.updateThreadState(threadId, "visit").catch(() => {
-        // Non-fatal if T3 is offline
-      });
-    }
   }
 
   @action
@@ -680,6 +676,74 @@ class NoteActions {
     }
   }
 
+  /**
+   * Unified entry point for opening any T3 thread/agent across the app.
+   * Respects the synced UserSettings `thread_open_target` ("triage-tree" | "t3").
+   * Remote threads (different T3 environment) always open in T3.
+   */
+  async openThread(
+    state: AppViewState,
+    ref: T3ThreadRef,
+    fallbackWebUrl?: string | null
+  ): Promise<void> {
+    if (
+      state.threadOpenTarget === "triage-tree" &&
+      isLocalT3Ref(ref, state.t3EnvironmentId)
+    ) {
+      this.openT3Chat(state, ref.threadId);
+      return;
+    }
+    await this.openInT3(state, ref, fallbackWebUrl);
+  }
+
+  @action
+  setAgentReadState(_state: AppViewState, threadId: string, read: boolean): void {
+    const store = triage.storage.store;
+    const agent = store.getAgent(threadId);
+    if (!(agent instanceof T3Thread)) return;
+
+    const nextMeta: Record<string, unknown> = { ...(agent.metadata || {}) };
+    if (read) {
+      const nowMs = Date.now();
+      const updatedMs = agent.updatedAt ? Date.parse(agent.updatedAt) : Number.NaN;
+      const readAtIso = new Date(
+        Number.isFinite(updatedMs) ? Math.max(nowMs, updatedMs) : nowMs
+      ).toISOString();
+      nextMeta.tt_read_at = readAtIso;
+      delete nextMeta.tt_manual_unread;
+    } else {
+      nextMeta.tt_manual_unread = true;
+    }
+
+    const isWaiting = Boolean(agent.pendingRequest) || agent.rawStatus === "waiting";
+    const isError = agent.rawStatus === "failed";
+    const nextUnread =
+      !agent.settled && !agent.snoozed && !agent.isRunning && !isWaiting && !read;
+
+    let nextDisplay = agent.displayState;
+    if (agent.settled) {
+      nextDisplay = "settled";
+    } else if (isWaiting) {
+      nextDisplay = "waiting";
+    } else if (agent.isRunning) {
+      nextDisplay = "running";
+    } else if (isError) {
+      nextDisplay = "error";
+    } else if (agent.snoozed) {
+      nextDisplay = "frozen";
+    } else {
+      nextDisplay = nextUnread ? "done" : "regular";
+    }
+
+    const updated = agent.copy();
+    updated.replace({
+      metadata: nextMeta,
+      unread: nextUnread,
+      display_state: nextDisplay,
+    });
+    store.updateOne(updated);
+  }
+
   async setT3ThreadTargetState(
     state: AppViewState,
     threadId: string,
@@ -712,23 +776,23 @@ class NoteActions {
       return;
     }
     if (target === "regular") {
+      this.setAgentReadState(state, threadId, true);
       if (agent?.settled) {
         await triage.t3.updateThreadState(threadId, "unsettle");
       }
       if (agent?.snoozed) {
         await triage.t3.updateThreadState(threadId, "unsnooze");
       }
-      await triage.t3.updateThreadState(threadId, "visit");
       return;
     }
     if (target === "done") {
+      this.setAgentReadState(state, threadId, false);
       if (agent?.settled) {
         await triage.t3.updateThreadState(threadId, "unsettle");
       }
       if (agent?.snoozed) {
         await triage.t3.updateThreadState(threadId, "unsnooze");
       }
-      await triage.t3.updateThreadState(threadId, "mark_unread");
     }
   }
 }

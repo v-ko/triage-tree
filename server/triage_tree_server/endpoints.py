@@ -113,7 +113,7 @@ class AssignNewAgentRequest(BaseModel):
     project_id: str | None = None
     title: str | None = None
     model_selection: dict[str, Any] | None = None
-    notify: bool = True
+    notify: bool = False
 
 
 class CreateBufferNoteRequest(BaseModel):
@@ -446,6 +446,7 @@ def build_router(
                 created["uri"],
                 assignee_title=created["title"],
                 t3_project_id=created.get("project_id"),
+                pending=not req.notify,
                 local_environment_id=bridge.environment_id,
             )
         except KeyError as err:
@@ -913,5 +914,12 @@ def build_router(
             await storage.ws_sync_endpoint.serve(websocket)
         finally:
             log.info("WebSocket connection closed")
+
+    @router.websocket("/config/store/ws")
+    async def config_store_ws(websocket: WebSocket) -> None:
+        try:
+            await storage.config_ws_sync_endpoint.serve(websocket)
+        finally:
+            log.info("Config WebSocket connection closed")
 
     return router

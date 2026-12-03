@@ -222,9 +222,17 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           projectId: chosenProjectId,
           modelSelection,
           title,
-          notify: true,
+          notify: false,
         });
-        noteActions.openT3Chat(state, res.thread_id);
+        const envId = state.t3EnvironmentId;
+        const fallbackUrl = envId
+          ? `https://app.t3.codes/threads/${encodeURIComponent(envId)}/${encodeURIComponent(res.thread_id)}`
+          : null;
+        void noteActions.openThread(
+          state,
+          { threadId: res.thread_id, environmentId: envId },
+          fallbackUrl
+        );
         onClose();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));

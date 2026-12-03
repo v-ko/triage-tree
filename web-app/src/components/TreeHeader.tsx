@@ -5,10 +5,12 @@ import { treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { kanbanActions } from "../actions/kanban";
 import { ArchiveSettledModal } from "./ArchiveSettledModal";
-import { ArchiveBoxIcon, SparklesIcon, UserIcon } from "./Icons";
+import { SettingsModal } from "./SettingsModal";
+import { ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
 
 export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }) => {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const rev = state.reviewableRows;
   const pos = state.reviewMode ? rev.findIndex((r) => r.item.id === state.reviewId) : -1;
   const linking = state.linkingDep;
@@ -145,10 +147,24 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
       >
         Buffer ({state.suggestions.length + state.bufferAgents.length + state.bufferNotes.length + state.bufferItems.length})
       </button>
+      <button
+        className={`hdr-btn icon-btn ${settingsModalOpen ? "active" : ""}`}
+        type="button"
+        title="Settings"
+        aria-label="Settings"
+        onClick={() => setSettingsModalOpen(true)}
+      >
+        <SettingsIcon />
+      </button>
       <ArchiveSettledModal
         state={state}
         open={archiveModalOpen}
         onClose={() => setArchiveModalOpen(false)}
+      />
+      <SettingsModal
+        state={state}
+        open={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
       />
     </div>
   );

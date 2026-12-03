@@ -27,6 +27,12 @@ const DISPATCH_OPTIONS: ReadonlyArray<{
     hint: "Ask agent to review the completed work",
   },
   {
+    kind: "assess",
+    shortLabel: "Assess",
+    menuLabel: "Assess issue",
+    hint: "Ask agent to assess context and clarify open questions",
+  },
+  {
     kind: "plan",
     shortLabel: "Plan",
     menuLabel: "Triage & plan",

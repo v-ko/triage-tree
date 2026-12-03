@@ -272,9 +272,26 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             fillWidth
             onOpen={(e) => {
               e.stopPropagation();
-              void noteActions.openInT3(state, ag.t3Ref, webUrl);
+              void noteActions.openThread(state, ag.t3Ref, webUrl);
             }}
-            onOpenHere={isLocalT3 ? () => noteActions.openT3Chat(state, ag.id) : undefined}
+            altOpenLabel={
+              state.threadOpenTarget === "t3"
+                ? isLocalT3 && state.activeChatThreadId === ag.id
+                  ? "Close chat here"
+                  : "Open in TriageTree"
+                : "Open in T3 Code"
+            }
+            onOpenAlt={
+              isLocalT3
+                ? () => {
+                    if (state.threadOpenTarget === "t3") {
+                      noteActions.openT3Chat(state, ag.id);
+                    } else {
+                      void noteActions.openInT3(state, ag.t3Ref, webUrl);
+                    }
+                  }
+                : undefined
+            }
             onSelectState={
               isLocalT3
                 ? (target, opts) =>

@@ -87,6 +87,7 @@ def create_app(
         finally:
             if bridge is not None:
                 await bridge.stop()
+            await storage.flush_config()
             storage.stop()
 
     app = FastAPI(title="Triage Tree", lifespan=lifespan)

@@ -588,13 +588,38 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert live_ent["parent_id"] == "__buffer_root__"
                 assert live_ent["display_state"] == "done"
 
+                # T3 visit must NOT auto-clear TriageTree's manual Unread state
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "visit"}).status_code
                     == 200
                 )
-                fwd = _wait_store_delta(sync_ws, "th-live-1")
-                assert fwd["display_state"] == "regular"
-                assert "parent_id" not in fwd  # placement untouched by T3 sync
+                time.sleep(0.1)
+                ag_after_visit = next(
+                    a for a in client.get("/api/agents").json() if a["id"] == "th-live-1"
+                )
+                assert ag_after_visit["display_state"] == "done"
+
+                # Manually mark Read in TriageTree via SivKit store delta (preserved across T3 syncs)
+                sync_ws.send_json(
+                    {
+                        "type": "delta",
+                        "seq": 1,
+                        "base_seq": init_msg["seq"],
+                        "delta": {
+                            "th-live-1": [
+                                "th-live-1",
+                                {"metadata": {}, "unread": True, "display_state": "done"},
+                                {
+                                    "metadata": {"tt_read_at": "2026-12-03T00:00:00.000Z"},
+                                    "unread": False,
+                                    "display_state": "regular",
+                                },
+                            ]
+                        },
+                    }
+                )
+                ack1 = _recv_json_timeout(sync_ws)
+                assert ack1["type"] == "ack" and ack1["seq"] == 1
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "settle"}).status_code
@@ -603,6 +628,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 fwd = _wait_store_delta(sync_ws, "th-live-1")
                 assert fwd["display_state"] == "settled"
                 assert fwd["settled"] is True
+                assert "parent_id" not in fwd  # placement untouched by T3 sync
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "unsettle"}).status_code
@@ -635,8 +661,6 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "mark_unread"}).status_code
                     == 200
                 )
-                fwd = _wait_store_delta(sync_ws, "th-live-1")
-                assert fwd["display_state"] == "done"
 
                 # 3. Verify live /ws/t3/chat/{thread_id} projects @misli/chat-ui messages + live deltas + approval clearing + cancel
                 with client.websocket_connect("/ws/t3/chat/th-live-1") as chat_ws:
@@ -680,7 +704,7 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
 
                     assert client.post("/api/t3/threads/th-live-1/cancel").status_code == 200
 
-                # 4. Verify catalog + one-click assign-new-agent picks a Bulgarian name, creates thread & notifies
+                # 4. Verify catalog + one-click assign-new-agent picks a Bulgarian name and creates thread without pushing a message
                 cat = client.get("/api/t3/catalog").json()
                 assert cat["default_project_id"] == "proj-1"
                 assert cat["default_model_selection"]["model"] == "gemini-4-neon"
@@ -776,7 +800,6 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 "runtime-request.respond",
                 "run.interrupt",
                 "thread.create",
-                "message.dispatch",
                 "thread.metadata.update",
                 "thread.metadata.update",
                 "thread.fork",
@@ -790,9 +813,10 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
             create_cmd = [c for c in fake.commands if c["type"] == "thread.create"][0]
             assert create_cmd["title"] == spawn_data["title"]
             assert create_cmd["projectId"] == "proj-1"
-            assign_msg = [c for c in fake.commands if c["type"] == "message.dispatch"][-1]
-            assert assign_msg["threadId"] == spawn_data["thread_id"]
-            assert "Spawned issue" in assign_msg["text"]
+            assert not any(
+                c["type"] == "message.dispatch" and c["threadId"] == spawn_data["thread_id"]
+                for c in fake.commands
+            )
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)

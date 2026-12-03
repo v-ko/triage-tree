@@ -110,8 +110,8 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
       - ``running``: active agent turn
       - ``error``: last run failed
       - ``frozen``: snoozed in T3 (`snoozedUntil` set)
-      - ``done``: completed turn not yet visited/read (`latestRunCompletedAt > lastVisitedAt`)
-      - ``regular``: read / open (no tag)
+      - ``done``: completed turn not yet manually marked Read in TriageTree
+      - ``regular``: read (manual in TriageTree) or never run
     """
     tid = str(thread.get("id") or "")
     raw_status = str(thread.get("status") or "idle").lower()
@@ -149,15 +149,20 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
     is_waiting = pending_request is not None or raw_status == "waiting"
     is_error = raw_status == "failed"
 
-    completed_dt = _parse_iso_dt(thread.get("latestRunCompletedAt"))
-    visited_dt = _parse_iso_dt(thread.get("lastVisitedAt"))
+    raw_completed_at = thread.get("latestRunCompletedAt")
+    latest_run_completed_at = (
+        raw_completed_at.strip()
+        if isinstance(raw_completed_at, str) and raw_completed_at.strip()
+        else None
+    )
+    completed_dt = _parse_iso_dt(latest_run_completed_at)
+    # T3's lastVisitedAt is intentionally ignored; TriageTree tracks Read manually.
     is_unread = (
         not settled
         and not snoozed
         and not is_running
         and not is_waiting
         and completed_dt is not None
-        and (visited_dt is None or visited_dt < completed_dt)
     )
 
     if settled:
@@ -190,6 +195,7 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         "display_state": display_state,
         "settled": settled,
         "unread": is_unread,
+        "latest_run_completed_at": latest_run_completed_at,
         "archived": archived,
         "pinned": pinned,
         "snoozed": snoozed,

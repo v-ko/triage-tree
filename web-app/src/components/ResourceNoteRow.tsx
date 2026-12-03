@@ -49,7 +49,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
     const handleOpen = (e: React.MouseEvent) => {
       e.stopPropagation();
       if (t3Ref) {
-        void noteActions.openInT3(state, t3Ref, webUrl);
+        void noteActions.openThread(state, t3Ref, webUrl);
         return;
       }
       if (/^https?:\/\//i.test(note.url)) {
@@ -93,7 +93,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               title={displayTitle}
               tooltip={
                 isLocalT3
-                  ? `${displayTitle}\nClick to open in T3 · right-click to open here or rename · drag onto an issue · Ctrl+drag to fork`
+                  ? `${displayTitle}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3" : "TriageTree"} · right-click for options · drag onto an issue · Ctrl+drag to fork`
                   : `${displayTitle}\nRemote T3 thread — click to open in T3 Code`
               }
               displayState={displayState}
@@ -106,8 +106,23 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               connected={state.t3Connected}
               busy={busy}
               onOpen={handleOpen}
-              onOpenHere={
-                isLocalT3 ? () => noteActions.openT3Chat(state, t3Ref.threadId) : undefined
+              altOpenLabel={
+                state.threadOpenTarget === "t3"
+                  ? isActiveChat
+                    ? "Close chat here"
+                    : "Open in TriageTree"
+                  : "Open in T3 Code"
+              }
+              onOpenAlt={
+                isLocalT3
+                  ? () => {
+                      if (state.threadOpenTarget === "t3") {
+                        noteActions.openT3Chat(state, t3Ref.threadId);
+                      } else {
+                        void noteActions.openInT3(state, t3Ref, webUrl);
+                      }
+                    }
+                  : undefined
               }
               onSelectState={(target, opts) => void runTargetState(target, opts)}
               onRename={async (opts) => {
@@ -144,10 +159,10 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
             <button
               type="button"
               className="note-action-btn ext-btn"
-              title="Open thread in T3 Code"
+              title={`Open thread in ${state.threadOpenTarget === "t3" ? "T3 Code" : "TriageTree"}`}
               onClick={(e) => {
                 e.stopPropagation();
-                void noteActions.openInT3(state, t3Ref, webUrl);
+                void noteActions.openThread(state, t3Ref, webUrl);
               }}
             >
               <ExternalLinkIcon />

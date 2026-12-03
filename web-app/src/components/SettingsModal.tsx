@@ -1,0 +1,128 @@
+import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { observer } from "mobx-react-lite";
+import { AppViewState } from "../AppViewState";
+import { settingsActions } from "../actions/settings";
+import type { ThreadOpenTarget } from "../model/UserSettings";
+
+interface SettingsModalProps {
+  state: AppViewState;
+  open: boolean;
+  onClose: () => void;
+}
+
+const OPEN_TARGET_OPTIONS: ReadonlyArray<{
+  value: ThreadOpenTarget;
+  title: string;
+  description: string;
+}> = [
+  {
+    value: "triage-tree",
+    title: "TriageTree (embedded chat)",
+    description: "Open local agent threads in the split chat pane inside TriageTree.",
+  },
+  {
+    value: "t3",
+    title: "T3 Code",
+    description: "Open agent threads directly in the T3 Code app.",
+  },
+];
+
+export const SettingsModal: React.FC<SettingsModalProps> = observer(
+  ({ state, open, onClose }) => {
+    useEffect(() => {
+      if (!open) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
+      };
+      document.addEventListener("keydown", onKeyDown, true);
+      return () => document.removeEventListener("keydown", onKeyDown, true);
+    }, [open, onClose]);
+
+    if (!open) return null;
+
+    return createPortal(
+      <div
+        className="settings-modal-backdrop"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          className="settings-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-modal-title"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="settings-modal-header">
+            <h2 id="settings-modal-title" className="settings-modal-title">
+              Settings
+            </h2>
+            <span
+              className={`settings-sync-pill ${state.configConnected ? "online" : ""}`}
+              title={
+                state.configConnected
+                  ? "Synced with server settings.json"
+                  : "Config store disconnected"
+              }
+            >
+              {state.configConnected ? "Synced" : "Offline"}
+            </span>
+            <div className="spacer" />
+            <button
+              type="button"
+              className="panel-close-btn"
+              title="Close settings (Esc)"
+              onClick={onClose}
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="settings-modal-body">
+            <div className="settings-field">
+              <div className="settings-field-label">Open agent threads in</div>
+              <div className="settings-field-help">
+                Applies to clicking agent pills, resource links, and newly assigned agents.
+              </div>
+              <div className="settings-choice-list" role="radiogroup" aria-label="Open agent threads in">
+                {OPEN_TARGET_OPTIONS.map((opt) => {
+                  const selected = state.threadOpenTarget === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`settings-choice-card ${selected ? "active" : ""}`}
+                      onClick={() => settingsActions.setThreadOpenTarget(state, opt.value)}
+                    >
+                      <span className={`settings-radio-dot ${selected ? "checked" : ""}`} />
+                      <span className="settings-choice-copy">
+                        <span className="settings-choice-title">{opt.title}</span>
+                        <span className="settings-choice-desc">{opt.description}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="settings-modal-footer">
+            <span className="settings-modal-footnote">Saved to settings.json</span>
+            <button type="button" className="hdr-btn active" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
+);

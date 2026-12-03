@@ -31,6 +31,7 @@ from triage_tree_server.model import (
     TaskItem,
     TreeNode,
 )
+from triage_tree_server.settings_file_adapter import SettingsFileAdapter
 from triage_tree_server.sqlite_persistence import SqlitePersistence
 from triage_tree_server.t3_uri import normalize_resource_uri, parse_t3_thread_uri
 
@@ -88,6 +89,13 @@ class StorageService:
         self.store = InMemoryStore()
         self.persistence = SqlitePersistence(data_dir / "triage_tree.db", self.store)
         self.ws_sync_endpoint = StarletteSyncEndpoint(self.store, role="authority")
+        self.config_store = InMemoryStore()
+        self.settings_adapter = SettingsFileAdapter(
+            self.config_store, data_dir / "settings.json"
+        )
+        self.config_ws_sync_endpoint = StarletteSyncEndpoint(
+            self.config_store, role="authority"
+        )
         self._reconciling = False
         self.store.add_on_changes_callback(self._on_store_changes)
 
@@ -96,9 +104,16 @@ class StorageService:
         self.persistence.open()
         loaded = self.persistence.load_into_store()
         log.info("Loaded %d entities from %s", loaded, self.data_dir / "triage_tree.db")
+        self.config_store.bind_to_current_thread()
+        self.settings_adapter.load_into_store()
+        self.config_store.add_on_changes_callback(self.settings_adapter.on_changes)
 
     def stop(self) -> None:
+        self.config_store.remove_on_changes_callback(self.settings_adapter.on_changes)
         self.persistence.close()
+
+    async def flush_config(self) -> None:
+        await self.settings_adapter.close()
 
     def _on_store_changes(self, delta: Delta, origin: Origin | None = None) -> None:
         self.persistence.on_changes(delta, origin)

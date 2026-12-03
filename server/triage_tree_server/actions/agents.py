@@ -14,6 +14,7 @@ Field ownership boundary on `T3Thread`:
 
 from __future__ import annotations
 
+import datetime
 import logging
 from typing import Any
 
@@ -26,6 +27,64 @@ from sivkit.storage.in_memory_store import InMemoryStore
 from triage_tree_server.model import UNPLACED_AGENTS_ROOT_ID, Agent, T3Thread
 
 log = logging.getLogger(__name__)
+
+
+def _parse_iso_dt(value: Any) -> datetime.datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _resolve_read_state(
+    state: dict[str, Any], metadata: dict[str, Any] | None
+) -> tuple[bool, str]:
+    """Compute `(unread, display_state)` using TriageTree-local manual Read state."""
+    meta = metadata or {}
+    settled = bool(state.get("settled", False))
+    snoozed = bool(state.get("snoozed") or state.get("snoozed_until"))
+    is_running = bool(state.get("is_running", False))
+    raw_status = str(state.get("status") or "idle").lower()
+    is_waiting = state.get("pending_request") is not None or raw_status == "waiting"
+    is_error = raw_status == "failed"
+
+    completed_dt = _parse_iso_dt(state.get("latest_run_completed_at"))
+    read_dt = _parse_iso_dt(meta.get("tt_read_at"))
+    manual_unread = bool(meta.get("tt_manual_unread"))
+
+    if settled or snoozed or is_running or is_waiting:
+        is_unread = False
+    elif manual_unread:
+        is_unread = True
+    elif completed_dt is not None:
+        is_unread = read_dt is None or read_dt < completed_dt
+    else:
+        is_unread = False
+
+    if settled:
+        display_state = "settled"
+    elif is_waiting:
+        display_state = "waiting"
+    elif is_running:
+        display_state = "running"
+    elif is_error:
+        display_state = "error"
+    elif snoozed:
+        display_state = "frozen"
+    elif is_unread:
+        display_state = "done"
+    else:
+        display_state = "regular"
+
+    return is_unread, display_state
 
 
 def _should_ignore_unplaced(state: dict[str, Any]) -> bool:
@@ -43,17 +102,21 @@ def _next_unplaced_rank(store: InMemoryStore) -> float:
 
 
 def _t3_owned_fields(
-    state: dict[str, Any], *, environment_id: str | None
+    state: dict[str, Any],
+    *,
+    environment_id: str | None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     pending_req = state.get("pending_request")
+    is_unread, display_state = _resolve_read_state(state, metadata)
     return {
         "name": str(state.get("title") or "").strip() or "New thread",
         "environment_id": environment_id,
         "t3_project_id": state.get("t3_project_id") or None,
         "raw_status": str(state.get("status") or "idle"),
-        "display_state": str(state.get("display_state") or "regular"),
+        "display_state": display_state,
         "settled": bool(state.get("settled", False)),
-        "unread": bool(state.get("unread", False)),
+        "unread": is_unread,
         "archived": bool(state.get("archived", False)),
         "pinned": bool(state.get("pinned", False)),
         "is_subagent": bool(state.get("is_subagent", False)),
@@ -70,7 +133,11 @@ def _evolve_t3_thread(
     *,
     environment_id: str | None,
 ) -> T3Thread:
-    fields = _t3_owned_fields(state, environment_id=environment_id or existing.environment_id)
+    fields = _t3_owned_fields(
+        state,
+        environment_id=environment_id or existing.environment_id,
+        metadata=existing.metadata,
+    )
     return attrs.evolve(existing, **fields)
 
 

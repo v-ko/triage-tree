@@ -134,7 +134,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             title={ag.name}
             tooltip={
               isLocalT3
-                ? `${ag.name}\nClick to open in T3 · right-click to open here or rename · drag to reassign · Ctrl+drag to fork`
+                ? `${ag.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3" : "TriageTree"} · right-click for options · drag to reassign · Ctrl+drag to fork`
                 : `${ag.name}\nDrag to reassign`
             }
             displayState={ag.displayState}
@@ -146,9 +146,26 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             compact
             onOpen={(e) => {
               e.stopPropagation();
-              void noteActions.openInT3(state, ag.t3Ref, webUrl);
+              void noteActions.openThread(state, ag.t3Ref, webUrl);
             }}
-            onOpenHere={isLocalT3 ? () => noteActions.openT3Chat(state, ag.id) : undefined}
+            altOpenLabel={
+              state.threadOpenTarget === "t3"
+                ? isActiveChat
+                  ? "Close chat here"
+                  : "Open in TriageTree"
+                : "Open in T3 Code"
+            }
+            onOpenAlt={
+              isLocalT3
+                ? () => {
+                    if (state.threadOpenTarget === "t3") {
+                      noteActions.openT3Chat(state, ag.id);
+                    } else {
+                      void noteActions.openInT3(state, ag.t3Ref, webUrl);
+                    }
+                  }
+                : undefined
+            }
             onSelectState={
               isLocalT3
                 ? (target, opts) =>

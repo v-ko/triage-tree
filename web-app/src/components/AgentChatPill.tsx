@@ -28,13 +28,14 @@ interface AgentChatPillProps {
   fillWidth?: boolean;
   compact?: boolean;
   onOpen: (e: React.MouseEvent) => void;
-  onOpenHere?: () => void;
+  onOpenAlt?: () => void;
+  altOpenLabel?: string;
   onSelectState?: (target: T3TargetState, opts?: { snoozedUntil?: string }) => void;
   onRename?: (opts: { title?: string; randomName?: boolean }) => Promise<void> | void;
 }
 
 const STATE_LABELS: Record<T3DisplayState, string> = {
-  regular: "Open (read)",
+  regular: "Read",
   done: "Unread",
   frozen: "Frozen",
   settled: "Settled",
@@ -93,15 +94,16 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
   fillWidth = false,
   compact = false,
   onOpen,
-  onOpenHere,
+  onOpenAlt,
+  altOpenLabel,
   onSelectState,
   onRename,
 }) => {
   const effectiveState: T3DisplayState = isLocalT3 && !isHuman ? displayState : "regular";
   const canChangeState = Boolean(isLocalT3 && !isHuman && connected && onSelectState && !busy);
   const canRename = Boolean((isLocalT3 || isHuman) && onRename);
-  const canOpenHere = Boolean(isLocalT3 && !isHuman && onOpenHere);
-  const hasCtxMenu = canRename || canOpenHere;
+  const canOpenAlt = Boolean(isLocalT3 && !isHuman && onOpenAlt);
+  const hasCtxMenu = canRename || canOpenAlt;
   const renameReady = isHuman || connected;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -139,7 +141,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const estW = renaming ? 248 : 216;
-    const estH = renaming ? 112 : canOpenHere ? 114 : 76;
+    const estH = renaming ? 112 : canOpenAlt ? 114 : 76;
     let left = ctxMenu.x;
     let top = ctxMenu.y;
     if (left + estW > vw - 8) left = Math.max(8, vw - estW - 8);
@@ -311,7 +313,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
                   🫡
                 </span>
               </span>
-              <span className="agent-state-menu-label">Open (read)</span>
+              <span className="agent-state-menu-label">Read</span>
               {effectiveState === "regular" && <span className="agent-state-menu-check">✓</span>}
             </button>
 
@@ -479,7 +481,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
               </div>
             ) : (
               <>
-                {canOpenHere && (
+                {canOpenAlt && (
                   <>
                     <button
                       type="button"
@@ -487,12 +489,12 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
                       className="agent-state-menu-item"
                       onClick={() => {
                         setCtxMenu(null);
-                        onOpenHere?.();
+                        onOpenAlt?.();
                       }}
                     >
                       <span className="agent-state-menu-dot state-regular">◧</span>
                       <span className="agent-state-menu-label">
-                        {isActiveChat ? "Close chat here" : "Open chat here"}
+                        {altOpenLabel || (isActiveChat ? "Close chat here" : "Open chat here")}
                       </span>
                     </button>
                     {canRename && <div className="agent-state-menu-sep" />}

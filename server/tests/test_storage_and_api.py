@@ -578,3 +578,53 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
         assert rescued_agent.parent_id == proj["id"]
     finally:
         storage.stop()
+
+
+def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
+    # Seed settings.json with an extra unknown field to verify round-trip preservation
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(
+        json.dumps({"thread_open_target": "triage-tree", "future_flag": 42}),
+        encoding="utf-8",
+    )
+
+    app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app) as client:
+        with client.websocket_connect("/config/store/ws") as ws:
+            init = ws.receive_json()
+            assert init["type"] == "full_state"
+            settings_ent = next(e for e in init["entities"] if e["id"] == "user-settings")
+            assert settings_ent["type_name"] == "UserSettings"
+            assert settings_ent["thread_open_target"] == "triage-tree"
+
+            # Apply a SivKit delta over /config/store/ws switching open target to "t3"
+            ws.send_json(
+                {
+                    "type": "delta",
+                    "seq": 1,
+                    "base_seq": init["seq"],
+                    "delta": {
+                        "user-settings": [
+                            "user-settings",
+                            {"thread_open_target": "triage-tree"},
+                            {"thread_open_target": "t3"},
+                        ]
+                    },
+                }
+            )
+            ack = ws.receive_json()
+            assert ack["type"] == "ack" and ack["seq"] == 1
+
+    # Lifespan shutdown flushes settings.json; verify persisted content and unknown field
+    persisted = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert persisted["thread_open_target"] == "t3"
+    assert persisted["future_flag"] == 42
+
+    # Fresh app instance reloads the persisted value into /config/store/ws
+    app2 = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app2) as client2:
+        with client2.websocket_connect("/config/store/ws") as ws2:
+            init2 = ws2.receive_json()
+            settings_ent2 = next(e for e in init2["entities"] if e["id"] == "user-settings")
+            assert settings_ent2["thread_open_target"] == "t3"
+

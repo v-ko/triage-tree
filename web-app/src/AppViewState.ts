@@ -60,6 +60,7 @@ import {
 } from "./model/TaskItem";
 import { TreeNode } from "./model/TreeNode";
 import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
+import { type ThreadOpenTarget } from "./model/UserSettings";
 import { loadUiState, type PrioritySkipEntry, type RightPaneMode } from "./services/UiStatePersistence";
 
 export type { RightPaneMode };
@@ -786,6 +787,8 @@ export class SuggestionViewState extends ProjectedViewState {
 
 export class AppViewState {
   connected: boolean = false;
+  configConnected: boolean = false;
+  threadOpenTarget: ThreadOpenTarget = "triage-tree";
   foldersById: ObservableMap<string, FolderViewState> = observable.map();
   itemsById: ObservableMap<string, TaskItemViewState> = observable.map();
   notesById: ObservableMap<string, NoteViewState> = observable.map();
@@ -863,6 +866,8 @@ export class AppViewState {
 
     makeObservable(this, {
       connected: observable,
+      configConnected: observable,
+      threadOpenTarget: observable,
       foldersById: observable,
       itemsById: observable,
       notesById: observable,

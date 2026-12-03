@@ -1324,6 +1324,7 @@ button.agent-pill-state:disabled {
   background: #edf4fd;
   color: #1a5496;
 }
+.agent-dispatch-split.kind-assess,
 .agent-dispatch-split.kind-plan,
 .agent-dispatch-split.kind-next-step {
   border-color: #c4d3e3;

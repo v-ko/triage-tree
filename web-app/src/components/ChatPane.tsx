@@ -265,9 +265,9 @@ export const ChatPane: React.FC<{ state: AppViewState }> = observer(({ state }) 
             <button
               type="button"
               className="chat-hdr-pill unread"
-              disabled={actionBusy || !state.t3Connected}
-              title="Done (unread) in T3 — click to mark read"
-              onClick={() => void runStateAction("visit")}
+              disabled={actionBusy}
+              title="Unread in TriageTree — click to mark Read"
+              onClick={() => void noteActions.setT3ThreadTargetState(state, threadId, "regular")}
             >
               Mark read
             </button>
@@ -275,9 +275,9 @@ export const ChatPane: React.FC<{ state: AppViewState }> = observer(({ state }) 
             <button
               type="button"
               className="chat-hdr-pill"
-              disabled={actionBusy || !state.t3Connected}
-              title="Mark unread in T3"
-              onClick={() => void runStateAction("mark_unread")}
+              disabled={actionBusy}
+              title="Mark unread in TriageTree"
+              onClick={() => void noteActions.setT3ThreadTargetState(state, threadId, "done")}
             >
               Unread
             </button>
