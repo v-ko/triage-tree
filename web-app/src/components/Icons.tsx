@@ -91,6 +91,21 @@ export const ReviewNeededIcon: React.FC = () => (
   </svg>
 );
 
+export const TestingNeededIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M9 3h6" />
+    <path d="M10 3v5.4l-5.1 8.8A2.3 2.3 0 0 0 6.9 20.5h10.2a2.3 2.3 0 0 0 2-3.3L14 8.4V3" />
+    <path d="M7.6 14.5h8.8" />
+  </svg>
+);
+
 export const DoneIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"

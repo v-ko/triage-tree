@@ -475,6 +475,12 @@
   color: #6236a8;
   font-weight: 600;
 }
+.priority-badge.status-testing-needed {
+  background: #e6f7fa;
+  border-color: #9ad8e6;
+  color: #0e7490;
+  font-weight: 600;
+}
 .priority-badge.status-in-progress {
   background: #e9f2fe;
   border-color: #b7d3f7;

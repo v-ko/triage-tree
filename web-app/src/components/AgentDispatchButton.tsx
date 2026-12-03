@@ -25,6 +25,11 @@ const DISPATCH_META: Record<
     menuLabel: "Start review",
     hint: "Ask agent to review the completed work",
   },
+  test: {
+    shortLabel: "Test",
+    menuLabel: "Test implementation",
+    hint: "Ask agent to test and verify the completed work",
+  },
   assess: {
     shortLabel: "Assess",
     menuLabel: "Assess issue",
@@ -58,6 +63,7 @@ export const AgentDispatchButton: React.FC<{
   const defaultKind = defaultDispatchKindForItem({
     isDone: item.isDone,
     isReviewNeeded: item.isReviewNeeded,
+    isTestingNeeded: item.isTestingNeeded,
     isReady: item.isReady,
     isInProgressExplicit: item.isInProgressExplicit,
     isFrozen: item.isFrozenSelf,

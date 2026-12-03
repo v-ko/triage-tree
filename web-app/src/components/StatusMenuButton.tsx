@@ -10,6 +10,7 @@ import {
   ReadyIcon,
   RejectIcon,
   ReviewNeededIcon,
+  TestingNeededIcon,
 } from "./Icons";
 
 interface StatusOption {
@@ -25,6 +26,7 @@ const ISSUE_STATUS_OPTIONS: ReadonlyArray<StatusOption> = [
   { value: "ready", label: "Ready", cssKey: "ready" },
   { value: "in-progress", label: "In Progress", cssKey: "in-progress" },
   { value: "review-needed", label: "Review needed", cssKey: "review-needed" },
+  { value: "testing-needed", label: "Testing needed", cssKey: "testing-needed" },
   { value: "done", label: "Done", cssKey: "done", sepBefore: true },
   { value: "rejected", label: "Rejected", cssKey: "rejected", danger: true },
 ];
@@ -34,6 +36,7 @@ const STATUS_LABELS: Record<IssueStatus, string> = {
   ready: "Ready",
   "in-progress": "In Progress",
   "review-needed": "Review needed",
+  "testing-needed": "Testing needed",
   done: "Done",
   rejected: "Rejected",
 };
@@ -46,6 +49,8 @@ function renderStatusGlyph(status: IssueStatus): React.ReactNode {
       return <InProgressIcon />;
     case "review-needed":
       return <ReviewNeededIcon />;
+    case "testing-needed":
+      return <TestingNeededIcon />;
     case "done":
       return <DoneIcon />;
     case "rejected":
@@ -75,7 +80,7 @@ export const StatusMenuButton: React.FC<{
     if (!menuOpen || !btnRef.current) return;
     const rect = btnRef.current.getBoundingClientRect();
     const menuW = 168;
-    const estH = isFolder ? 84 : 216;
+    const estH = isFolder ? 84 : 246;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let left = rect.left;

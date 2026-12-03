@@ -35,6 +35,7 @@ export type T3TargetState =
 export type AgentDispatchKind =
   | "implement"
   | "review"
+  | "test"
   | "assess"
   | "plan"
   | "continue"
@@ -43,6 +44,7 @@ export type AgentDispatchKind =
 export function defaultDispatchKindForItem(opts: {
   isDone: boolean;
   isReviewNeeded: boolean;
+  isTestingNeeded?: boolean;
   isReady: boolean;
   isInProgressExplicit: boolean;
   isFrozen: boolean;
@@ -50,6 +52,7 @@ export function defaultDispatchKindForItem(opts: {
 }): AgentDispatchKind | null {
   if (opts.isDone) return null;
   if (opts.isReviewNeeded) return "review";
+  if (opts.isTestingNeeded) return "test";
   if (opts.isReady) return "implement";
   if (opts.isInProgressExplicit) return "continue";
   if (opts.isFrozen || opts.isRejected) return "plan";
@@ -70,6 +73,7 @@ export function formatAgentDispatchPrompt(
   const introByKind: Record<AgentDispatchKind, string> = {
     implement: `You have been assigned to implement TriageTree issue \`${item.id}\`: **${item.title}**`,
     review: `You have been assigned to review TriageTree issue \`${item.id}\`: **${item.title}**`,
+    test: `You have been assigned to test TriageTree issue \`${item.id}\`: **${item.title}**`,
     assess: `You have been assigned to assess TriageTree issue \`${item.id}\`: **${item.title}**`,
     plan: `You have been assigned to triage & plan TriageTree issue \`${item.id}\`: **${item.title}**`,
     continue: `You have been assigned to continue TriageTree issue \`${item.id}\`: **${item.title}**`,
@@ -80,6 +84,7 @@ export function formatAgentDispatchPrompt(
     implement:
       "Please start implementing this issue. Commit your changes at the end of the implementation.",
     review: "Please review the completed work for this issue and report any findings.",
+    test: "Please test and verify the implementation for this issue and report any problems.",
     assess: "Please assess this issue, inspect the relevant context, clarify open questions, and report back before implementing.",
     plan: "Please inspect the relevant context, clarify open questions, and propose a plan before implementing.",
     continue:

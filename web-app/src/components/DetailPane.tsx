@@ -915,6 +915,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                   ["ready", "Ready"],
                   ["in-progress", "In Progress"],
                   ["review-needed", "Review needed"],
+                  ["testing-needed", "Testing needed"],
                   ["done", "Done"],
                   ["rejected", "Rejected"],
                 ] as [IssueStatus, string][]
