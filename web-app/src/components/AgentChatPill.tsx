@@ -86,8 +86,8 @@ function formatTokenCount(tokens: number): string {
   return String(Math.round(tokens));
 }
 
-const CTX_RING_RADIUS = 11.5;
-const CTX_RING_CIRCUMFERENCE = 2 * Math.PI * CTX_RING_RADIUS;
+const CTX_PIE_RADIUS = 5;
+const CTX_PIE_CIRCUMFERENCE = 2 * Math.PI * CTX_PIE_RADIUS;
 
 /**
  * Visually distinct pill for T3 chat threads / assigned agents:
@@ -594,22 +594,16 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
         )
       : null;
 
-  const contextPercent =
+  const contextFraction =
     !isHuman &&
     typeof contextUsedTokens === "number" &&
     typeof contextMaxTokens === "number" &&
     contextUsedTokens >= 0 &&
     contextMaxTokens > 0
-      ? Math.min(100, Math.max(0, Math.round((contextUsedTokens / contextMaxTokens) * 100)))
+      ? Math.min(1, Math.max(0, contextUsedTokens / contextMaxTokens))
       : null;
-  const contextLevel =
-    contextPercent === null
-      ? null
-      : contextPercent >= 80
-        ? "high"
-        : contextPercent >= 60
-          ? "warn"
-          : "ok";
+  const contextPercent =
+    contextFraction !== null ? Math.round(contextFraction * 100) : null;
   const contextTooltip =
     contextPercent !== null && contextUsedTokens !== null && contextMaxTokens !== null
       ? `Context: ${contextPercent}% (${formatTokenCount(contextUsedTokens)} / ${formatTokenCount(contextMaxTokens)} tokens)`
@@ -655,7 +649,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
         className={[
           "agent-pill-avatar",
           isHuman ? "is-human" : "",
-          contextLevel ? `has-context ctx-${contextLevel}` : "",
+          contextFraction !== null ? "has-context" : "",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -666,38 +660,30 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
       >
         {isHuman ? (
           <UserIcon />
-        ) : contextPercent !== null ? (
-          <>
-            <svg
-              className="agent-pill-ctx-ring"
-              viewBox="0 0 28 28"
-              aria-hidden="true"
-            >
-              <circle
-                className="agent-pill-ctx-track"
-                cx="14"
-                cy="14"
-                r={CTX_RING_RADIUS}
-              />
+        ) : contextFraction !== null ? (
+          <svg
+            className="agent-pill-ctx-pie"
+            viewBox="0 0 28 28"
+            aria-hidden="true"
+          >
+            <circle
+              className="agent-pill-ctx-track"
+              cx="14"
+              cy="14"
+              r={CTX_PIE_RADIUS * 2}
+            />
+            {contextFraction > 0 && (
               <circle
                 className="agent-pill-ctx-fill"
                 cx="14"
                 cy="14"
-                r={CTX_RING_RADIUS}
-                strokeDasharray={CTX_RING_CIRCUMFERENCE}
-                strokeDashoffset={
-                  CTX_RING_CIRCUMFERENCE * (1 - contextPercent / 100)
-                }
+                r={CTX_PIE_RADIUS}
+                strokeDasharray={CTX_PIE_CIRCUMFERENCE}
+                strokeDashoffset={CTX_PIE_CIRCUMFERENCE * (1 - contextFraction)}
                 transform="rotate(-90 14 14)"
               />
-            </svg>
-            <span
-              className={`agent-pill-ctx-pct ${contextPercent >= 100 ? "is-full" : ""}`}
-            >
-              {contextPercent}
-              <span className="agent-pill-ctx-unit">%</span>
-            </span>
-          </>
+            )}
+          </svg>
         ) : null}
       </span>
 
