@@ -44,6 +44,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const prevShowArchiveRef = useRef<boolean>(state.showArchive);
   const rangeSelectingRef = useRef(false);
   const gutterDeselectIdRef = useRef<string | null>(null);
+  const paneBgMouseDownRef = useRef(false);
   const [dropState, setDropState] = useState<{
     id: string | null;
     position: DropPosition;
@@ -364,7 +365,15 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           dragRef.current = null;
           setDropState(null);
         }}
+        onMouseDownCapture={(e) => {
+          paneBgMouseDownRef.current =
+            e.target === paneRef.current ||
+            (e.target as HTMLElement).classList.contains("empty-drop-hint");
+        }}
         onClick={(e) => {
+          const startedOnBg = paneBgMouseDownRef.current;
+          paneBgMouseDownRef.current = false;
+          if (!startedOnBg) return;
           if (
             e.target === paneRef.current ||
             (e.target as HTMLElement).classList.contains("empty-drop-hint")

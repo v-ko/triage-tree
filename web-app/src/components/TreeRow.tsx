@@ -239,7 +239,17 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             y: e.clientY,
           });
         }}
-        onMouseEnter={() => {
+        onMouseEnter={(e) => {
+          if (rangeSelectingRef.current && state.rangeAnchorId) {
+            if ((e.buttons & 1) === 0) {
+              rangeSelectingRef.current = false;
+            } else {
+              if (gutterDeselectIdRef.current && gutterDeselectIdRef.current !== item.id) {
+                gutterDeselectIdRef.current = null;
+              }
+              treeActions.selectRange(state, state.rangeAnchorId, item.id);
+            }
+          }
           if (isLinkingCandidate || isFocalBlocker || isFocalNext) {
             treeActions.setHoveredDepId(state, item.id);
           }
@@ -393,7 +403,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           className="row-select-col"
           title="Click or drag to select rows"
           onMouseDown={(e) => {
-            if (linking) return;
+            if (linking || e.button !== 0) return;
             e.preventDefault();
             e.stopPropagation();
             if (e.shiftKey && state.rangeAnchorId) {
@@ -412,14 +422,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               if (!alreadyOnlySelected) {
                 treeActions.selectSingle(state, item.id, false);
               }
-            }
-          }}
-          onMouseEnter={() => {
-            if (rangeSelectingRef.current && state.rangeAnchorId) {
-              if (gutterDeselectIdRef.current && gutterDeselectIdRef.current !== item.id) {
-                gutterDeselectIdRef.current = null;
-              }
-              treeActions.selectRange(state, state.rangeAnchorId, item.id);
             }
           }}
           onClick={(e) => {
