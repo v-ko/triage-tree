@@ -311,7 +311,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                                 treeActions.revealAndSelect(state, linkedTaskId, Boolean(state.detailId));
                                 requestAnimationFrame(() => {
                                   const el = document.querySelector<HTMLElement>(
-                                    `.tree-row[data-id="${CSS.escape(linkedTaskId)}"]`
+                                    `#treePane .row[data-id="${CSS.escape(linkedTaskId)}"]`
                                   );
                                   el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
                                 });

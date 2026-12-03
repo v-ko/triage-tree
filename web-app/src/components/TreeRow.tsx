@@ -19,6 +19,50 @@ import { StatusMenuButton } from "./StatusMenuButton";
 import { ImportanceCell, PhaseCell, TomatoesCell } from "./TreeRowCells";
 import type { DragPayload } from "./TreePane";
 
+interface InlineTitleInputProps {
+  initialValue: string;
+  placeholder: string;
+  onFinish: (value: string, cancelled: boolean) => void;
+}
+
+const InlineTitleInput: React.FC<InlineTitleInputProps> = ({
+  initialValue,
+  placeholder,
+  onFinish,
+}) => {
+  const [draft, setDraft] = useState(initialValue);
+  const finishedRef = useRef(false);
+
+  const commit = (cancelled: boolean) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onFinish(draft, cancelled);
+  };
+
+  return (
+    <input
+      className="inline-input"
+      autoFocus
+      value={draft}
+      placeholder={placeholder}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          commit(false);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          commit(true);
+        }
+      }}
+      onBlur={() => commit(false)}
+    />
+  );
+};
+
 interface TreeRowProps {
   state: AppViewState;
   row: VisibleTreeRow;
@@ -28,8 +72,6 @@ interface TreeRowProps {
   setDropState: React.Dispatch<
     React.SetStateAction<{ id: string | null; position: DropPosition; fork?: boolean } | null>
   >;
-  inlineDraft: string;
-  setInlineDraft: React.Dispatch<React.SetStateAction<string>>;
   paneRef: React.RefObject<HTMLDivElement>;
   rangeSelectingRef: React.MutableRefObject<boolean>;
   gutterDeselectIdRef: React.MutableRefObject<string | null>;
@@ -47,8 +89,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     dragRef,
     dropState,
     setDropState,
-    inlineDraft,
-    setInlineDraft,
     paneRef,
     rangeSelectingRef,
     gutterDeselectIdRef,
@@ -526,30 +566,15 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             </span>
 
             {isEditing ? (
-              <input
-                className="inline-input"
-                autoFocus
-                value={inlineDraft}
+              <InlineTitleInput
+                key={item.id}
+                initialValue={item.title}
                 placeholder={
                   isFolder ? "Folder title…" : isNote ? "Note or item…" : "Item title…"
                 }
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => setInlineDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    treeActions.finishInlineEdit(state, item.id, inlineDraft, false);
-                    paneRef.current?.focus();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    treeActions.finishInlineEdit(state, item.id, inlineDraft, true);
-                    paneRef.current?.focus();
-                  }
-                }}
-                onBlur={() => {
-                  treeActions.finishInlineEdit(state, item.id, inlineDraft, false);
+                onFinish={(val, cancelled) => {
+                  treeActions.finishInlineEdit(state, item.id, val, cancelled);
+                  paneRef.current?.focus();
                 }}
               />
             ) : (

@@ -52,7 +52,10 @@ export interface MovedEntitySummary {
   fromParentId: string;
   parentId: string;
   title: string;
+  notes: string;
   entityKind: EntityKind;
+  isFrozen: boolean;
+  promoted: boolean;
 }
 
 export interface ProposedTreeTarget {
@@ -169,6 +172,18 @@ export function inspectSuggestionDelta(
         const extracted = extractTitleFromPayload(fwd);
         const nextTitle = extracted !== "Untitled" ? extracted : meta.title;
         const nextRank = typeof fwd.rank === "number" ? fwd.rank : 1;
+        const nextKind =
+          typeof fwd.type_name === "string" ? inferCreatedEntityKind(fwd) : meta.entityKind;
+        const promoted = meta.isNote && nextKind === "issue";
+        const nextNotes =
+          typeof fwd.description === "string"
+            ? fwd.description
+            : typeof fwd.notes === "string"
+              ? fwd.notes
+              : "";
+        const fwdMeta = (fwd.metadata as Record<string, unknown> | undefined) || {};
+        const nextFrozen =
+          fwd.frozen === true || fwdMeta.frozen === "true" || fwdMeta.frozen === true;
         if (nextParent && nextParent !== meta.parentId) {
           movedItems.push({
             id: change.entityId,
@@ -176,7 +191,10 @@ export function inspectSuggestionDelta(
             parentId: nextParent,
             rank: nextRank,
             title: nextTitle,
-            entityKind: meta.entityKind,
+            notes: nextNotes,
+            entityKind: nextKind,
+            isFrozen: nextFrozen,
+            promoted,
           });
           if (meta.parentId === BUFFER_ROOT_ID) {
             bufferSourceIds.push(change.entityId);
@@ -308,12 +326,15 @@ export function inspectSuggestionDelta(
     })
   );
   const movedList: MovedEntitySummary[] = movedItems.map(
-    ({ id, fromParentId, parentId, title, entityKind }) => ({
+    ({ id, fromParentId, parentId, title, notes, entityKind, isFrozen, promoted }) => ({
       id,
       fromParentId,
       parentId,
       title,
+      notes,
       entityKind,
+      isFrozen,
+      promoted,
     })
   );
 

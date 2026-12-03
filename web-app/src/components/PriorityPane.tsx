@@ -47,7 +47,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     treeActions.revealAndSelect(state, id, openDetail);
     requestAnimationFrame(() => {
       const el = document.querySelector<HTMLElement>(
-        `.tree-row[data-id="${CSS.escape(id)}"]`
+        `#treePane .row[data-id="${CSS.escape(id)}"]`
       );
       el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });

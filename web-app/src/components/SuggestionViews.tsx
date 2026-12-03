@@ -135,15 +135,22 @@ export const InlineSuggestionBar: React.FC<InlineSuggestionBarProps> = ({
   const { suggestion, treeInspection, problems } = resolved;
   const first = treeInspection.targets[0];
   const dest = first ? destinationPath(state, first.parentId) : "";
-  const isPromote = treeInspection.created.length === 1;
-  const promoted = isPromote ? treeInspection.created[0] : null;
+  const createdSingle = treeInspection.created.length === 1 ? treeInspection.created[0] : null;
+  const movedSingle =
+    !createdSingle &&
+    treeInspection.moved.length === 1 &&
+    treeInspection.moved[0].entityKind !== "chat"
+      ? treeInspection.moved[0]
+      : null;
+  const isPromote = Boolean(createdSingle || movedSingle?.promoted);
+  const editable = createdSingle ?? movedSingle;
   const renamedTitle =
-    promoted && promoted.title.trim() !== rawSourceText.trim() ? promoted.title : null;
+    editable && editable.title.trim() !== rawSourceText.trim() ? editable.title : null;
   const isEditingPromoted = Boolean(
-    promoted &&
+    editable &&
       editingSugg &&
       editingSugg.suggestionId === suggestion.id &&
-      editingSugg.entityId === promoted.id
+      editingSugg.entityId === editable.id
   );
 
   return (
@@ -169,7 +176,7 @@ export const InlineSuggestionBar: React.FC<InlineSuggestionBarProps> = ({
               {renamedTitle}
             </div>
           )}
-          {promoted?.notes && <div className="sugg-change-notes">{promoted.notes}</div>}
+          {editable?.notes && <div className="sugg-change-notes">{editable.notes}</div>}
         </>
       )}
       {problems.length > 0 && (
@@ -181,7 +188,7 @@ export const InlineSuggestionBar: React.FC<InlineSuggestionBarProps> = ({
       )}
       {!isEditingPromoted && (
         <div className="buf-inline-sugg-actions">
-          {promoted && (
+          {editable && (
             <button
               type="button"
               className="tandem-btn secondary compact"
@@ -190,11 +197,11 @@ export const InlineSuggestionBar: React.FC<InlineSuggestionBarProps> = ({
                 e.stopPropagation();
                 setEditingSugg({
                   suggestionId: suggestion.id,
-                  entityId: promoted.id,
-                  isNote: promoted.entityKind !== "issue",
-                  title: promoted.title,
-                  notes: promoted.notes,
-                  frozen: promoted.isFrozen,
+                  entityId: editable.id,
+                  isNote: editable.entityKind !== "issue",
+                  title: editable.title,
+                  notes: editable.notes,
+                  frozen: editable.isFrozen,
                 });
               }}
             >

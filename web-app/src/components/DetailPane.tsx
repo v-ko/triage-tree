@@ -91,6 +91,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const prevBaselineRef = useRef<DetailDraft | null>(null);
   const saveRef = useRef<() => void>(() => {});
   const closeRef = useRef<() => void>(() => {});
+  const isDirtyRef = useRef<boolean>(false);
 
   const item = state.detailItem;
   const baseline = item ? draftFromItem(item) : null;
@@ -173,6 +174,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   saveRef.current = handleSave;
   closeRef.current = handleClose;
+  isDirtyRef.current = isDirty;
 
   useEffect(() => {
     return () => {
@@ -200,8 +202,15 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         const inExternalInput =
           !insidePane && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT");
         if (inExternalInput) return;
+        const inPaneInput =
+          insidePane &&
+          (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target?.isContentEditable));
         e.preventDefault();
         e.stopPropagation();
+        if (state.reviewMode && !isDirtyRef.current && !inPaneInput) {
+          treeActions.setReviewMode(state, false);
+          return;
+        }
         closeRef.current();
       }
     };

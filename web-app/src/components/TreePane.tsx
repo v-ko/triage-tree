@@ -52,7 +52,6 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
     fork?: boolean;
   } | null>(null);
   const [newRootTitle, setNewRootTitle] = useState("");
-  const [inlineDraft, setInlineDraft] = useState("");
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
 
   useEffect(() => {
@@ -70,13 +69,6 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
     window.addEventListener("mouseup", onUp);
     return () => window.removeEventListener("mouseup", onUp);
   }, []);
-
-  useEffect(() => {
-    if (state.editingId) {
-      const node = state.getTreeNode(state.editingId);
-      setInlineDraft(node ? node.title : "");
-    }
-  }, [state.editingId]);
 
   useEffect(() => {
     if (state.showArchive && !prevShowArchiveRef.current) {
@@ -411,8 +403,6 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               dragRef={dragRef}
               dropState={dropState}
               setDropState={setDropState}
-              inlineDraft={inlineDraft}
-              setInlineDraft={setInlineDraft}
               paneRef={paneRef}
               rangeSelectingRef={rangeSelectingRef}
               gutterDeselectIdRef={gutterDeselectIdRef}

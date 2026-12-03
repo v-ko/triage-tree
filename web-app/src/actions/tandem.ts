@@ -2,6 +2,7 @@ import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
+import { Note } from "../model/Note";
 import { noteActions } from "./notes";
 import { triage } from "../facade";
 
@@ -35,7 +36,9 @@ class SuggestionActions {
     const fwd = entry[2] as Record<string, unknown> | undefined;
     if (!fwd || typeof fwd !== "object") return false;
 
-    const isNote = fwd.type_name === "Note";
+    const existingEnt = store.getNode(entityId);
+    const isNote =
+      fwd.type_name === "Note" || (!fwd.type_name && existingEnt instanceof Note);
     if (patch.title !== undefined) {
       const trimmed = patch.title.trim();
       if (isNote) {
