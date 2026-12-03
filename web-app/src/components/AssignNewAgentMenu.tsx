@@ -91,7 +91,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const estW = expanded ? 308 : 272;
-      const estH = expanded ? 516 : 276;
+      const estH = expanded ? 482 : 242;
       let left = menu.x;
       let top = menu.y;
       if (left + estW > vw - 10) left = Math.max(10, vw - estW - 10);
@@ -499,34 +499,17 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           type="button"
           className="item-ctx-primary"
           disabled={busy}
-          title="Create a new sibling item below (N)"
-          onClick={() => {
-            treeActions.addTreeItem(state, "", menu.itemId, false, true);
-            onClose();
-          }}
-        >
-          <span className="item-ctx-icon create">+</span>
-          <span className="item-ctx-text">
-            <span className="item-ctx-title">Create item</span>
-          </span>
-          <span className="item-ctx-kbd">N</span>
-        </button>
-
-        <button
-          type="button"
-          className="item-ctx-primary"
-          disabled={busy}
-          title="Create a new child item inside (Tab)"
+          title="Create a new child item inside (N)"
           onClick={() => {
             treeActions.addTreeItem(state, "", menu.itemId, true, true);
             onClose();
           }}
         >
-          <span className="item-ctx-icon create">↳</span>
+          <span className="item-ctx-icon create">+</span>
           <span className="item-ctx-text">
-            <span className="item-ctx-title">Create child item</span>
+            <span className="item-ctx-title">New child item</span>
           </span>
-          <span className="item-ctx-kbd">Tab</span>
+          <span className="item-ctx-kbd">N</span>
         </button>
 
         {error && <div className="item-ctx-error">{error}</div>}

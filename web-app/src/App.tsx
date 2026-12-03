@@ -162,10 +162,13 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         }
       } else if (e.key === "n" || e.key === "N") {
         e.preventDefault();
-        treeActions.addTreeItem(state, "", current ? current.item.id : null, false, true);
-      } else if (e.key === "Tab" && current) {
-        e.preventDefault();
-        treeActions.addTreeItem(state, "", current.item.id, true, true);
+        treeActions.addTreeItem(
+          state,
+          "",
+          current ? current.item.id : null,
+          Boolean(current),
+          true
+        );
       } else if (e.key === "e" && current) {
         e.preventDefault();
         treeActions.openDetail(state, current.item.id);
