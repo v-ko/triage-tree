@@ -2,6 +2,7 @@ import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
+import { noteActions } from "./notes";
 import { triage } from "../facade";
 
 class SuggestionActions {
@@ -91,17 +92,12 @@ class SuggestionActions {
       combined.mergeWithPriority(new Delta(structuredClone(deltaData)));
       combined.addChange(Change.delete(sugg));
 
+      triage.setNextUndoLabel(sugg.note || "Accept suggestion");
       store.applyDelta(combined);
 
       state.suggestionErrors.delete(suggestionId);
       if (state.selectedSuggestionId === suggestionId) state.selectedSuggestionId = null;
       if (state.hoveredSuggestionId === suggestionId) state.hoveredSuggestionId = null;
-
-      state.tandemUndoStack = [
-        ...state.tandemUndoStack.slice(-29),
-        { label: sugg.note || "Accept suggestion", delta: combined.copy().data },
-      ];
-      state.tandemRedoStack = [];
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -116,47 +112,74 @@ class SuggestionActions {
     const sugg = store.getSuggestion(suggestionId);
     if (!sugg) return;
     const delDelta = Delta.fromChanges([Change.delete(sugg)]);
+    triage.setNextUndoLabel(`Decline "${sugg.note || "suggestion"}"`);
     store.applyDelta(delDelta);
     state.suggestionErrors.delete(suggestionId);
     if (state.selectedSuggestionId === suggestionId) state.selectedSuggestionId = null;
     if (state.hoveredSuggestionId === suggestionId) state.hoveredSuggestionId = null;
-    state.tandemUndoStack = [
-      ...state.tandemUndoStack.slice(-29),
-      { label: `Decline "${sugg.note || "suggestion"}"`, delta: delDelta.copy().data },
-    ];
-    state.tandemRedoStack = [];
   }
 
   @action
   undo(state: AppViewState): boolean {
-    if (state.tandemUndoStack.length === 0) return false;
-    const entry = state.tandemUndoStack[state.tandemUndoStack.length - 1];
+    if (state.undoStack.length === 0) return false;
+    const entry = state.undoStack[state.undoStack.length - 1];
     try {
       const reversed = new Delta(structuredClone(entry.delta)).reversed();
-      triage.storage.store.applyDelta(reversed);
-      state.tandemUndoStack = state.tandemUndoStack.slice(0, -1);
-      state.tandemRedoStack = [...state.tandemRedoStack, entry];
+      const applied = triage.storage.store.applyDelta(
+        reversed,
+        triage.storage.undoOrigin,
+        true
+      );
+      state.undoStack = state.undoStack.slice(0, -1);
+      if (!applied.isEmpty()) {
+        state.redoStack = [
+          ...state.redoStack,
+          { ...entry, delta: applied.reversed().copy().data },
+        ];
+        noteActions.setStatusBanner(state, { kind: "info", message: `Undid: ${entry.label}` }, 1800);
+      } else {
+        noteActions.setStatusBanner(
+          state,
+          { kind: "info", message: `Skipped undo (already changed): ${entry.label}` },
+          2000
+        );
+      }
       state.suggestionErrors.clear();
-      return true;
+      return !applied.isEmpty();
     } catch (err) {
       console.error("Undo failed:", err);
+      noteActions.setStatusBanner(state, { kind: "error", message: "Undo failed." }, 3000);
       return false;
     }
   }
 
   @action
   redo(state: AppViewState): boolean {
-    if (state.tandemRedoStack.length === 0) return false;
-    const entry = state.tandemRedoStack[state.tandemRedoStack.length - 1];
+    if (state.redoStack.length === 0) return false;
+    const entry = state.redoStack[state.redoStack.length - 1];
     try {
       const forward = new Delta(structuredClone(entry.delta));
-      triage.storage.store.applyDelta(forward);
-      state.tandemRedoStack = state.tandemRedoStack.slice(0, -1);
-      state.tandemUndoStack = [...state.tandemUndoStack, entry];
+      const applied = triage.storage.store.applyDelta(
+        forward,
+        triage.storage.undoOrigin,
+        true
+      );
+      state.redoStack = state.redoStack.slice(0, -1);
+      if (!applied.isEmpty()) {
+        state.undoStack = [...state.undoStack, { ...entry, delta: applied.copy().data }];
+        noteActions.setStatusBanner(state, { kind: "info", message: `Redid: ${entry.label}` }, 1800);
+      } else {
+        noteActions.setStatusBanner(
+          state,
+          { kind: "info", message: `Skipped redo (already changed): ${entry.label}` },
+          2000
+        );
+      }
       state.suggestionErrors.clear();
-      return true;
+      return !applied.isEmpty();
     } catch (err) {
       console.error("Redo failed:", err);
+      noteActions.setStatusBanner(state, { kind: "error", message: "Redo failed." }, 3000);
       return false;
     }
   }

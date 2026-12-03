@@ -1,10 +1,17 @@
+import { runInAction } from "mobx";
 import { action } from "sivkit/registries/Action";
 import { getLogger } from "sivkit/logging";
+import type { Delta } from "sivkit/model/Delta";
 import { AppViewState } from "./AppViewState";
 import { ConfigStorage, ConfigStore } from "./ConfigStorage";
 import { TriageStorage } from "./TriageStorage";
 import { mainProjection } from "./actions/projector";
 import { configStoreWsUrl, storeWsUrl } from "./config";
+import {
+  extractActionKey,
+  formatActionLabel,
+  pushUndoEntry,
+} from "./model/undoHistory";
 import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
 import { T3Service } from "./services/T3Service";
@@ -29,6 +36,53 @@ class TriageFacade {
 
   private _appViewState: AppViewState | null = null;
   private _disposeUiPersistence: (() => void) | null = null;
+  private _nextUndoLabel: string | null = null;
+  private _undoSeq = 0;
+
+  constructor() {
+    this.storage.setUndoHooks({
+      onUserDelta: (actionName, delta) => this._recordUserDelta(actionName, delta),
+      onPushFailed: (entryId) => this._dropFailedUndoEntry(entryId),
+    });
+  }
+
+  setNextUndoLabel(label: string | null): void {
+    this._nextUndoLabel = label;
+  }
+
+  private _recordUserDelta(actionName: string, delta: Delta): string | null {
+    const customLabel = this._nextUndoLabel;
+    this._nextUndoLabel = null;
+    if (!this._appViewState || delta.isEmpty()) return null;
+
+    const id = `undo-${++this._undoSeq}`;
+    const actionKey = extractActionKey(actionName);
+    const label = formatActionLabel(actionName, customLabel);
+    const nextStack = pushUndoEntry(this._appViewState.undoStack, {
+      id,
+      actionKey,
+      label,
+      delta: delta.copy().data,
+    });
+    this._appViewState.undoStack = nextStack;
+    this._appViewState.redoStack = [];
+    const top = nextStack[nextStack.length - 1];
+    return top ? top.id : null;
+  }
+
+  private _dropFailedUndoEntry(entryId: string): void {
+    if (!this._appViewState) return;
+    runInAction(() => {
+      if (!this._appViewState) return;
+      const idx = this._appViewState.undoStack.findIndex((e) => e.id === entryId);
+      if (idx >= 0) {
+        this._appViewState.undoStack = [
+          ...this._appViewState.undoStack.slice(0, idx),
+          ...this._appViewState.undoStack.slice(idx + 1),
+        ];
+      }
+    });
+  }
 
   get appViewState(): AppViewState {
     if (!this._appViewState) {

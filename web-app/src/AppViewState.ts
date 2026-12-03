@@ -77,8 +77,9 @@ import {
   type PriorityScoreResult,
 } from "./model/priorityScore";
 import { loadUiState, type PrioritySkipEntry, type RightPaneMode } from "./services/UiStatePersistence";
+import type { UndoEntry } from "./model/undoHistory";
 
-export type { RightPaneMode };
+export type { RightPaneMode, UndoEntry };
 export const PRIORITY_SKIP_PENALTY = 2.0;
 export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewState;
 
@@ -143,11 +144,6 @@ export interface ArchivedTreeRow {
 export interface LinkingDepState {
   itemId: string;
   mode: "depends-on" | "blocks";
-}
-
-export interface UndoEntry {
-  label: string;
-  delta: DeltaData;
 }
 
 export interface ResolvedSuggestion {
@@ -932,8 +928,8 @@ export class AppViewState {
   hoveredSuggestionId: string | null = null;
   selectedSuggestionId: string | null = null;
   suggestionErrors: ObservableMap<string, string> = observable.map();
-  tandemUndoStack: UndoEntry[] = [];
-  tandemRedoStack: UndoEntry[] = [];
+  undoStack: UndoEntry[] = [];
+  redoStack: UndoEntry[] = [];
 
   constructor() {
     const loaded = loadUiState();
@@ -1008,8 +1004,8 @@ export class AppViewState {
       hoveredSuggestionId: observable,
       selectedSuggestionId: observable,
       suggestionErrors: observable,
-      tandemUndoStack: observable,
-      tandemRedoStack: observable,
+      undoStack: observable.ref,
+      redoStack: observable.ref,
       treeNodesById: computed,
       childrenByParentId: computed,
       attachmentNotesByParentId: computed,

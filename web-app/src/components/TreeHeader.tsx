@@ -4,6 +4,7 @@ import { AppViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { kanbanActions } from "../actions/kanban";
+import { tandemActions } from "../actions/tandem";
 import { ArchiveSettledModal } from "./ArchiveSettledModal";
 import { SettingsModal } from "./SettingsModal";
 import { ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
@@ -19,6 +20,10 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
   const settledAgentCount = state.archivableSettledAgents.length;
   const settledCount = settledItemCount + settledAgentCount;
   const archivedCount = state.archivedTreeRows.filter((r) => r.isRootArchived).length;
+  const canUndo = state.undoStack.length > 0;
+  const canRedo = state.redoStack.length > 0;
+  const lastUndoLabel = canUndo ? state.undoStack[state.undoStack.length - 1].label : "";
+  const lastRedoLabel = canRedo ? state.redoStack[state.redoStack.length - 1].label : "";
   const settledTitle =
     settledCount === 0
       ? "No settled items or agents to archive"
@@ -35,6 +40,26 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         className={`conn-dot ${state.connected ? "online" : ""}`}
         title={state.connected ? "Synced with SivKit server" : "Connecting…"}
       />
+      <button
+        className="hdr-btn icon-btn"
+        type="button"
+        disabled={!canUndo}
+        aria-label={canUndo ? `Undo: ${lastUndoLabel}` : "Nothing to undo"}
+        title={canUndo ? `Undo: ${lastUndoLabel} (Ctrl+Z)` : "Nothing to undo"}
+        onClick={() => tandemActions.undo(state)}
+      >
+        ↶
+      </button>
+      <button
+        className="hdr-btn icon-btn"
+        type="button"
+        disabled={!canRedo}
+        aria-label={canRedo ? `Redo: ${lastRedoLabel}` : "Nothing to redo"}
+        title={canRedo ? `Redo: ${lastRedoLabel} (Ctrl+Shift+Z / Ctrl+Y)` : "Nothing to redo"}
+        onClick={() => tandemActions.redo(state)}
+      >
+        ↷
+      </button>
       {linking && linkingItem && (
         <div className={`linking-banner ${linking.mode}`}>
           <span className="linking-banner-text">

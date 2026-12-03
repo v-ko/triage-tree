@@ -6,6 +6,7 @@ import { tandemActions } from "./actions/tandem";
 import { kanbanActions } from "./actions/kanban";
 import { copyItemRefsToClipboard, getSelectedCopyIds } from "./actions/clipboard";
 import { isCopyShortcut } from "./model/itemRef";
+import { isRedoShortcut, isUndoShortcut } from "./model/undoHistory";
 import { triage } from "./facade";
 import { TreeHeader } from "./components/TreeHeader";
 import { KanbanBoard } from "./components/KanbanBoard";
@@ -57,10 +58,14 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      if (isUndoShortcut(e)) {
         e.preventDefault();
-        if (e.shiftKey) tandemActions.redo(state);
-        else tandemActions.undo(state);
+        tandemActions.undo(state);
+        return;
+      }
+      if (isRedoShortcut(e)) {
+        e.preventDefault();
+        tandemActions.redo(state);
         return;
       }
 

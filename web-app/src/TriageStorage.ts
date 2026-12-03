@@ -245,8 +245,11 @@ export class TriageStore extends InMemoryStore {
 
 export class TriageStorage {
   store = new TriageStore();
+  readonly undoOrigin = new Origin("undo");
   private _syncService: WebSocketSyncedStore;
   private readonly _revertOrigin = new Origin("revert");
+  private _onUserDelta: ((actionName: string, delta: Delta) => string | null) | null = null;
+  private _onPushFailed: ((entryId: string) => void) | null = null;
 
   constructor(
     wsUrl: string,
@@ -260,25 +263,39 @@ export class TriageStorage {
     });
     this._syncService.setStore(this.store);
     registerProjection(this.store, project);
-    registerRootActionChangesHandler(this.store, (_rootAction, changes) => {
+    registerRootActionChangesHandler(this.store, (rootAction, changes) => {
       const local = new Delta({});
+      const undoable = new Delta({});
       for (const change of changes) {
         if (change.origin !== this._syncService.origin && change.origin !== this._revertOrigin) {
           local.mergeWithPriority(change.delta.copy());
+          if (change.origin !== this.undoOrigin && rootAction.issuer === "user") {
+            undoable.mergeWithPriority(change.delta.copy());
+          }
         }
       }
-      if (Object.keys(local.data).length > 0) this._push(local);
+      const undoEntryId = this._onUserDelta?.(rootAction.name, undoable) ?? null;
+      if (!local.isEmpty()) this._push(local, undoEntryId);
     });
+  }
+
+  setUndoHooks(hooks: {
+    onUserDelta: (actionName: string, delta: Delta) => string | null;
+    onPushFailed: (entryId: string) => void;
+  }): void {
+    this._onUserDelta = hooks.onUserDelta;
+    this._onPushFailed = hooks.onPushFailed;
   }
 
   initialize(): Promise<void> {
     return this._syncService.initialize();
   }
 
-  private _push(delta: Delta): void {
+  private _push(delta: Delta, undoEntryId: string | null = null): void {
     this._syncService.pushDelta(delta).catch((err) => {
       log.error("Pushing changes failed, reverting", err);
       this._revert(delta);
+      if (undoEntryId) this._onPushFailed?.(undoEntryId);
     });
   }
 

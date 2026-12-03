@@ -135,12 +135,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
     setInput("");
   };
 
-  const canUndo = state.tandemUndoStack.length > 0;
-  const canRedo = state.tandemRedoStack.length > 0;
-  const lastUndoLabel = canUndo
-    ? state.tandemUndoStack[state.tandemUndoStack.length - 1].label
-    : "";
-
   const selectSuggestion = (sid: string) => {
     const nextSel = state.selectedSuggestionId === sid ? null : sid;
     tandemActions.setSelectedSuggestion(state, nextSel);
@@ -236,24 +230,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         >
           <ChatNoteIcon />
           <span>+{unplacedAgents.length}</span>
-        </button>
-        <button
-          className="hdr-btn icon-btn"
-          type="button"
-          disabled={!canUndo}
-          title={canUndo ? `Undo: ${lastUndoLabel} (Ctrl+Z)` : "Nothing to undo"}
-          onClick={() => tandemActions.undo(state)}
-        >
-          ↶
-        </button>
-        <button
-          className="hdr-btn icon-btn"
-          type="button"
-          disabled={!canRedo}
-          title={canRedo ? "Redo (Ctrl+Shift+Z)" : "Nothing to redo"}
-          onClick={() => tandemActions.redo(state)}
-        >
-          ↷
         </button>
         <button
           className="panel-close-btn"
