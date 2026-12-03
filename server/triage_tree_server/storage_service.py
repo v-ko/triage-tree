@@ -701,6 +701,8 @@ class StorageService:
                     out["status"] = node.status
                 if node.importance:
                     out["importance"] = node.importance
+                if node.tomatoes:
+                    out["tomatoes"] = node.tomatoes
                 if node.frozen:
                     out["frozen"] = True
                     if node.frozen_until:

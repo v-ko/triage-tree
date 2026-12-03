@@ -39,6 +39,7 @@ import {
 import {
   BUFFER_ROOT_ID,
   clampImportance,
+  clampTomatoes,
   computeDerivedNodeStates,
   computePeriodPhase,
   DerivedNodeState,
@@ -280,6 +281,9 @@ export class FolderViewState extends ProjectedViewState {
   get importance(): number {
     return clampImportance(this._data.importance ?? 0);
   }
+  get tomatoes(): number {
+    return 0;
+  }
   get dependsOnIds(): string[] {
     return this._data.depends_on || [];
   }
@@ -443,6 +447,9 @@ export class TaskItemViewState extends ProjectedViewState {
   }
   get importance(): number {
     return clampImportance(this._data.importance);
+  }
+  get tomatoes(): number {
+    return clampTomatoes(this._data.tomatoes);
   }
   get humanAssignee(): string | null {
     return this._data.human_assignee;
@@ -621,6 +628,9 @@ export class NoteViewState extends ProjectedViewState {
     return [];
   }
   get importance(): number {
+    return 0;
+  }
+  get tomatoes(): number {
     return 0;
   }
   get dependsOnIds(): string[] {

@@ -506,6 +506,64 @@ export function clampImportance(value: number): number {
   return Math.min(10, Math.round(value * 10) / 10);
 }
 
+export function clampTomatoes(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(999, Math.round(n));
+}
+
+export interface TomatoGridLayout {
+  cols: number;
+  rows: number;
+  size: number;
+  gap: number;
+  compact: boolean;
+}
+
+/**
+ * Compute optimal tomato grid packing to fill a narrow cell (`boxW × boxH`)
+ * as count grows: 1 big tomato, 2 side-by-side, 3 in a row, 2×2, 3×2, 4×2,
+ * up to 3 rows, switching to a compact `icon × N` counter above 18.
+ */
+export function computeTomatoGrid(
+  count: number,
+  boxW: number = 58,
+  boxH: number = 28
+): TomatoGridLayout {
+  const n = clampTomatoes(count);
+  if (n <= 0) return { cols: 0, rows: 0, size: 0, gap: 0, compact: false };
+  if (n > 18) return { cols: 1, rows: 1, size: 15, gap: 3, compact: true };
+
+  let bestCols = n;
+  let bestRows = 1;
+  let bestSize = 0;
+  let bestGap = 2;
+
+  for (let rows = 1; rows <= Math.min(3, n); rows++) {
+    const cols = Math.ceil(n / rows);
+    const gap = rows >= 3 || cols >= 5 ? 1 : 2;
+    const maxW = (boxW - gap * (cols - 1)) / cols;
+    const maxH = (boxH - gap * (rows - 1)) / rows;
+    const size = Math.floor(Math.min(maxW, maxH));
+    if (size <= 0) continue;
+    // Prefer larger icons; on a tie (e.g. n=4: 4x1 vs 2x2), prefer a tighter grid (fewer cols)
+    if (size > bestSize || (size === bestSize && cols < bestCols)) {
+      bestSize = size;
+      bestCols = cols;
+      bestRows = rows;
+      bestGap = gap;
+    }
+  }
+
+  return {
+    cols: bestCols,
+    rows: bestRows,
+    size: Math.max(7, Math.min(26, bestSize)),
+    gap: bestGap,
+    compact: false,
+  };
+}
+
 export function formatImportance(value: number): string {
   return clampImportance(value).toFixed(1);
 }

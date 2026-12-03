@@ -11,6 +11,7 @@ export interface TaskItemData extends TreeNodeData {
   description: string;
   status: IssueStatus;
   importance: number;
+  tomatoes: number;
   frozen: boolean;
   frozen_until: string | null;
   frozen_since: string | null;
@@ -47,6 +48,7 @@ export class TaskItem extends TreeNode<TaskItemData> {
       description: opts?.description ?? "",
       status: opts?.status ?? "",
       importance: opts?.importance ?? 0,
+      tomatoes: opts?.tomatoes ?? 0,
       frozen: opts?.frozen ?? false,
       frozen_until: opts?.frozen_until ?? null,
       frozen_since: opts?.frozen_since ?? null,
@@ -76,6 +78,9 @@ export class TaskItem extends TreeNode<TaskItemData> {
   }
   get importance(): number {
     return this._data.importance;
+  }
+  get tomatoes(): number {
+    return Math.max(0, Math.round(Number(this._data.tomatoes) || 0));
   }
   get frozen(): boolean {
     return this._data.frozen;

@@ -16,7 +16,7 @@ import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import type { ItemContextMenuState } from "./AssignNewAgentMenu";
 import { StatusMenuButton } from "./StatusMenuButton";
-import { ImportanceCell, PhaseCell } from "./TreeRowCells";
+import { ImportanceCell, PhaseCell, TomatoesCell } from "./TreeRowCells";
 import type { DragPayload } from "./TreePane";
 
 interface TreeRowProps {
@@ -715,6 +715,12 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           )}
         </div>
 
+        <TomatoesCell
+          state={state}
+          itemId={item.id}
+          tomatoes={item.tomatoes}
+          disabled={isFolder}
+        />
         <PhaseCell state={state} row={row} linking={Boolean(linking)} />
         <ImportanceCell state={state} itemId={item.id} importance={item.importance} />
       </div>

@@ -17,6 +17,7 @@ import {
   addPeriodIso,
   BUFFER_ROOT_ID,
   clampImportance,
+  clampTomatoes,
   computeDerivedNodeStates,
   formatPeriodDays,
   isFrozenTask,
@@ -745,6 +746,20 @@ class TreeActions {
   }
 
   @action
+  setTomatoes(_state: AppViewState, id: string, count: number): void {
+    const store = triage.storage.store;
+    const clamped = clampTomatoes(count);
+    const existing = store.getNode(id);
+    if (!existing || existing instanceof Folder) return;
+    if (existing instanceof Note && clamped === 0) return;
+    const task = ensureTaskItemInStore(store, id);
+    if (!task) return;
+    if (task.tomatoes === clamped) return;
+    task.replace({ tomatoes: clamped });
+    store.updateOne(task);
+  }
+
+  @action
   setImportanceSelected(state: AppViewState, value: number): void {
     const clamped = clampImportance(value);
     const store = triage.storage.store;
@@ -1123,6 +1138,7 @@ class TreeActions {
         description: resolvedDesc,
         status: nextStatus,
         importance: clampedImp,
+        tomatoes: existing instanceof TaskItem ? existing.tomatoes : 0,
         frozen: nextFrozen,
         frozen_until: cleanUntil || null,
         frozen_since: nextDueSince,

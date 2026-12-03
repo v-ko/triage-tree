@@ -444,6 +444,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
                 "description": description,
                 "status": raw_status,
                 "importance": importance,
+                "tomatoes": 0,
                 "frozen": frozen,
                 "frozen_until": frozen_until,
                 "frozen_since": frozen_since,

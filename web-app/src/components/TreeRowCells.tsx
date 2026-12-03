@@ -2,7 +2,12 @@ import React, { useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState, VisibleTreeRow } from "../AppViewState";
 import { treeActions } from "../actions/tree";
-import { DURATION_STEPS, stepToDateIso } from "../model/TaskItem";
+import {
+  computeTomatoGrid,
+  DURATION_STEPS,
+  stepToDateIso,
+} from "../model/TaskItem";
+import { TomatoIcon } from "./Icons";
 
 function pixelToImportance(el: HTMLElement, clientX: number): number {
   const rect = el.getBoundingClientRect();
@@ -176,6 +181,89 @@ export const ImportanceCell: React.FC<{
           <span className="imp-label">{displayVal.toFixed(1)}</span>
         </>
       )}
+    </div>
+  );
+});
+
+export const TomatoesCell: React.FC<{
+  state: AppViewState;
+  itemId: string;
+  tomatoes: number;
+  disabled?: boolean;
+}> = observer(({ state, itemId, tomatoes, disabled = false }) => {
+  if (disabled) {
+    return <div className="row-tomatoes-col disabled" />;
+  }
+
+  const layout = computeTomatoGrid(tomatoes);
+  const hours = (tomatoes * 0.5).toFixed(tomatoes % 2 === 0 ? 0 : 1);
+  const tooltip =
+    tomatoes > 0
+      ? `${tomatoes} tomato${tomatoes === 1 ? "" : "es"} (${hours}h) — hover to adjust`
+      : "No tomatoes logged — hover and click arrows to record 30-min increments";
+
+  return (
+    <div
+      className={`row-tomatoes-col ${tomatoes > 0 ? "has-value" : ""}`}
+      title={tooltip}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <div className="tomato-display" aria-hidden="true">
+        {tomatoes > 0 &&
+          (layout.compact ? (
+            <span className="tomato-compact">
+              <TomatoIcon style={{ width: layout.size, height: layout.size }} />
+              <span className="tomato-compact-count">×{tomatoes}</span>
+            </span>
+          ) : (
+            <div
+              className="tomato-grid"
+              style={{
+                gridTemplateColumns: `repeat(${layout.cols}, ${layout.size}px)`,
+                gap: `${layout.gap}px`,
+              }}
+            >
+              {Array.from({ length: tomatoes }, (_, idx) => (
+                <TomatoIcon
+                  key={idx}
+                  className="tomato-grid-icon"
+                  style={{ width: layout.size, height: layout.size }}
+                />
+              ))}
+            </div>
+          ))}
+      </div>
+
+      <div className="tomato-stepper">
+        <button
+          type="button"
+          className="tomato-step-btn"
+          disabled={tomatoes <= 0}
+          aria-label="Decrease tomatoes"
+          title="Remove one tomato (−30m)"
+          onClick={(e) => {
+            e.stopPropagation();
+            treeActions.setTomatoes(state, itemId, Math.max(0, tomatoes - 1));
+          }}
+        >
+          ‹
+        </button>
+        <span className="tomato-step-val">{tomatoes}</span>
+        <button
+          type="button"
+          className="tomato-step-btn"
+          aria-label="Increase tomatoes"
+          title="Add one tomato (+30m)"
+          onClick={(e) => {
+            e.stopPropagation();
+            treeActions.setTomatoes(state, itemId, tomatoes + 1);
+          }}
+        >
+          ›
+        </button>
+      </div>
     </div>
   );
 });

@@ -14,6 +14,7 @@ import {
 import { ArchiveSection } from "./ArchiveSection";
 import { AssignNewAgentMenu, type ItemContextMenuState } from "./AssignNewAgentMenu";
 import { DependencyArrowsOverlay } from "./DependencyArrowsOverlay";
+import { TomatoIcon } from "./Icons";
 import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 
@@ -294,6 +295,12 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       <div className="tree-col-header">
         <div className="tree-col-hdr-gutter" />
         <div className="tree-col-hdr-main">Item</div>
+        <div
+          className="tree-col-hdr-tomatoes"
+          title="Tomatoes logged (30-min work increments)"
+        >
+          <TomatoIcon className="tree-col-hdr-tomato-icon" />
+        </div>
         <div className="tree-col-hdr-phase">
           <span>Start</span>
           <select
@@ -462,6 +469,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               }
             }}
           />
+          <div className="row-tomatoes-col disabled" />
           <div className="row-phase-col" />
           <div className="row-importance-col" />
         </div>

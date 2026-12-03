@@ -391,3 +391,23 @@ export const CopyIcon: React.FC = () => (
     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
   </svg>
 );
+
+export const TomatoIcon: React.FC<{ className?: string; style?: React.CSSProperties }> = ({
+  className,
+  style,
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="13.5" r="8.5" fill="#e03131" />
+    <ellipse cx="9.2" cy="10.8" rx="2.6" ry="1.6" transform="rotate(-24 9.2 10.8)" fill="#ff7a7a" opacity="0.58" />
+    <path
+      d="M12 6.8C10.5 4.9 8.2 4.7 6.8 5.9c1.5.2 2.6.9 3.4 2.1-1.4-.2-2.7.2-3.7 1.1 1.7.1 3.3-.2 4.6-1.1.2 1 .6 1.8 1.2 2.4.5-.7.9-1.5 1-2.4 1.3.9 2.9 1.2 4.6 1.1-1-.9-2.3-1.3-3.7-1.1.8-1.2 1.9-1.9 3.4-2.1-1.4-1.2-3.7-1-5.6.9Z"
+      fill="#2b8a3e"
+    />
+    <path d="M12 2.8v4" stroke="#237032" strokeWidth="1.9" strokeLinecap="round" />
+  </svg>
+);
