@@ -1345,44 +1345,88 @@
   opacity: 0.92;
 }
 
-/* Bold highlight for the agent thread currently opened in T3 Code */
+/* Big, unmistakable highlight for the agent thread currently opened in T3 Code */
+@keyframes t3ActiveDotPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.75); }
+}
+.row:has(.agent-pill.is-opened-in-t3):not(.selected):not(.review-current) {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.08) 0%, rgba(37, 99, 235, 0.02) 48%, transparent 100%);
+  box-shadow: inset 3px 0 0 #2563eb;
+}
 .agent-pill.is-opened-in-t3,
+.agent-pill.state-regular.is-opened-in-t3,
+.agent-pill.state-running.is-opened-in-t3,
+.agent-pill.state-done.is-opened-in-t3,
+.agent-pill.state-waiting.is-opened-in-t3,
+.agent-pill.state-error.is-opened-in-t3,
+.agent-pill.state-settled.is-opened-in-t3,
 .agent-pill.state-frozen.is-opened-in-t3,
 .agent-pill.is-archived.is-opened-in-t3 {
   position: relative;
-  z-index: 2;
+  z-index: 4;
   opacity: 1;
-  border-color: #2563eb;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  border-color: #1d4ed8;
+  color: #ffffff;
+  transform: scale(1.06);
   box-shadow:
-    0 0 0 2.5px #2563eb,
-    0 0 0 6px rgba(37, 99, 235, 0.24),
-    0 3px 12px rgba(37, 99, 235, 0.32);
+    0 0 0 2px #ffffff,
+    0 0 0 5px #2563eb,
+    0 4px 18px 2px rgba(37, 99, 235, 0.5);
 }
 .agent-pill.is-opened-in-t3:hover {
-  border-color: #1d4ed8;
+  background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+  border-color: #1e40af;
+  color: #ffffff;
   box-shadow:
-    0 0 0 2.5px #1d4ed8,
-    0 0 0 7px rgba(37, 99, 235, 0.3),
-    0 4px 14px rgba(37, 99, 235, 0.38);
+    0 0 0 2px #ffffff,
+    0 0 0 5.5px #1d4ed8,
+    0 5px 20px 3px rgba(37, 99, 235, 0.58);
 }
 .agent-pill.is-opened-in-t3 .agent-pill-avatar {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35), 0 1px 3px rgba(24, 38, 58, 0.16);
+  border-color: #ffffff;
+  box-shadow:
+    0 0 0 2.5px #2563eb,
+    0 2px 6px rgba(24, 38, 58, 0.25);
+}
+.agent-pill.is-opened-in-t3 .agent-pill-state {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 4px #2563eb,
+    0 2px 6px rgba(24, 38, 58, 0.25);
 }
 .agent-pill.is-opened-in-t3 .agent-pill-title {
   font-weight: 700;
+  color: #ffffff;
+}
+.agent-pill.is-opened-in-t3 .agent-pill-tag {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
 }
 .agent-pill-t3-active-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-weight: 800;
+  letter-spacing: 0.05em;
   line-height: 1;
-  padding: 2.5px 5px;
+  padding: 2.5px 6px;
   border-radius: 999px;
-  background: #2563eb;
-  color: #ffffff;
+  background: #ffffff;
+  color: #1d4ed8;
   flex-shrink: 0;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
+}
+.agent-pill-t3-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 4px rgba(34, 197, 94, 0.8);
+  animation: t3ActiveDotPulse 1.8s ease-in-out infinite;
 }
 
 .agent-pill-avatar {

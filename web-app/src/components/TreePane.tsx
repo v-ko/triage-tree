@@ -58,6 +58,14 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   useEffect(() => {
     const onUp = () => {
       rangeSelectingRef.current = false;
+      const pendingId = gutterDeselectIdRef.current;
+      if (pendingId !== null) {
+        window.setTimeout(() => {
+          if (gutterDeselectIdRef.current === pendingId && !rangeSelectingRef.current) {
+            gutterDeselectIdRef.current = null;
+          }
+        }, 0);
+      }
     };
     window.addEventListener("mouseup", onUp);
     return () => window.removeEventListener("mouseup", onUp);

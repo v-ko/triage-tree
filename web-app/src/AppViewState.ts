@@ -1017,6 +1017,7 @@ export class AppViewState {
       bufferItems: computed,
       bufferNotes: computed,
       bufferAgents: computed,
+      bufferTotalCount: computed,
       unplacedAgents: computed,
       reviewableRows: computed,
       detailItem: computed,
@@ -1289,6 +1290,16 @@ export class AppViewState {
   /** All Agents currently parked in Buffer. */
   get bufferAgents(): AgentViewState[] {
     return this.agentsByParentId.get(BUFFER_ROOT_ID) || [];
+  }
+
+  /** Total count of unclassified items waiting in Buffer (suggestions, agents, notes, items). */
+  get bufferTotalCount(): number {
+    return (
+      this.suggestions.length +
+      this.bufferAgents.length +
+      this.bufferNotes.length +
+      this.bufferItems.length
+    );
   }
 
   /** Active unsettled, non-archived, non-subagent Agents waiting in the unplaced pool. */

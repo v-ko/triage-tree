@@ -24,6 +24,24 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
   const kanbanCount = state.kanbanLinkedTaskIds.size;
   const activeFormula = getPriorityFormula(state.priorityFormula);
   const thresholdActive = state.priorityMinScore > 0;
+  const bufferTotal = state.bufferTotalCount;
+  const bufferTooltip = (() => {
+    if (bufferTotal <= 0) return "";
+    const parts: string[] = [];
+    if (state.bufferNotes.length > 0) {
+      parts.push(`${state.bufferNotes.length} note${state.bufferNotes.length === 1 ? "" : "s"}`);
+    }
+    if (state.bufferItems.length > 0) {
+      parts.push(`${state.bufferItems.length} item${state.bufferItems.length === 1 ? "" : "s"}`);
+    }
+    if (state.bufferAgents.length > 0) {
+      parts.push(`${state.bufferAgents.length} agent${state.bufferAgents.length === 1 ? "" : "s"}`);
+    }
+    if (state.suggestions.length > 0) {
+      parts.push(`${state.suggestions.length} suggestion${state.suggestions.length === 1 ? "" : "s"}`);
+    }
+    return `Buffer is not clean: ${bufferTotal} unclassified ${bufferTotal === 1 ? "item" : "items"} (${parts.join(", ")}) may need triage before picking work — click to open Buffer`;
+  })();
 
   const selectEntry = (id: string, openDetail: boolean) => {
     treeActions.revealAndSelect(state, id, openDetail);
@@ -52,6 +70,18 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         >
           {thresholdActive ? `${entries.length}/${allEntries.length}` : entries.length}
         </span>
+        {bufferTotal > 0 && (
+          <button
+            type="button"
+            className="priority-buffer-dirty-btn"
+            title={bufferTooltip}
+            aria-label={bufferTooltip}
+            onClick={() => treeActions.toggleBufferCollapsed(state, false)}
+          >
+            <span className="priority-buffer-dirty-dot" aria-hidden="true" />
+            <span>Buffer {bufferTotal}</span>
+          </button>
+        )}
         <div className="spacer" />
         {skipCountTotal > 0 && (
           <button

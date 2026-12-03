@@ -435,6 +435,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             e.stopPropagation();
             if (e.shiftKey && state.rangeAnchorId) {
               gutterDeselectIdRef.current = null;
+              rangeSelectingRef.current = true;
               treeActions.selectRange(state, state.rangeAnchorId, item.id);
             } else if (e.ctrlKey || e.metaKey) {
               gutterDeselectIdRef.current = null;
@@ -448,6 +449,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               rangeSelectingRef.current = true;
               if (!alreadyOnlySelected) {
                 treeActions.selectSingle(state, item.id, false);
+              } else if (state.rangeAnchorId !== item.id) {
+                treeActions.setRangeAnchor(state, item.id);
               }
             }
           }}

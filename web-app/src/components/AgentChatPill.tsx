@@ -715,6 +715,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
       >
         {isOpenedInT3 && (
           <span className="agent-pill-t3-active-tag" title="Currently opened in T3 Code">
+            <span className="agent-pill-t3-live-dot" aria-hidden="true" />
             T3
           </span>
         )}

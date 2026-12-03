@@ -1867,6 +1867,11 @@ class TreeActions {
   }
 
   @action
+  setRangeAnchor(state: AppViewState, id: string | null): void {
+    state.rangeAnchorId = id;
+  }
+
+  @action
   selectRange(state: AppViewState, fromId: string, toId: string): void {
     const rows = state.visibleTreeRows;
     const i1 = rows.findIndex((r) => r.item.id === fromId);

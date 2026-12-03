@@ -151,7 +151,7 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         title="Toggle Buffer panel"
         onClick={() => treeActions.toggleBufferCollapsed(state)}
       >
-        Buffer ({state.suggestions.length + state.bufferAgents.length + state.bufferNotes.length + state.bufferItems.length})
+        Buffer ({state.bufferTotalCount})
       </button>
       <button
         className={`hdr-btn icon-btn ${settingsModalOpen ? "active" : ""}`}
