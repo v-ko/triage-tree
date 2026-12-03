@@ -8,7 +8,7 @@ import {
 } from "../src/model/itemRef.ts";
 
 test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
-  // Single issue nested under a project and folder formats inline for agent chat paste
+  // Single issue nested under a project and folder formats cleanly without TriageTree prefix
   assert.equal(
     formatItemChatRef({
       id: "wuoxagh0",
@@ -16,7 +16,7 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
       title: "Selected item copy to clipboard (for agent chat ref paste)",
       ancestors: ["Triage tree", "Features"],
     }),
-    "TriageTree issue `wuoxagh0`: **Selected item copy to clipboard (for agent chat ref paste)** (Triage tree › Features)"
+    "Issue id: wuoxagh0 — Selected item copy to clipboard (for agent chat ref paste) (Triage tree › Features)"
   );
 
   // Root project omits empty path; buffer & archived items include location/state tags; note includes path/URL
@@ -27,7 +27,7 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
       title: "Triage tree",
       ancestors: [],
     }),
-    "TriageTree project `proj1`: **Triage tree**"
+    "Project id: proj1 — Triage tree"
   );
   assert.equal(
     formatItemChatRef({
@@ -38,7 +38,7 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
       inBuffer: true,
       url: "https://example.com/design",
     }),
-    "TriageTree note `note1`: **Design doc** (Buffer) — https://example.com/design"
+    "Note id: note1 — Design doc (Buffer) — https://example.com/design"
   );
   assert.equal(
     formatItemChatRef({
@@ -48,16 +48,16 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
       ancestors: ["Triage tree"],
       archived: true,
     }),
-    "TriageTree issue `old1`: **Old task with newline** (Triage tree · archived)"
+    "Issue id: old1 — Old task with newline (Triage tree · archived)"
   );
 
-  // Multiple selected items render as a Markdown bullet list
+  // Multiple selected items are separated by blank lines with no bullet prefix
   assert.equal(
     formatItemsChatRef([
       { id: "a", kind: "issue", title: "First", ancestors: ["Proj"] },
       { id: "b", kind: "folder", title: "Second", ancestors: [] },
     ]),
-    "- TriageTree issue `a`: **First** (Proj)\n- TriageTree folder `b`: **Second**"
+    "Issue id: a — First (Proj)\n\nFolder id: b — Second"
   );
 
   // Selection resolution prioritizes open DetailPane, then Review Mode, then visual tree order

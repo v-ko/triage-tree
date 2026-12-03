@@ -25,8 +25,15 @@ function cleanSingleLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+const KIND_LABELS: Record<ItemRefKind, string> = {
+  project: "Project",
+  folder: "Folder",
+  issue: "Issue",
+  note: "Note",
+};
+
 /**
- * Format a single TriageTree node as a concise Markdown reference suitable
+ * Format a single TriageTree node as a concise reference suitable
  * for pasting directly into an agent chat prompt.
  */
 export function formatItemChatRef(item: ItemRefInput): string {
@@ -43,7 +50,7 @@ export function formatItemChatRef(item: ItemRefInput): string {
     locParts.push("archived");
   }
 
-  let ref = `TriageTree ${item.kind} \`${item.id}\`: **${title}**`;
+  let ref = `${KIND_LABELS[item.kind]} id: ${item.id} — ${title}`;
   if (locParts.length > 0) {
     ref += ` (${locParts.join(" · ")})`;
   }
@@ -52,7 +59,7 @@ export function formatItemChatRef(item: ItemRefInput): string {
     const filePath = item.filePath?.trim() || "";
     const url = item.url?.trim() || "";
     if (filePath && filePath !== title) {
-      ref += ` — \`${filePath}\``;
+      ref += ` — ${filePath}`;
     } else if (url && url !== title) {
       ref += ` — ${url}`;
     }
@@ -63,12 +70,11 @@ export function formatItemChatRef(item: ItemRefInput): string {
 
 /**
  * Format one or more TriageTree nodes for clipboard copy.
- * Single items stay inline-friendly; multiple items become a Markdown bullet list.
+ * Multiple items are separated by blank lines with no bullet prefix.
  */
 export function formatItemsChatRef(items: ItemRefInput[]): string {
   if (items.length === 0) return "";
-  if (items.length === 1) return formatItemChatRef(items[0]);
-  return items.map((item) => `- ${formatItemChatRef(item)}`).join("\n");
+  return items.map((item) => formatItemChatRef(item)).join("\n\n");
 }
 
 /**
