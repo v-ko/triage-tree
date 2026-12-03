@@ -944,11 +944,14 @@
 .tomato-stepper {
   position: absolute;
   inset: 0;
-  display: none;
+  display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 3px;
   gap: 1px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.08s ease;
 }
 .row-tomatoes-col:not(.disabled):hover .tomato-display,
 .row-tomatoes-col:not(.disabled):focus-within .tomato-display {
@@ -957,7 +960,12 @@
 }
 .row-tomatoes-col:not(.disabled):hover .tomato-stepper,
 .row-tomatoes-col:not(.disabled):focus-within .tomato-stepper {
-  display: flex;
+  opacity: 1;
+  pointer-events: auto;
+}
+.row-tomatoes-col:not(.disabled):focus-visible {
+  outline: 1.5px solid #d94848;
+  outline-offset: -1.5px;
 }
 .tomato-step-btn {
   width: 19px;
@@ -1361,7 +1369,7 @@
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.75); }
 }
-.row:has(.agent-pill.is-opened-in-t3):not(.selected):not(.review-current) {
+.row:has(.agent-pill.is-opened-in-t3):not(.selected):not(.review-current):not(.drop-before):not(.drop-after):not(.drop-into) {
   background: linear-gradient(90deg, rgba(37, 99, 235, 0.08) 0%, rgba(37, 99, 235, 0.02) 48%, transparent 100%);
   box-shadow: inset 3px 0 0 #2563eb;
 }
@@ -1373,6 +1381,12 @@
 .agent-pill.state-error.is-opened-in-t3,
 .agent-pill.state-settled.is-opened-in-t3,
 .agent-pill.state-frozen.is-opened-in-t3,
+.agent-pill.state-frozen.is-opened-in-t3:focus-within,
+.agent-pill.state-frozen.is-opened-in-t3:has(.menu-open),
+.row:hover .agent-pill.state-frozen.is-opened-in-t3,
+.row.selected .agent-pill.state-frozen.is-opened-in-t3,
+.row.review-current .agent-pill.state-frozen.is-opened-in-t3,
+.buffer-card:hover .agent-pill.state-frozen.is-opened-in-t3,
 .agent-pill.is-archived.is-opened-in-t3 {
   position: relative;
   z-index: 4;
@@ -1386,7 +1400,9 @@
     0 0 0 5px #2563eb,
     0 4px 18px 2px rgba(37, 99, 235, 0.5);
 }
-.agent-pill.is-opened-in-t3:hover {
+.agent-pill.is-opened-in-t3:hover,
+.agent-pill.state-frozen.is-opened-in-t3:hover,
+.row:hover .agent-pill.state-frozen.is-opened-in-t3:hover {
   background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
   border-color: #1e40af;
   color: #ffffff;
@@ -1395,7 +1411,10 @@
     0 0 0 5.5px #1d4ed8,
     0 5px 20px 3px rgba(37, 99, 235, 0.58);
 }
-.agent-pill.is-opened-in-t3 .agent-pill-avatar {
+.agent-pill.is-opened-in-t3 .agent-pill-avatar,
+.row:hover .agent-pill.state-frozen.is-opened-in-t3 .agent-pill-avatar,
+.row.selected .agent-pill.state-frozen.is-opened-in-t3 .agent-pill-avatar,
+.row.review-current .agent-pill.state-frozen.is-opened-in-t3 .agent-pill-avatar {
   border-color: #ffffff;
   box-shadow:
     0 0 0 2.5px #2563eb,

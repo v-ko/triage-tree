@@ -760,6 +760,13 @@ class TreeActions {
   }
 
   @action
+  stepTomatoes(state: AppViewState, id: string, delta: number): void {
+    const existing = triage.storage.store.getNode(id);
+    const current = existing instanceof TaskItem ? existing.tomatoes : 0;
+    this.setTomatoes(state, id, current + delta);
+  }
+
+  @action
   setImportanceSelected(state: AppViewState, value: number): void {
     const clamped = clampImportance(value);
     const store = triage.storage.store;
@@ -780,6 +787,7 @@ class TreeActions {
         r.item.nodeKind === "issue" &&
         (r.item.isReady ||
           r.item.isReviewNeeded ||
+          r.item.isTestingNeeded ||
           state.isNodeInProgress(r.item) ||
           r.item.isPeriodicSelf) &&
         !r.item.isDone &&

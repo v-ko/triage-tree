@@ -53,6 +53,16 @@ def _clean_str_metadata(raw: dict[str, Any] | None) -> dict[str, str]:
     return {str(k): str(v) for k, v in raw.items() if v is not None}
 
 
+def _clamp_tomatoes(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    try:
+        n = int(round(float(value)))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(999, n))
+
+
 def _clean_period_history(raw: Any) -> list[dict[str, str]]:
     if not isinstance(raw, list):
         return []
@@ -481,6 +491,7 @@ class StorageService:
         notes: str = "",
         status: str = "",
         importance: float = 0.0,
+        tomatoes: int = 0,
         frozen: bool = False,
         frozen_until: str | None = None,
         frozen_since: str | None = None,
@@ -506,6 +517,7 @@ class StorageService:
             "description": description or notes,
             "status": status,
             "importance": float(importance),
+            "tomatoes": _clamp_tomatoes(tomatoes),
             "frozen": bool(frozen),
             "frozen_until": frozen_until,
             "frozen_since": frozen_since,
@@ -916,6 +928,7 @@ class StorageService:
                         "description": str(spec.get("description") or spec.get("notes") or ""),
                         "status": str(spec.get("status") or ""),
                         "importance": float(spec.get("importance") or 0.0),
+                        "tomatoes": _clamp_tomatoes(spec.get("tomatoes")),
                         "frozen": bool(spec.get("frozen", False)),
                         "frozen_until": spec.get("frozen_until"),
                         "frozen_since": spec.get("frozen_since"),
@@ -1064,6 +1077,7 @@ class StorageService:
                         "description": description,
                         "status": str(spec.get("status") or ""),
                         "importance": float(spec.get("importance") or 0.0),
+                        "tomatoes": _clamp_tomatoes(spec.get("tomatoes")),
                         "frozen": bool(spec.get("frozen", False)),
                         "frozen_until": spec.get("frozen_until"),
                         "private": existing.private,
@@ -1193,6 +1207,8 @@ class StorageService:
                             updates[field_name] = spec[field_name]
                     if "importance" in spec and spec["importance"] is not None:
                         updates["importance"] = float(spec["importance"])
+                    if "tomatoes" in spec and spec["tomatoes"] is not None:
+                        updates["tomatoes"] = _clamp_tomatoes(spec["tomatoes"])
                     if "frozen" in spec and spec["frozen"] is not None:
                         updates["frozen"] = bool(spec["frozen"])
                     if "private" in spec and spec["private"] is not None:
@@ -1876,12 +1892,16 @@ class StorageService:
                     raw_meta.pop("assignee-pending", None)
                     human_assignee = raw.get("human_assignee") or ("user:me" if raw_assignee.lower() == "user:me" else None)
 
+                    raw_tomatoes = raw.get("tomatoes") if "tomatoes" in raw else raw_meta.pop("tomatoes", 0)
+                    tomatoes = _clamp_tomatoes(raw_tomatoes)
+
                     t_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": str(raw.get("title", "")),
                         "description": desc,
                         "status": status,
                         "importance": importance,
+                        "tomatoes": tomatoes,
                         "frozen": frozen,
                         "frozen_until": frozen_until,
                         "frozen_since": frozen_since,

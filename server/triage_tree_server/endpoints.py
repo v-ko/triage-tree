@@ -97,6 +97,7 @@ class CreateItemRequest(BaseModel):
     parent_id: str | None = None
     status: str = ""
     importance: float = 0.0
+    tomatoes: int = 0
     frozen: bool = False
     frozen_until: str | None = None
     period: str | None = None
@@ -264,7 +265,12 @@ def _format_assignment_prompt(storage: StorageService, item: TaskItem | Folder) 
     if item.description.strip():
         lines.extend(["", "Description:", item.description.strip()])
     if isinstance(item, TaskItem):
-        lines.extend(["", "Please commit your changes at the end of the implementation."])
+        if item.status == "review-needed":
+            lines.extend(["", "Please review the completed work for this issue and report any findings."])
+        elif item.status == "testing-needed":
+            lines.extend(["", "Please test and verify the implementation for this issue and report any problems."])
+        elif item.status not in ("done", "rejected"):
+            lines.extend(["", "Please commit your changes at the end of the implementation."])
     return "\n".join(lines)
 
 
@@ -383,6 +389,7 @@ def build_router(
                 description=req.description or req.notes,
                 status=req.status,
                 importance=req.importance,
+                tomatoes=req.tomatoes,
                 frozen=req.frozen,
                 frozen_until=req.frozen_until,
                 period=req.period,

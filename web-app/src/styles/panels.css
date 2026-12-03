@@ -96,6 +96,13 @@
   font-size: 11px;
   padding: 2px 6px;
 }
+.priority-pane .buffer-header {
+  height: auto;
+  min-height: 40px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 6px 12px;
+}
 .priority-buffer-dirty-btn {
   display: inline-flex;
   align-items: center;

@@ -205,10 +205,24 @@ export const TomatoesCell: React.FC<{
   return (
     <div
       className={`row-tomatoes-col ${tomatoes > 0 ? "has-value" : ""}`}
+      tabIndex={0}
+      role="group"
+      aria-label={`Tomatoes logged: ${tomatoes}`}
       title={tooltip}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight" || e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          e.stopPropagation();
+          treeActions.stepTomatoes(state, itemId, 1);
+        } else if (e.key === "ArrowLeft" || e.key === "-") {
+          e.preventDefault();
+          e.stopPropagation();
+          treeActions.stepTomatoes(state, itemId, -1);
+        }
+      }}
     >
       <div className="tomato-display" aria-hidden="true">
         {tomatoes > 0 &&
@@ -245,7 +259,7 @@ export const TomatoesCell: React.FC<{
           title="Remove one tomato (−30m)"
           onClick={(e) => {
             e.stopPropagation();
-            treeActions.setTomatoes(state, itemId, Math.max(0, tomatoes - 1));
+            treeActions.stepTomatoes(state, itemId, -1);
           }}
         >
           ‹
@@ -254,11 +268,12 @@ export const TomatoesCell: React.FC<{
         <button
           type="button"
           className="tomato-step-btn"
+          disabled={tomatoes >= 999}
           aria-label="Increase tomatoes"
           title="Add one tomato (+30m)"
           onClick={(e) => {
             e.stopPropagation();
-            treeActions.setTomatoes(state, itemId, tomatoes + 1);
+            treeActions.stepTomatoes(state, itemId, 1);
           }}
         >
           ›
