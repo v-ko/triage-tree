@@ -564,10 +564,7 @@ class NoteActions {
   }
 
   /**
-   * Pull all unplaced active T3 Agents into TriageTree:
-   * - If an agent's `t3_project_id` matches a non-archived Project bound to that workspace,
-   *   park it directly in that Project's lobby!
-   * - Otherwise park it in Buffer.
+   * Pull all unplaced active T3 Agents into the Buffer.
    */
   @action
   pullUnplacedAgents(state: AppViewState): number {
@@ -575,41 +572,20 @@ class NoteActions {
     if (unplaced.length === 0) return 0;
 
     const store = triage.storage.store;
-    const folderByT3Id = new Map<string, string>();
-    for (const folder of state.foldersById.values()) {
-      if (folder.isProject && folder.t3ProjectId && !state.isEffectivelyArchived(folder.id)) {
-        if (!folderByT3Id.has(folder.t3ProjectId)) {
-          folderByT3Id.set(folder.t3ProjectId, folder.id);
-        }
-      }
-    }
-
-    const nextRankByParent = new Map<string, number>();
-    const allocRank = (parentId: string): number => {
-      const prev = nextRankByParent.get(parentId);
-      if (prev !== undefined) {
-        nextRankByParent.set(parentId, prev + 1);
-        return prev + 1;
-      }
-      const existing = store.agentsOf(parentId);
-      const rank = existing.length > 0 ? existing[existing.length - 1].rank + 1 : 1;
-      nextRankByParent.set(parentId, rank);
-      return rank;
-    };
+    const existing = store.agentsOf(BUFFER_ROOT_ID);
+    let nextRank = existing.length > 0 ? existing[existing.length - 1].rank + 1 : 1;
 
     const changes: Change[] = [];
     for (const agView of unplaced) {
       const ag = store.getAgent(agView.id);
       if (!ag) continue;
-      const dest =
-        (agView.t3ProjectId ? folderByT3Id.get(agView.t3ProjectId) : undefined) ??
-        BUFFER_ROOT_ID;
       const updated = ag.copy();
       updated.replace({
-        parent_id: dest,
+        parent_id: BUFFER_ROOT_ID,
         pending_dispatch: false,
-        rank: allocRank(dest),
+        rank: nextRank,
       });
+      nextRank += 1;
       changes.push(ag.changeFrom(updated));
     }
 

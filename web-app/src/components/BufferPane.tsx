@@ -223,7 +223,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
             !state.t3Connected
               ? "Not connected to local T3 Code server"
               : unplacedAgents.length > 0
-                ? `Pull ${unplacedAgents.length} unsettled T3 agent${unplacedAgents.length === 1 ? "" : "s"} into matching Folder lobbies or Buffer`
+                ? `Pull ${unplacedAgents.length} unsettled T3 agent${unplacedAgents.length === 1 ? "" : "s"} into Buffer`
                 : "All unsettled T3 agents are already placed in the tree or buffer"
           }
           onClick={() => noteActions.pullUnplacedAgents(state)}
