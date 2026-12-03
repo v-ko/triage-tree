@@ -19,6 +19,7 @@ import {
   TREE_ROOT_ID,
 } from "../model/TaskItem";
 import { TreeNode } from "../model/TreeNode";
+import type { LocalDocOpenMode } from "../services/DocsService";
 import type { T3StateAction } from "../services/T3Service";
 
 export type T3TargetState =
@@ -658,6 +659,58 @@ class NoteActions {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.setStatusBanner(state, { kind: "error", message: `Fork failed: ${msg}` }, 6000);
+    }
+  }
+
+  async openLocalDoc(
+    state: AppViewState,
+    uri: string,
+    mode: LocalDocOpenMode = "gr"
+  ): Promise<void> {
+    try {
+      const res = await triage.docs.openLocalDoc(uri, mode);
+      if (mode === "gr" && res.opened_via === "vscode-fallback") {
+        const why = res.fallback_reason ? ` (${res.fallback_reason})` : "";
+        this.setStatusBanner(
+          state,
+          { kind: "info", message: `Opened in VS Code${why}` },
+          4000
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setStatusBanner(
+        state,
+        { kind: "error", message: `Could not open document: ${msg}` },
+        6000
+      );
+    }
+  }
+
+  async pickAndAttachLocalDoc(
+    state: AppViewState,
+    parentId: string
+  ): Promise<Note | null> {
+    try {
+      const res = await triage.docs.pickLocalFile();
+      if (res.cancelled || !res.uri) return null;
+      if (parentId !== TREE_ROOT_ID && !triage.storage.store.getNode(parentId)) {
+        this.setStatusBanner(
+          state,
+          { kind: "info", message: "Target item was deleted — attachment skipped." },
+          4000
+        );
+        return null;
+      }
+      return this.addNote(state, parentId, res.uri, "");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setStatusBanner(
+        state,
+        { kind: "error", message: `File picker failed: ${msg}` },
+        6000
+      );
+      return null;
     }
   }
 

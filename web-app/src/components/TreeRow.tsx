@@ -4,6 +4,7 @@ import { AgentViewState, AppViewState, VisibleTreeRow } from "../AppViewState";
 import { DropPosition, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
+import { extractDroppedResourceUris } from "../model/Note";
 import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
@@ -250,7 +251,24 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         }}
         onDragOver={(e) => {
           const drag = dragRef.current;
-          if (!drag) return;
+          if (!drag) {
+            const types = Array.from(e.dataTransfer.types || []);
+            if (
+              types.includes("text/uri-list") ||
+              types.includes("text/plain") ||
+              types.includes("Files")
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = "copy";
+              setDropState((prev) =>
+                prev && prev.id === item.id && prev.position === "into" && !prev.fork
+                  ? prev
+                  : { id: item.id, position: "into" }
+              );
+            }
+            return;
+          }
           if (drag.source === "agent" && drag.sourceParentId === item.id) return;
           if (drag.source === "human" && (drag.ids.includes(item.id) || isFolder)) return;
           if (drag.source === "tree") {
@@ -294,11 +312,40 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               : { id: item.id, position: pos, fork: wantsFork }
           );
         }}
+        onDragLeave={(e) => {
+          if (
+            !dragRef.current &&
+            dropState?.id === item.id &&
+            !e.currentTarget.contains(e.relatedTarget as Node | null)
+          ) {
+            setDropState(null);
+          }
+        }}
         onDrop={(e) => {
           e.preventDefault();
           e.stopPropagation();
           const drag = dragRef.current;
           const isFork = Boolean(e.ctrlKey || e.metaKey);
+          if (!drag) {
+            const uris = extractDroppedResourceUris(e.dataTransfer);
+            if (uris.length > 0) {
+              for (const uri of uris) {
+                noteActions.addNote(state, item.id, uri, "");
+              }
+            } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              noteActions.setStatusBanner(
+                state,
+                {
+                  kind: "info",
+                  message:
+                    "Browser drops hide local file paths — use Browse… in Details or drag from VS Code.",
+                },
+                5000
+              );
+            }
+            setDropState(null);
+            return;
+          }
           if (drag && dropState && dropState.id === item.id) {
             if (drag.source === "agent") {
               for (const agId of drag.ids) {

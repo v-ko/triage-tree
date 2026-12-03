@@ -2,6 +2,7 @@ import { Entity, EntityData, entityType } from "sivkit/model/Entity";
 import { Change } from "sivkit/model/Change";
 import { DeltaData } from "sivkit/model/Delta";
 import { createId } from "sivkit/util/base";
+import { fileBasenameFromUri } from "./Note";
 import { BUFFER_ROOT_ID, TREE_ROOT_ID } from "./TaskItem";
 
 export const SUGGESTIONS_ROOT_ID = "__suggestions_root__";
@@ -85,7 +86,9 @@ function extractTitleFromPayload(fwd: Record<string, unknown>): string {
   const content = fwd.content as Record<string, unknown> | undefined;
   if (content && typeof content === "object") {
     if (typeof content.text === "string" && content.text.trim()) return content.text.trim();
-    if (typeof content.url === "string" && content.url.trim()) return content.url.trim();
+    if (typeof content.url === "string" && content.url.trim()) {
+      return fileBasenameFromUri(content.url) || content.url.trim();
+    }
   }
   if (typeof fwd.uri === "string" && fwd.uri.trim()) return fwd.uri.trim();
   return "Untitled";

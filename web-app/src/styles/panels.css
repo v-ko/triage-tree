@@ -1339,6 +1339,24 @@
 }
 .detail-meta-key { color: var(--text-muted); min-width: 84px; }
 .detail-meta-val { flex: 1; color: var(--text); word-break: break-all; }
+.detail-attach-link {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+}
+.detail-attach-link:hover {
+  color: #1f5ca8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .detail-meta-del {
   border: none;
   background: transparent;

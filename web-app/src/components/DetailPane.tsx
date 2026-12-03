@@ -80,6 +80,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [metaVal, setMetaVal] = useState("");
   const [attachUri, setAttachUri] = useState("");
   const [attachTitle, setAttachTitle] = useState("");
+  const [pickingFile, setPickingFile] = useState(false);
   const [blockerQuery, setBlockerQuery] = useState("");
 
   const paneRef = useRef<HTMLElement | null>(null);
@@ -242,6 +243,16 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     noteActions.addNote(state, item.id, uri, attachTitle.trim());
     setAttachUri("");
     setAttachTitle("");
+  };
+
+  const browseAttachment = async () => {
+    if (pickingFile) return;
+    setPickingFile(true);
+    try {
+      await noteActions.pickAndAttachLocalDoc(state, item.id);
+    } finally {
+      setPickingFile(false);
+    }
   };
 
   const attachedNotes = state.attachmentNotesByParentId.get(item.id) || [];
@@ -732,28 +743,49 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           <span className="detail-label">Attachments ({attachedNotes.length})</span>
           {attachedNotes.length > 0 && (
             <div className="detail-meta-list">
-              {attachedNotes.map((n) => (
-                <div key={n.id} className="detail-meta-row">
-                  <span className="detail-meta-val" title={n.url || n.text}>
-                    {n.text || n.url}
-                  </span>
-                  <button
-                    type="button"
-                    className="detail-meta-del"
-                    title="Detach"
-                    onClick={() => noteActions.deleteNote(state, n.id)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
+              {attachedNotes.map((n) => {
+                const label = n.text || n.fileBasename || n.url;
+                const tooltip = n.filePath ? `${label}\n${n.filePath}` : n.url || n.text;
+                const isLocalFile = Boolean(n.filePath);
+                return (
+                  <div key={n.id} className="detail-meta-row">
+                    {n.localFileKind === "review" && (
+                      <span className="note-doc-badge is-gr" title="Guided Review">
+                        GR
+                      </span>
+                    )}
+                    {isLocalFile ? (
+                      <button
+                        type="button"
+                        className="detail-attach-link"
+                        title={`${tooltip}\nClick to open in VS Code (Guided Review)`}
+                        onClick={() => void noteActions.openLocalDoc(state, n.url, "gr")}
+                      >
+                        {label}
+                      </button>
+                    ) : (
+                      <span className="detail-meta-val" title={tooltip}>
+                        {label}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="detail-meta-del"
+                      title="Detach"
+                      onClick={() => noteActions.deleteNote(state, n.id)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
           <div className="detail-meta-add">
             <input
               type="text"
               value={attachUri}
-              placeholder="https://… or URI"
+              placeholder="https://…, file://…, or /path/to/doc.md"
               onChange={(e) => setAttachUri(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -776,6 +808,15 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             />
             <button className="detail-chip" type="button" onClick={addAttachment}>
               + Attach
+            </button>
+            <button
+              className="detail-chip"
+              type="button"
+              disabled={pickingFile}
+              title="Pick a local plan or Guided Review document"
+              onClick={() => void browseAttachment()}
+            >
+              {pickingFile ? "Picking…" : "Browse…"}
             </button>
           </div>
         </div>

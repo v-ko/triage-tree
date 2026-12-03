@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 _BAD_PERCENT_RE = re.compile(r"%(?![0-9a-fA-F]{2})")
+_FILE_URI_RE = re.compile(r"^file://([^/?#]*)(/[^?#]*)(?:[?#].*)?$", re.IGNORECASE)
 _CANONICAL_RE = re.compile(
     r"^t3-thread://v2/(?P<env>[^/?#]+)/(?P<tid>[^/?#]+)/?$", re.IGNORECASE
 )
@@ -40,7 +41,10 @@ _DESKTOP_T3_RE = re.compile(
 def _safe_unquote(segment: str) -> str | None:
     if _BAD_PERCENT_RE.search(segment):
         return None
-    return unquote(segment)
+    try:
+        return unquote(segment, errors="strict")
+    except UnicodeDecodeError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -116,15 +120,49 @@ def parse_t3_thread_uri(uri: str) -> T3ThreadRef | None:
     return None
 
 
+def parse_file_uri(uri: str) -> str | None:
+    """Parse a local file:// URI or POSIX absolute path into a decoded absolute path, or None."""
+    raw = (uri or "").strip()
+    if not raw or "\x00" in raw:
+        return None
+
+    match = _FILE_URI_RE.match(raw)
+    if match:
+        host, raw_path = match.group(1), match.group(2)
+        if host and host.lower() != "localhost":
+            return None
+        decoded = _safe_unquote(raw_path)
+        if not decoded or "\x00" in decoded or not decoded.startswith("/"):
+            return None
+        return decoded
+
+    # Accept raw POSIX absolute paths (reject protocol-relative URLs like //example.com/foo)
+    if raw.startswith("/") and not raw.startswith("//"):
+        return raw
+
+    return None
+
+
+def to_canonical_file_uri(abs_path: str) -> str:
+    """Encode an absolute POSIX path into a canonical file:///... URI (RFC 3986 unreserved + '/')."""
+    if not abs_path or "\x00" in abs_path or not abs_path.startswith("/"):
+        raise ValueError("Canonical file URI requires an absolute POSIX path without NUL bytes")
+    encoded = quote(abs_path, safe="/-._~")
+    return f"file://{encoded}"
+
+
 def normalize_resource_uri(
     uri: str, *, local_environment_id: str | None = None
 ) -> str:
-    """Normalize supported T3 thread URIs to canonical form; pass other URIs through."""
+    """Normalize supported T3 thread URIs and local file paths/URIs to canonical form."""
     raw = (uri or "").strip()
     if not raw:
         raise ValueError("Resource URI must be a non-empty string")
     ref = parse_t3_thread_uri(raw)
-    if ref is None:
-        return raw
-    env_id = ref.environment_id or local_environment_id or read_local_t3_environment_id()
-    return T3ThreadRef(thread_id=ref.thread_id, environment_id=env_id).canonical_uri
+    if ref is not None:
+        env_id = ref.environment_id or local_environment_id or read_local_t3_environment_id()
+        return T3ThreadRef(thread_id=ref.thread_id, environment_id=env_id).canonical_uri
+    local_path = parse_file_uri(raw)
+    if local_path is not None:
+        return to_canonical_file_uri(local_path)
+    return raw

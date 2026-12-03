@@ -118,15 +118,16 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "triage_attach_note",
         "description": (
-            "Create a Pamet-compatible Note (text note and/or URI such as a T3 thread "
-            "`t3-thread://v2/<env>/<id>`) under a TaskItem, tree root, or buffer root."
+            "Create a Pamet-compatible Note (text note and/or URI such as a local plan/review "
+            "Markdown file `/abs/path/to/doc.md` / `file:///...` or a T3 thread "
+            "`t3-thread://v2/<env>/<id>`) under a TaskItem, Folder, tree root, or buffer root."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "parent_id": {"type": "string", "description": "Target TaskItem id (defaults to tree root)."},
-                "text": {"type": "string", "description": "Note text or display title."},
-                "url": {"type": "string", "description": "Optional resource URL / URI (e.g. T3 thread URI)."},
+                "parent_id": {"type": "string", "description": "Target TaskItem or Folder id (defaults to tree root)."},
+                "text": {"type": "string", "description": "Optional note text or display title (defaults to filename for local docs)."},
+                "url": {"type": "string", "description": "Optional resource URL / URI or local file path (e.g. /sync/projects/.../plan.md, file:///..., https://..., or T3 thread URI)."},
                 "uri": {"type": "string", "description": "Alias for url."},
                 "title": {"type": "string", "description": "Alias for text."},
                 "metadata": {"type": "object"},

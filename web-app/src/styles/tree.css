@@ -1913,6 +1913,28 @@ button.agent-pill-state:disabled {
 .note-row.is-chat-open .note-row-icon {
   color: #2f6db8;
 }
+.note-row.is-md-doc .note-row-icon {
+  color: #4f6f98;
+}
+.note-row.is-gr-doc .note-row-icon {
+  color: #6b52a3;
+}
+.note-doc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+.note-doc-badge.is-gr {
+  background: #efeafc;
+  color: #5b4394;
+  border: 1px solid #d9cdf6;
+}
 .note-row-icon svg {
   width: 13px;
   height: 13px;

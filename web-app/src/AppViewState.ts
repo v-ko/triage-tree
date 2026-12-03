@@ -18,8 +18,12 @@ import {
   parseLinkedTaskId,
 } from "./model/Kanban";
 import {
+  classifyLocalFileUri,
+  fileBasenameFromUri,
+  type LocalFileKind,
   Note,
   NoteData,
+  parseFileUri,
   parseT3ThreadUri,
   splitNoteTitleAndBody,
   T3ThreadRef,
@@ -459,7 +463,7 @@ export class NoteViewState extends ProjectedViewState {
     return typeof u === "string" ? u : "";
   }
   get title(): string {
-    return splitNoteTitleAndBody(this.text).title || this.url || "";
+    return splitNoteTitleAndBody(this.text).title || this.fileBasename || this.url || "";
   }
   get description(): string {
     return splitNoteTitleAndBody(this.text).body;
@@ -498,6 +502,15 @@ export class NoteViewState extends ProjectedViewState {
   }
   get t3Ref(): T3ThreadRef | null {
     return this.url ? parseT3ThreadUri(this.url) : null;
+  }
+  get filePath(): string | null {
+    return this.url ? parseFileUri(this.url) : null;
+  }
+  get localFileKind(): LocalFileKind | null {
+    return this.url ? classifyLocalFileUri(this.url) : null;
+  }
+  get fileBasename(): string {
+    return this.url ? fileBasenameFromUri(this.url) : "";
   }
 
   // Uniform TreeNodeViewState defaults for issue-only attributes

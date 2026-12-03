@@ -10,13 +10,15 @@ import shutil
 import subprocess
 import sys
 from contextlib import suppress
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sivkit.libs.model import dump_to_dict
 
+from triage_tree_server.file_picker import pick_local_file
 from triage_tree_server.mcp_server import handle_rpc
 from triage_tree_server.model import (
     BUFFER_ROOT_ID,
@@ -34,11 +36,14 @@ from triage_tree_server.t3_uri import (
     T3ThreadRef,
     parse_t3_thread_uri,
     read_local_t3_environment_id,
+    to_canonical_file_uri,
 )
+from triage_tree_server.vscode_bridge import default_picker_dir, open_local_doc
 
 log = logging.getLogger(__name__)
 _LOCAL_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\]|testserver)(?::\d+)?$", re.IGNORECASE)
 _LOCAL_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$", re.IGNORECASE)
+_LOOPBACK_CLIENT_HOSTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient"}
 
 
 def _is_allowed_local_headers(headers: Any) -> bool:
@@ -52,6 +57,12 @@ def _is_allowed_local_headers(headers: Any) -> bool:
 
 
 def _require_local_http(request: Request) -> None:
+    client_host = request.client.host if request.client is not None else None
+    if client_host is not None and client_host.lower() not in _LOOPBACK_CLIENT_HOSTS:
+        raise HTTPException(
+            status_code=403,
+            detail="Only loopback clients are allowed.",
+        )
     if not _is_allowed_local_headers(request.headers):
         raise HTTPException(
             status_code=403,
@@ -204,6 +215,15 @@ class T3OpenThreadRequest(BaseModel):
     environment_id: str | None = None
 
 
+class OpenLocalDocRequest(BaseModel):
+    uri: str
+    mode: Literal["gr", "vscode"] = "gr"
+
+
+class PickLocalDocRequest(BaseModel):
+    start_dir: str | None = None
+
+
 def _open_t3_desktop_link(deep_link: str) -> str:
     """Switch the running T3 Code desktop app to `deep_link` via CLI/scheme handler."""
     candidates: list[str] = ["t3code"]
@@ -247,6 +267,7 @@ def build_router(
     t3_bridge: T3BridgeService | None = None,
 ) -> APIRouter:
     router = APIRouter()
+    picker_lock = asyncio.Lock()
 
     @router.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -813,6 +834,61 @@ def build_router(
         except Exception as err:
             raise HTTPException(status_code=500, detail=str(err))
         return {"ok": True, "url": deep_link, "launcher": launcher}
+
+    # --- Local plan & Guided Review document endpoints -------------------
+
+    @router.post("/api/docs/open", dependencies=[Depends(_require_local_http)])
+    async def docs_open(req: OpenLocalDocRequest) -> dict[str, Any]:
+        try:
+            return await open_local_doc(req.uri, mode=req.mode)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except FileNotFoundError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except RuntimeError as err:
+            raise HTTPException(status_code=500, detail=str(err))
+
+    @router.post("/api/docs/pick", dependencies=[Depends(_require_local_http)])
+    async def docs_pick(
+        request: Request, req: PickLocalDocRequest | None = None
+    ) -> dict[str, Any]:
+        if picker_lock.locked():
+            raise HTTPException(status_code=409, detail="A file picker dialog is already open")
+        start_dir = default_picker_dir()
+        if req is not None and req.start_dir:
+            cand = Path(req.start_dir).expanduser()
+            if cand.is_dir():
+                start_dir = cand
+        async with picker_lock:
+            pick_task = asyncio.create_task(pick_local_file(start_dir=start_dir))
+
+            async def _watch_disconnect() -> None:
+                while not pick_task.done():
+                    if await request.is_disconnected():
+                        pick_task.cancel()
+                        return
+                    await asyncio.sleep(0.25)
+
+            watcher_task = asyncio.create_task(_watch_disconnect())
+            try:
+                chosen = await pick_task
+            except asyncio.CancelledError:
+                return {"cancelled": True, "path": None, "uri": None}
+            except TimeoutError as err:
+                raise HTTPException(status_code=504, detail=str(err))
+            except Exception as err:  # noqa: BLE001
+                raise HTTPException(status_code=500, detail=str(err))
+            finally:
+                watcher_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await watcher_task
+        if not chosen:
+            return {"cancelled": True, "path": None, "uri": None}
+        return {
+            "cancelled": False,
+            "path": chosen,
+            "uri": to_canonical_file_uri(chosen),
+        }
 
     @router.websocket("/ws/t3/chat/{thread_id}")
     async def t3_chat_ws(websocket: WebSocket, thread_id: str) -> None:

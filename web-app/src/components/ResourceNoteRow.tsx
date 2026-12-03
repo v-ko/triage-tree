@@ -4,7 +4,7 @@ import { AppViewState, NoteViewState } from "../AppViewState";
 import { noteActions, type T3TargetState } from "../actions/notes";
 import { isLocalT3Ref, t3ThreadWebUrl } from "../model/Note";
 import type { DragPayload } from "./TreePane";
-import { ExternalLinkIcon, LinkNoteIcon } from "./Icons";
+import { DocNoteIcon, ExternalLinkIcon, LinkNoteIcon, ReviewDocIcon } from "./Icons";
 import { AgentChatPill } from "./AgentChatPill";
 
 interface ResourceNoteRowProps {
@@ -18,6 +18,8 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
   ({ state, note, depth, dragRef }) => {
     const [busy, setBusy] = useState(false);
     const t3Ref = note.t3Ref;
+    const filePath = note.filePath;
+    const localFileKind = note.localFileKind;
     const isLocalT3 = isLocalT3Ref(t3Ref, state.t3EnvironmentId);
     const live = t3Ref && isLocalT3 ? state.agentsById.get(t3Ref.threadId) ?? null : null;
     const isActiveChat = Boolean(
@@ -27,7 +29,9 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
       (live?.rawName && live.rawName !== "New thread" ? live.rawName : "") ||
       note.text ||
       live?.name ||
-      (t3Ref ? `T3 ${t3Ref.threadId.slice(0, 8)}` : note.url || "Note");
+      (t3Ref
+        ? `T3 ${t3Ref.threadId.slice(0, 8)}`
+        : note.fileBasename || note.url || "Note");
     const webUrl = note.url ? t3ThreadWebUrl(note.url, state.t3EnvironmentId) : null;
     const displayState = live?.displayState ?? "regular";
 
@@ -52,10 +56,29 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
         void noteActions.openThread(state, t3Ref, webUrl);
         return;
       }
+      if (filePath) {
+        void noteActions.openLocalDoc(state, note.url, "gr");
+        return;
+      }
       if (/^https?:\/\//i.test(note.url)) {
         window.open(note.url, "_blank", "noopener,noreferrer");
       }
     };
+
+    const noteIcon =
+      localFileKind === "review" ? (
+        <ReviewDocIcon />
+      ) : localFileKind === "doc" ? (
+        <DocNoteIcon />
+      ) : (
+        <LinkNoteIcon />
+      );
+
+    const rowTooltip = filePath
+      ? `${displayTitle}\n${filePath}\nClick to open in VS Code (Guided Review)`
+      : note.url
+        ? `${displayTitle}\n${note.url}`
+        : displayTitle;
 
     return (
       <div
@@ -63,6 +86,8 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
         className={[
           "note-row",
           t3Ref ? "is-t3" : "",
+          localFileKind === "review" ? "is-gr-doc" : "",
+          localFileKind === "doc" ? "is-md-doc" : "",
           isActiveChat ? "is-chat-open" : "",
           displayState === "settled" ? "is-settled" : "",
           displayState === "done" ? "is-unread" : "",
@@ -131,14 +156,20 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
             />
           ) : (
             <>
-              <span className="note-row-icon" title={note.url || "Note"}>
-                <LinkNoteIcon />
+              <span className="note-row-icon" title={filePath || note.url || "Note"}>
+                {noteIcon}
               </span>
+
+              {localFileKind === "review" && (
+                <span className="note-doc-badge is-gr" title="Guided Review">
+                  GR
+                </span>
+              )}
 
               <button
                 type="button"
                 className="note-row-title-btn"
-                title={note.url ? `${displayTitle}\n${note.url}` : displayTitle}
+                title={rowTooltip}
                 onClick={handleOpen}
               >
                 <span className="note-row-title">{displayTitle}</span>
@@ -163,6 +194,20 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               onClick={(e) => {
                 e.stopPropagation();
                 void noteActions.openThread(state, t3Ref, webUrl);
+              }}
+            >
+              <ExternalLinkIcon />
+            </button>
+          )}
+
+          {filePath && (
+            <button
+              type="button"
+              className="note-action-btn ext-btn"
+              title="Open raw file in VS Code"
+              onClick={(e) => {
+                e.stopPropagation();
+                void noteActions.openLocalDoc(state, note.url, "vscode");
               }}
             >
               <ExternalLinkIcon />

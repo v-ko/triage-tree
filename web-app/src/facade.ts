@@ -5,6 +5,7 @@ import { ConfigStorage, ConfigStore } from "./ConfigStorage";
 import { TriageStorage } from "./TriageStorage";
 import { mainProjection } from "./actions/projector";
 import { configStoreWsUrl, storeWsUrl } from "./config";
+import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
 import { T3Service } from "./services/T3Service";
 import { bindUiStatePersistence } from "./services/UiStatePersistence";
@@ -13,6 +14,7 @@ const log = getLogger("TriageFacade");
 
 class TriageFacade {
   t3 = new T3Service();
+  docs = new DocsService();
   storage = new TriageStorage(
     storeWsUrl(),
     (delta, store) => mainProjection(this.appViewState, delta, store),
