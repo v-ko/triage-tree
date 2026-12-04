@@ -128,6 +128,8 @@ def _t3_owned_fields(
         "name": str(state.get("title") or "").strip() or "New thread",
         "environment_id": environment_id,
         "t3_project_id": state.get("t3_project_id") or None,
+        "worktree_path": state.get("worktree_path") or None,
+        "branch": state.get("branch") or None,
         "raw_status": str(state.get("status") or "idle"),
         "display_state": display_state,
         "settled": bool(state.get("settled", False)),

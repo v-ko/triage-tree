@@ -16,12 +16,14 @@ import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
 import { T3Service } from "./services/T3Service";
 import { bindUiStatePersistence } from "./services/UiStatePersistence";
+import { WorktreeService } from "./services/WorktreeService";
 
 const log = getLogger("TriageFacade");
 
 class TriageFacade {
   t3 = new T3Service();
   docs = new DocsService();
+  worktrees = new WorktreeService();
   storage = new TriageStorage(
     storeWsUrl(),
     (delta, store) => mainProjection(this.appViewState, delta, store),

@@ -18,6 +18,8 @@ import { TomatoIcon } from "./Icons";
 import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
+import { WorktreeLinksOverlay } from "./WorktreeLinksOverlay";
+import { WorktreePopover, type WorktreePopoverState } from "./WorktreePopover";
 
 export interface DragPayload {
   source: "tree" | "buffer" | "note" | "buffer-note" | "agent" | "human" | "priority";
@@ -55,6 +57,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const [newRootTitle, setNewRootTitle] = useState("");
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
+  const [wtPopover, setWtPopover] = useState<WorktreePopoverState | null>(null);
 
   useEffect(() => {
     const onUp = () => {
@@ -413,7 +416,13 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               rootMostSelection={rootMostSelection}
               onOpenContextMenu={(menu) => {
                 setLinkCtxMenu(null);
+                setWtPopover(null);
                 setCtxMenu(menu);
+              }}
+              onOpenWorktreePopover={(pop) => {
+                setCtxMenu(null);
+                setLinkCtxMenu(null);
+                setWtPopover(pop);
               }}
             />
             {!r.isCollapsed &&
@@ -496,8 +505,10 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       </div>
 
       <DependencyArrowsOverlay state={state} stageRef={stageRef} paneRef={paneRef} />
+      <WorktreeLinksOverlay state={state} stageRef={stageRef} paneRef={paneRef} />
       <AssignNewAgentMenu state={state} menu={ctxMenu} onClose={() => setCtxMenu(null)} />
       <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
+      <WorktreePopover state={state} popover={wtPopover} onClose={() => setWtPopover(null)} />
     </div>
   );
 });

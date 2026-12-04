@@ -18,6 +18,7 @@ import type { ItemContextMenuState } from "./AssignNewAgentMenu";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { ImportanceCell, PhaseCell, TomatoesCell } from "./TreeRowCells";
 import type { DragPayload } from "./TreePane";
+import type { WorktreePopoverState } from "./WorktreePopover";
 
 interface InlineTitleInputProps {
   initialValue: string;
@@ -79,6 +80,7 @@ interface TreeRowProps {
   isFocalNext: boolean;
   rootMostSelection: (clickedId: string) => string[];
   onOpenContextMenu: (menu: ItemContextMenuState) => void;
+  onOpenWorktreePopover?: (popover: WorktreePopoverState) => void;
 }
 
 export const TreeRow: React.FC<TreeRowProps> = observer(
@@ -96,6 +98,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     isFocalNext,
     rootMostSelection,
     onOpenContextMenu,
+    onOpenWorktreePopover,
   }) => {
     const {
       item,
@@ -161,6 +164,10 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const nodeAgents = state.getAgentsForNode(item.id);
     const primaryAgent: AgentViewState | null = !isFolder ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
+    const isProjectFolder = item.nodeKind === "folder" && item.isProject;
+    const projectWorktrees = isProjectFolder ? state.getWorktreeSlotsForProject(item.id) : [];
+    const explicitIssueWorktree =
+      item.nodeKind === "issue" ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
 
     const allBlockers = state
       .getDependsOnIds(item.id)
@@ -661,6 +668,104 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 </button>
               </span>
             </div>
+
+            {/* Project worktree / branch badges */}
+            {isProjectFolder && (
+              <div className="project-worktree-badges">
+                {projectWorktrees.length > 0 ? (
+                  projectWorktrees.map((slot) => {
+                    const locked = Boolean(slot.activeIssueId);
+                    const holderPrivate = Boolean(
+                      slot.activeIssueId &&
+                        state.hidePrivate &&
+                        state.isEffectivelyPrivate(slot.activeIssueId)
+                    );
+                    const holderTitle = slot.activeIssueId
+                      ? holderPrivate
+                        ? "Private issue"
+                        : state.getTreeNode(slot.activeIssueId)?.title || slot.activeIssueId
+                      : "";
+                    const queueCount = state.getQueuedActionsForSlot(slot.id).length;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        data-worktree-badge-id={slot.id}
+                        data-worktree-project-id={item.id}
+                        className={[
+                          "project-wt-badge",
+                          slot.isPrimary ? "is-primary" : "is-linked",
+                          locked ? "is-locked" : "",
+                          queueCount > 0 ? "has-queue" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        title={
+                          locked
+                            ? `Worktree ${slot.label} — locked by "${holderTitle}"${queueCount > 0 ? ` (${queueCount} queued)` : ""} · click to manage`
+                            : `Worktree ${slot.label} — unlocked · click to manage or add worktree`
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          onOpenWorktreePopover?.({
+                            projectId: item.id,
+                            slotId: slot.id,
+                            x: rect.left,
+                            y: rect.bottom + 4,
+                          });
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                      >
+                        {locked && <span className="project-wt-lock-dot" aria-hidden="true" />}
+                        <span className="project-wt-glyph" aria-hidden="true">
+                          ⎇
+                        </span>
+                        <span className="project-wt-label">{slot.label}</span>
+                        {queueCount > 0 && (
+                          <span className="project-wt-queue-count">+{queueCount}</span>
+                        )}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <button
+                    type="button"
+                    data-worktree-badge-id={`wt:${item.id}:primary`}
+                    data-worktree-project-id={item.id}
+                    className="project-wt-badge is-primary"
+                    title="Primary worktree (main) — click to bind repo, refresh, or add worktree"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      onOpenWorktreePopover?.({
+                        projectId: item.id,
+                        slotId: null,
+                        x: rect.left,
+                        y: rect.bottom + 4,
+                      });
+                    }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    <span className="project-wt-glyph" aria-hidden="true">
+                      ⎇
+                    </span>
+                    <span className="project-wt-label">main</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Non-primary worktree indicator on an Issue row */}
+            {explicitIssueWorktree && (
+              <span
+                className="issue-wt-tag"
+                title={`Targets worktree ${explicitIssueWorktree.label}${explicitIssueWorktree.worktreePath ? `\n${explicitIssueWorktree.worktreePath}` : ""}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                ⎇ {explicitIssueWorktree.label}
+              </span>
+            )}
 
             {/* Folder lobby: 0..N agents parked directly on the Folder row */}
             {isFolder && nodeAgents.length > 0 && (

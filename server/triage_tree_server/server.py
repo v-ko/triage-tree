@@ -23,6 +23,8 @@ from triage_tree_server.endpoints import build_router
 from triage_tree_server.model.task_item import TaskItem
 from triage_tree_server.storage_service import StorageService
 from triage_tree_server.t3_bridge import T3BridgeService
+from triage_tree_server.worktree_lock import WorktreeLockService
+from triage_tree_server.worktree_service import WorktreeService
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +68,12 @@ def create_app(
     )
     if bridge is not None:
         bridge.attach_storage(storage)
+    worktrees = WorktreeService(storage.store)
+    worktree_lock = WorktreeLockService(storage, worktrees, t3_bridge=bridge)
+    if bridge is not None:
+        bridge.add_connected_callback(
+            lambda ok: worktree_lock.schedule_reconcile() if ok else None
+        )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -79,8 +87,10 @@ def create_app(
             payload = json.loads(resolved_seed.read_text(encoding="utf-8"))
             count = storage.import_prototype_json(payload, replace=False)
             log.info("Seeded %d items from %s", count, resolved_seed)
+        worktree_lock.start()
         if bridge is not None:
             bridge.start()
+        refresh_task = asyncio.create_task(worktrees.refresh_all_projects())
 
         async def _periodic_rollover_loop() -> None:
             while True:
@@ -98,8 +108,12 @@ def create_app(
             yield
         finally:
             rollover_task.cancel()
+            refresh_task.cancel()
             with suppress(asyncio.CancelledError):
                 await rollover_task
+            with suppress(asyncio.CancelledError):
+                await refresh_task
+            worktree_lock.stop()
             if bridge is not None:
                 await bridge.stop()
             await storage.flush_config()
@@ -108,6 +122,8 @@ def create_app(
     app = FastAPI(title="Triage Tree", lifespan=lifespan)
     app.state.storage = storage
     app.state.t3_bridge = bridge
+    app.state.worktrees = worktrees
+    app.state.worktree_lock = worktree_lock
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_CORS_ORIGINS,
@@ -116,7 +132,14 @@ def create_app(
         allow_headers=["*"],
     )
     app.add_middleware(NoCacheMiddleware)
-    app.include_router(build_router(storage, t3_bridge=bridge))
+    app.include_router(
+        build_router(
+            storage,
+            t3_bridge=bridge,
+            worktree_service=worktrees,
+            worktree_lock=worktree_lock,
+        )
+    )
 
     if not os.environ.get("TRIAGE_TREE_FRONTEND_DEV") and (_WEB_APP_DIST / "index.html").exists():
         assets_dir = _WEB_APP_DIST / "assets"

@@ -6,6 +6,8 @@ import {
   defaultDispatchKindForItem,
   noteActions,
 } from "../actions/notes";
+import { triage } from "../facade";
+import { isAgentWorktreeCompatible, isLockRespectingAction } from "../model/Worktree";
 
 const DISPATCH_META: Record<
   AgentDispatchKind,
@@ -60,6 +62,87 @@ export const AgentDispatchButton: React.FC<{
 }> = observer(({ state, item, agentId, pendingDispatch }) => {
   const [busy, setBusy] = useState(false);
 
+  const queuedInfo = state.getQueuedActionForIssue(item.id);
+  if (queuedInfo) {
+    const qKind = (queuedInfo.entry.actionKind as AgentDispatchKind) || "implement";
+    const qLabel = DISPATCH_META[qKind]?.shortLabel ?? queuedInfo.entry.actionKind;
+    const slotLabel = queuedInfo.slot?.label ?? "main";
+    const holderId = queuedInfo.slot?.activeIssueId;
+    const holderPrivate = Boolean(
+      holderId && state.hidePrivate && state.isEffectivelyPrivate(holderId)
+    );
+    const holderTitle = holderId
+      ? holderPrivate
+        ? "Private issue"
+        : state.getTreeNode(holderId)?.title || holderId
+      : "";
+
+    const cancelQueued = async () => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        await triage.worktrees.cancelQueuedAction(queuedInfo.entry.slotId, queuedInfo.entry.id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        noteActions.setStatusBanner(state, { kind: "error", message: msg }, 5000);
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const forceRunNow = async () => {
+      if (busy || !state.t3Connected) return;
+      setBusy(true);
+      try {
+        await noteActions.dispatchAssignedAgent(state, item.id, qKind, { force: true });
+      } catch {
+        // Error banner already shown by action
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    return (
+      <div
+        className={`agent-dispatch-split is-queued kind-${qKind}`}
+        draggable={false}
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onDragStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      >
+        <button
+          type="button"
+          className="agent-dispatch-main"
+          disabled={busy}
+          title={
+            holderTitle
+              ? `Queued #${queuedInfo.position} on ${slotLabel} (waiting for "${holderTitle}") — Shift+click to run now`
+              : `Queued #${queuedInfo.position} on ${slotLabel} — Shift+click to run now`
+          }
+          onClick={(e) => {
+            if (e.shiftKey) void forceRunNow();
+          }}
+        >
+          <span className="agent-dispatch-queue-pos">#{queuedInfo.position}</span>
+          <span>Queued · {qLabel}</span>
+        </button>
+        <button
+          type="button"
+          className="agent-dispatch-dismiss"
+          disabled={busy}
+          title="Remove from worktree queue"
+          aria-label="Remove from worktree queue"
+          onClick={() => void cancelQueued()}
+        >
+          ×
+        </button>
+      </div>
+    );
+  }
+
   const defaultKind = defaultDispatchKindForItem({
     isDone: item.isDone,
     isReviewNeeded: item.isReviewNeeded,
@@ -75,15 +158,52 @@ export const AgentDispatchButton: React.FC<{
   }
 
   const primary = DISPATCH_META[defaultKind];
+  const slot = state.getEffectiveWorktreeSlotForIssue(item.id);
+  const lockedByOther = Boolean(slot?.activeIssueId && slot.activeIssueId !== item.id);
+  const hasQueueAhead = Boolean(
+    slot &&
+      state
+        .getQueuedActionsForSlot(slot.id)
+        .some((qa) => qa.issueId !== item.id)
+  );
+  const holderPrivate = Boolean(
+    lockedByOther &&
+      slot?.activeIssueId &&
+      state.hidePrivate &&
+      state.isEffectivelyPrivate(slot.activeIssueId)
+  );
+  const holderTitle =
+    lockedByOther && slot?.activeIssueId
+      ? holderPrivate
+        ? "Private issue"
+        : state.getTreeNode(slot.activeIssueId)?.title || slot.activeIssueId
+      : "";
+  const willQueue = (lockedByOther || hasQueueAhead) && isLockRespectingAction(defaultKind);
+
+  const agent = state.agentsById.get(agentId) ?? null;
+  const ws = slot ? state.getProjectWorkspace(slot.projectId) : null;
+  const projectFolder = slot ? state.foldersById.get(slot.projectId) : null;
+  const agentMismatch = Boolean(
+    slot &&
+      agent &&
+      !isAgentWorktreeCompatible({
+        agentWorktreePath: agent.worktreePath,
+        slotWorktreePath: slot.worktreePath,
+        slotIsPrimary: slot.isPrimary,
+        repoPath: ws?.repoPath ?? null,
+        agentT3ProjectId: agent.t3ProjectId,
+        projectT3ProjectId: projectFolder?.t3ProjectId || null,
+      })
+  );
 
   if (!pendingDispatch) {
     return (
       <button
         type="button"
-        className="agent-dispatch-restore"
+        className={`agent-dispatch-restore ${willQueue ? "will-queue" : ""}`}
         draggable={false}
-        title={`Show next action (${primary.shortLabel})`}
-        aria-label={`Show next action (${primary.shortLabel})`}
+        title={`Show next action (${willQueue ? `Queue ${primary.shortLabel}` : primary.shortLabel})`}
+        aria-label={`Show next action (${willQueue ? `Queue ${primary.shortLabel}` : primary.shortLabel})`}
         onClick={(e) => {
           e.stopPropagation();
           noteActions.restoreAgentPending(state, agentId);
@@ -101,11 +221,11 @@ export const AgentDispatchButton: React.FC<{
     );
   }
 
-  const send = async () => {
-    if (busy || !state.t3Connected) return;
+  const send = async (force: boolean) => {
+    if (busy || (!willQueue && !state.t3Connected)) return;
     setBusy(true);
     try {
-      await noteActions.dispatchAssignedAgent(state, item.id, defaultKind);
+      await noteActions.dispatchAssignedAgent(state, item.id, defaultKind, { force });
     } catch (err) {
       console.error("Failed to dispatch agent prompt:", err);
     } finally {
@@ -113,11 +233,46 @@ export const AgentDispatchButton: React.FC<{
     }
   };
 
-  const disabled = busy || !state.t3Connected;
+  const disabled = busy || (!willQueue && !state.t3Connected);
+  const actionLabel = busy
+    ? willQueue
+      ? "Queuing…"
+      : "Sending…"
+    : willQueue
+      ? `Queue ${primary.shortLabel}`
+      : primary.shortLabel;
+
+  const tooltipParts: string[] = [];
+  if (!willQueue && !state.t3Connected) {
+    tooltipParts.push("Not connected to local T3 Code server");
+  } else if (willQueue) {
+    tooltipParts.push(
+      `Worktree "${slot?.label ?? "main"}" is locked by "${holderTitle}" — click to queue ${primary.shortLabel} (Shift+click to run now)`
+    );
+  } else if (lockedByOther) {
+    tooltipParts.push(
+      `${primary.menuLabel} — worktree "${slot?.label ?? "main"}" is locked by "${holderTitle}" (read-only reminder will be included)`
+    );
+  } else {
+    tooltipParts.push(`${primary.menuLabel} — ${primary.hint}`);
+  }
+  if (agentMismatch) {
+    const agLabel = agent?.branch || agent?.worktreePath || "main";
+    tooltipParts.push(
+      `⚠ Worktree mismatch: agent is on "${agLabel}", issue targets "${slot?.label ?? "main"}" (Shift+click to override)`
+    );
+  }
 
   return (
     <div
-      className={`agent-dispatch-split kind-${defaultKind}`}
+      className={[
+        "agent-dispatch-split",
+        `kind-${defaultKind}`,
+        willQueue ? "will-queue" : "",
+        agentMismatch ? "has-mismatch" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       draggable={false}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -130,17 +285,13 @@ export const AgentDispatchButton: React.FC<{
         type="button"
         className="agent-dispatch-main"
         disabled={disabled}
-        title={
-          state.t3Connected
-            ? `${primary.menuLabel} — ${primary.hint}`
-            : "Not connected to local T3 Code server"
-        }
-        onClick={() => void send()}
+        title={tooltipParts.join("\n")}
+        onClick={(e) => void send(Boolean(e.shiftKey))}
       >
         <span className="agent-dispatch-play" aria-hidden="true">
-          ▶
+          {agentMismatch ? "⚠" : willQueue ? "+" : "▶"}
         </span>
-        <span>{busy ? "Sending…" : primary.shortLabel}</span>
+        <span>{actionLabel}</span>
       </button>
       <button
         type="button"

@@ -43,6 +43,8 @@ from triage_tree_server.t3_uri import (
     to_canonical_file_uri,
 )
 from triage_tree_server.vscode_bridge import default_picker_dir, delete_local_doc, open_local_doc
+from triage_tree_server.worktree_lock import WorktreeLockService
+from triage_tree_server.worktree_service import WorktreeService
 
 log = logging.getLogger(__name__)
 _LOCAL_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\]|testserver)(?::\d+)?$", re.IGNORECASE)
@@ -133,6 +135,8 @@ class AssignNewAgentRequest(BaseModel):
     project_id: str | None = None
     title: str | None = None
     model_selection: dict[str, Any] | None = None
+    worktree_path: str | None = None
+    branch: str | None = None
     notify: bool = False
 
 
@@ -237,6 +241,31 @@ class PickLocalDocRequest(BaseModel):
     start_dir: str | None = None
 
 
+class SetProjectWorkspaceRequest(BaseModel):
+    repo_path: str | None = None
+    worktrees_base_dir: str | None = None
+
+
+class CreateWorktreeRequest(BaseModel):
+    branch: str
+    base_ref: str | None = None
+    worktree_path: str | None = None
+    bind_issue_id: str | None = None
+
+
+class BindIssueWorktreeRequest(BaseModel):
+    slot_id: str | None = None
+
+
+class DispatchIssueRequest(BaseModel):
+    kind: str
+    force: bool = False
+
+
+class ReorderQueueRequest(BaseModel):
+    index: int
+
+
 def _open_t3_desktop_link(deep_link: str) -> str:
     """Switch the running T3 Code desktop app to `deep_link` via CLI/scheme handler."""
     candidates: list[str] = ["t3code"]
@@ -290,9 +319,13 @@ def _format_assignment_prompt(storage: StorageService, item: TaskItem | Folder) 
 def build_router(
     storage: StorageService,
     t3_bridge: T3BridgeService | None = None,
+    worktree_service: WorktreeService | None = None,
+    worktree_lock: WorktreeLockService | None = None,
 ) -> APIRouter:
     router = APIRouter()
     picker_lock = asyncio.Lock()
+    wt_service = worktree_service or WorktreeService(storage.store)
+    wt_lock = worktree_lock or WorktreeLockService(storage, wt_service, t3_bridge=t3_bridge)
 
     @router.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -420,7 +453,10 @@ def build_router(
             raise HTTPException(status_code=400, detail=str(err))
         return dump_to_dict(item)
 
-    @router.patch("/api/items/{item_id}/status")
+    @router.patch(
+        "/api/items/{item_id}/status",
+        dependencies=[Depends(_require_local_http)],
+    )
     async def set_item_status(item_id: str, req: SetItemStatusRequest) -> dict[str, Any]:
         try:
             item = storage.set_item_status(item_id, req.status)
@@ -489,6 +525,8 @@ def build_router(
                 project_id=req.project_id,
                 title=req.title,
                 model_selection=req.model_selection,
+                worktree_path=req.worktree_path,
+                branch=req.branch,
             )
         except ConnectionError as err:
             raise HTTPException(status_code=503, detail=str(err))
@@ -503,6 +541,8 @@ def build_router(
                 created["uri"],
                 assignee_title=created["title"],
                 t3_project_id=created.get("project_id"),
+                worktree_path=created.get("worktree_path"),
+                branch=created.get("branch"),
                 pending=not req.notify,
                 local_environment_id=bridge.environment_id,
             )
@@ -928,6 +968,150 @@ def build_router(
         except OSError as err:
             raise HTTPException(status_code=500, detail=str(err))
 
+    # --- Project workspaces, git worktrees, lock & next-action queue -----
+
+    @router.put(
+        "/api/projects/{project_id}/workspace",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def set_project_workspace_endpoint(
+        project_id: str, req: SetProjectWorkspaceRequest
+    ) -> dict[str, Any]:
+        try:
+            res = await wt_service.set_workspace(
+                project_id,
+                req.repo_path,
+                worktrees_base_dir=req.worktrees_base_dir,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        ws = res["workspace"]
+        return {
+            "workspace": dump_to_dict(ws) if ws is not None else None,
+            "worktrees": [dump_to_dict(s) for s in res["worktrees"]],
+        }
+
+    @router.get(
+        "/api/projects/{project_id}/worktrees",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def list_project_worktrees(project_id: str) -> dict[str, Any]:
+        try:
+            slots = await wt_service.refresh_project(project_id, prune_missing=False)
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return {"worktrees": [dump_to_dict(s) for s in slots]}
+
+    @router.post(
+        "/api/projects/{project_id}/worktrees/refresh",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def refresh_project_worktrees(project_id: str) -> dict[str, Any]:
+        try:
+            slots = await wt_service.refresh_project(project_id, prune_missing=True)
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return {"worktrees": [dump_to_dict(s) for s in slots]}
+
+    @router.post(
+        "/api/projects/{project_id}/worktrees",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def create_project_worktree(
+        project_id: str, req: CreateWorktreeRequest
+    ) -> dict[str, Any]:
+        try:
+            slot = await wt_service.create_worktree(
+                project_id,
+                req.branch,
+                base_ref=req.base_ref,
+                worktree_path=req.worktree_path,
+                bind_issue_id=req.bind_issue_id,
+            )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except RuntimeError as err:
+            raise HTTPException(status_code=500, detail=str(err))
+        return {"worktree": dump_to_dict(slot)}
+
+    @router.put(
+        "/api/items/{item_id}/worktree",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def bind_item_worktree(
+        item_id: str, req: BindIssueWorktreeRequest
+    ) -> dict[str, Any]:
+        try:
+            binding = wt_service.bind_issue(item_id, req.slot_id)
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return {"binding": dump_to_dict(binding) if binding is not None else None}
+
+    @router.post(
+        "/api/items/{item_id}/dispatch",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def dispatch_item_action(
+        item_id: str, req: DispatchIssueRequest
+    ) -> dict[str, Any]:
+        try:
+            return await wt_lock.dispatch_issue(item_id, req.kind, force=req.force)
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except ConnectionError as err:
+            raise HTTPException(status_code=503, detail=str(err))
+        except T3RpcError as err:
+            raise HTTPException(status_code=502, detail=str(err))
+
+    @router.post(
+        "/api/worktrees/{slot_id}/release",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def release_worktree(slot_id: str) -> dict[str, Any]:
+        try:
+            return await wt_lock.manual_release_slot(slot_id)
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+
+    @router.delete(
+        "/api/worktrees/{slot_id}/queue/{entry_id}",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def cancel_worktree_queue_entry(slot_id: str, entry_id: str) -> dict[str, Any]:
+        removed = wt_lock.cancel_queued_action(slot_id, entry_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"QueuedAction {entry_id!r} not found")
+        return {"ok": True, "id": entry_id}
+
+    @router.post(
+        "/api/worktrees/{slot_id}/queue/{entry_id}/reorder",
+        dependencies=[Depends(_require_local_http)],
+    )
+    async def reorder_worktree_queue_entry(
+        slot_id: str, entry_id: str, req: ReorderQueueRequest
+    ) -> dict[str, Any]:
+        try:
+            entries = wt_lock.reorder_queue(slot_id, entry_id, req.index)
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        return {"entries": entries}
+
+    @router.get("/api/worktrees/errors", dependencies=[Depends(_require_local_http)])
+    async def worktree_drain_errors() -> dict[str, Any]:
+        return {"errors": wt_lock.get_drain_errors()}
+
     @router.post("/api/docs/pick", dependencies=[Depends(_require_local_http)])
     async def docs_pick(
         request: Request, req: PickLocalDocRequest | None = None
@@ -1064,8 +1248,17 @@ def build_router(
             return Response(status_code=202)
         return JSONResponse(resp, status_code=200, headers={"Cache-Control": "no-store"})
 
+    def _is_local_ws(websocket: WebSocket) -> bool:
+        client_host = websocket.client.host if websocket.client is not None else None
+        if client_host is not None and client_host.lower() not in _LOOPBACK_CLIENT_HOSTS:
+            return False
+        return _is_allowed_local_headers(websocket.headers)
+
     @router.websocket("/store/ws")
     async def store_ws(websocket: WebSocket) -> None:
+        if not _is_local_ws(websocket):
+            await websocket.close(code=1008, reason="Only loopback clients are allowed.")
+            return
         try:
             await storage.ws_sync_endpoint.serve(websocket)
         finally:
@@ -1073,6 +1266,9 @@ def build_router(
 
     @router.websocket("/config/store/ws")
     async def config_store_ws(websocket: WebSocket) -> None:
+        if not _is_local_ws(websocket):
+            await websocket.close(code=1008, reason="Only loopback clients are allowed.")
+            return
         try:
             await storage.config_ws_sync_endpoint.serve(websocket)
         finally:

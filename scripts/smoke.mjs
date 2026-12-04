@@ -1369,6 +1369,99 @@ async function run() {
     await page.press("Escape");
     step("12. Full server restart + browser reload SQLite & settings.json persistence");
 
+    // 12b. Project Worktree Lock, Next-Action Queue UI, Popover & Arced SVG Overlay
+    const apiJson = async (path, init = {}) => {
+      const r = await fetch(`${baseUrl}${path}`, {
+        ...init,
+        headers: { "Content-Type": "application/json", ...(init.headers || {}) },
+      });
+      if (!r.ok) throw new Error(`${path} failed: HTTP ${r.status} ${await r.text()}`);
+      return r.json();
+    };
+    const wtProj = await apiJson("/api/folders", {
+      method: "POST",
+      body: JSON.stringify({ title: "WT Lock Project", is_project: true }),
+    });
+    const wtIssue1 = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({ title: "WT Lock One", parent_id: wtProj.id, status: "ready" }),
+    });
+    const wtIssue2 = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({ title: "WT Lock Two", parent_id: wtProj.id, status: "ready" }),
+    });
+    await apiJson(`/api/items/${wtIssue1.id}/assign-new-agent`, {
+      method: "POST",
+      body: JSON.stringify({ title: "WtAlpha", notify: false }),
+    });
+    await apiJson(`/api/items/${wtIssue2.id}/assign-new-agent`, {
+      method: "POST",
+      body: JSON.stringify({ title: "WtBeta", notify: false }),
+    });
+
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-badge')) &&
+           document.querySelector('#treePane .row[data-id="${wtIssue1.id}"] .agent-dispatch-main')?.textContent.includes('Implement') &&
+           document.querySelector('#treePane .row[data-id="${wtIssue2.id}"] .agent-dispatch-main')?.textContent.includes('Implement')`
+        ),
+      "worktree badge and Implement buttons rendered for WT Lock Project"
+    );
+
+    // Click Implement on WT Lock One -> locks worktree, draws SVG arc, switches WT Lock Two to Queue Implement
+    await page.click(`#treePane .row[data-id="${wtIssue1.id}"] .agent-dispatch-main`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-badge.is-locked')) &&
+           document.querySelectorAll('.worktree-links-overlay path').length >= 1 &&
+           document.querySelector('#treePane .row[data-id="${wtIssue2.id}"] .agent-dispatch-main')?.textContent.includes('Queue Implement')`
+        ),
+      "worktree locked, arced SVG path drawn, and sibling button switched to Queue Implement"
+    );
+
+    // Click Queue Implement on WT Lock Two -> shows #1 Queued · Implement & +1 badge
+    await page.click(`#treePane .row[data-id="${wtIssue2.id}"] .agent-dispatch-main`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${wtIssue2.id}"] .agent-dispatch-split.is-queued')?.textContent.includes('#1') &&
+           document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-queue-count')?.textContent === '+1'`
+        ),
+      "WT Lock Two queued at #1 and Project badge shows +1"
+    );
+
+    // Click locked worktree badge -> popover shows active lock + queue; click Unlock -> WT Lock Two auto-drains
+    await page.click(`#treePane .row[data-id="${wtProj.id}"] .project-wt-badge.is-locked`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.worktree-popover')) &&
+           document.querySelector('.worktree-popover')?.textContent.includes('WT Lock One') &&
+           document.querySelector('.worktree-popover')?.textContent.includes('WT Lock Two')`
+        ),
+      "WorktreePopover shows active lock holder and queued issue"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.worktree-popover button')].find(
+        (b) => b.textContent.trim() === 'Unlock'
+      );
+      if (!btn) throw new Error('Unlock button not found');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${wtIssue2.id}"] .agent-dispatch-split.is-queued') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${wtIssue2.id}"] .status-menu-btn.state-in-progress')) &&
+           Boolean(document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-badge.is-locked'))`
+        ),
+      "Unlocking auto-drained WT Lock Two into in-progress and claimed the worktree lock"
+    );
+    await page.press("Escape");
+    step("12b. Worktree badge, lock, SVG arc overlay, Queue Implement & auto-drain popover");
+
     // 13. Zero console errors / uncaught page exceptions gate
     assert.deepEqual(page.pageErrors, [], `Uncaught page errors: ${page.pageErrors.join("\n")}`);
     assert.deepEqual(page.consoleErrors, [], `Console errors: ${page.consoleErrors.join("\n")}`);

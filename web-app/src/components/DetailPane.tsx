@@ -86,6 +86,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [linksDropActive, setLinksDropActive] = useState(false);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [blockerQuery, setBlockerQuery] = useState("");
+  const [repoInput, setRepoInput] = useState("");
+  const [wtBusy, setWtBusy] = useState(false);
+  const [showNewWt, setShowNewWt] = useState(false);
+  const [newWtBranch, setNewWtBranch] = useState("");
+  const [wtError, setWtError] = useState<string | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
 
@@ -126,6 +131,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       setAttachTitle("");
       setLinksDropActive(false);
       setLinkCtxMenu(null);
+      setRepoInput("");
+      setWtBusy(false);
+      setShowNewWt(false);
+      setNewWtBranch("");
+      setWtError(null);
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
@@ -289,6 +299,94 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const attachedNotes = state.attachmentNotesByParentId.get(item.id) || [];
   const nodeAgents = state.getAgentsForNode(item.id);
   const primaryAgent = isStoredIssue ? (nodeAgents[0] ?? null) : null;
+  const enclosingProjectId = isStoredIssue ? state.getEnclosingProjectId(item.id) : null;
+  const enclosingProjectWorktrees = enclosingProjectId
+    ? state.getWorktreeSlotsForProject(enclosingProjectId)
+    : [];
+  const enclosingProjectWs = enclosingProjectId
+    ? state.getProjectWorkspace(enclosingProjectId)
+    : null;
+  const explicitIssueWt = isStoredIssue ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
+  const projectWs = isStoredFolder && item.isProject ? state.getProjectWorkspace(item.id) : null;
+  const trackedRepoCandidates = (() => {
+    const out: { name: string; path: string }[] = [];
+    const seen = new Set<string>();
+    const preferredT3Id = activeDraft.t3ProjectId;
+    const ordered = [...state.t3Catalog.projects].sort((a, b) =>
+      a.id === preferredT3Id ? -1 : b.id === preferredT3Id ? 1 : 0
+    );
+    for (const p of ordered) {
+      if (p.workspace_root && !seen.has(p.workspace_root)) {
+        seen.add(p.workspace_root);
+        out.push({ name: p.title, path: p.workspace_root });
+      }
+      for (const tf of p.tracked_folders ?? []) {
+        if (tf.path && !seen.has(tf.path)) {
+          seen.add(tf.path);
+          out.push({ name: tf.name, path: tf.path });
+        }
+      }
+    }
+    return out;
+  })();
+
+  const handleBindProjectRepo = async (nextRepoPath: string | null) => {
+    if (!isStoredFolder || wtBusy) return;
+    setWtBusy(true);
+    setWtError(null);
+    try {
+      await triage.worktrees.setProjectWorkspace(item.id, nextRepoPath);
+      setRepoInput("");
+    } catch (err) {
+      setWtError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWtBusy(false);
+    }
+  };
+
+  const handleRefreshProjectWorktrees = async () => {
+    if (!isStoredFolder || wtBusy) return;
+    setWtBusy(true);
+    setWtError(null);
+    try {
+      await triage.worktrees.refreshProjectWorktrees(item.id);
+    } catch (err) {
+      setWtError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWtBusy(false);
+    }
+  };
+
+  const handleBindIssueWorktree = async (slotId: string) => {
+    if (!isStoredIssue || wtBusy) return;
+    setWtBusy(true);
+    setWtError(null);
+    try {
+      await triage.worktrees.bindIssueWorktree(item.id, slotId || null);
+    } catch (err) {
+      setWtError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWtBusy(false);
+    }
+  };
+
+  const handleCreateIssueWorktree = async () => {
+    if (!enclosingProjectId || !newWtBranch.trim() || wtBusy) return;
+    setWtBusy(true);
+    setWtError(null);
+    try {
+      await triage.worktrees.createWorktree(enclosingProjectId, {
+        branch: newWtBranch.trim(),
+        bindIssueId: item.id,
+      });
+      setNewWtBranch("");
+      setShowNewWt(false);
+    } catch (err) {
+      setWtError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWtBusy(false);
+    }
+  };
 
   const draftPeriodicDue = isPeriodicDueTask({
     status: activeDraft.status,
@@ -538,6 +636,70 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Issue Worktree selector (local state, separate from issue model) */}
+        {isStoredIssue && enclosingProjectId && (
+          <div>
+            <span className="detail-label">Worktree</span>
+            <div className="detail-wt-row">
+              <select
+                className="gcal-repeat-select"
+                value={explicitIssueWt?.id ?? ""}
+                disabled={wtBusy}
+                onChange={(e) => void handleBindIssueWorktree(e.target.value)}
+              >
+                <option value="">
+                  Primary (
+                  {enclosingProjectWorktrees.find((s) => s.isPrimary)?.label ?? "main"})
+                </option>
+                {enclosingProjectWorktrees
+                  .filter((s) => !s.isPrimary)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      ⎇ {s.label}
+                      {s.activeIssueId && s.activeIssueId !== item.id ? " (locked)" : ""}
+                    </option>
+                  ))}
+              </select>
+              {enclosingProjectWs?.repoPath && (
+                <button
+                  type="button"
+                  className="detail-chip"
+                  disabled={wtBusy}
+                  onClick={() => setShowNewWt((prev) => !prev)}
+                >
+                  {showNewWt ? "Cancel" : "+ New…"}
+                </button>
+              )}
+            </div>
+            {showNewWt && (
+              <div className="detail-meta-add" style={{ marginTop: 6 }}>
+                <input
+                  type="text"
+                  value={newWtBranch}
+                  placeholder="new branch (e.g. feat/my-fix)"
+                  disabled={wtBusy}
+                  onChange={(e) => setNewWtBranch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCreateIssueWorktree();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="detail-chip"
+                  disabled={wtBusy || !newWtBranch.trim()}
+                  onClick={() => void handleCreateIssueWorktree()}
+                >
+                  {wtBusy ? "Creating…" : "Create & Bind"}
+                </button>
+              </div>
+            )}
+            {wtError && <div className="item-ctx-error">{wtError}</div>}
           </div>
         )}
 
@@ -1072,6 +1234,81 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+          {isStoredFolder && item.isProject && draftIsProject && (
+            <div className="detail-wt-repo-block">
+              <div className="detail-t3-project-row">
+                <span className="detail-t3-project-label">Local Git Repo</span>
+                <select
+                  className="gcal-repeat-select"
+                  value={
+                    projectWs?.repoPath &&
+                    trackedRepoCandidates.some((c) => c.path === projectWs.repoPath)
+                      ? projectWs.repoPath
+                      : ""
+                  }
+                  disabled={wtBusy}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    void handleBindProjectRepo(val || null);
+                  }}
+                >
+                  <option value="">
+                    {projectWs?.repoPath
+                      ? `Custom: ${projectWs.repoPath}`
+                      : "None (virtual main slot)"}
+                  </option>
+                  {trackedRepoCandidates.map((c) => (
+                    <option key={c.path} value={c.path}>
+                      {c.name} — {c.path}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="detail-chip"
+                  disabled={wtBusy}
+                  title="Refresh worktrees from git & T3"
+                  onClick={() => void handleRefreshProjectWorktrees()}
+                >
+                  ↻
+                </button>
+              </div>
+              <div className="detail-meta-add" style={{ marginTop: 6 }}>
+                <input
+                  type="text"
+                  value={repoInput}
+                  placeholder={projectWs?.repoPath || "/abs/path/to/git/repo"}
+                  disabled={wtBusy}
+                  onChange={(e) => setRepoInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && repoInput.trim()) {
+                      e.preventDefault();
+                      void handleBindProjectRepo(repoInput.trim());
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="detail-chip"
+                  disabled={wtBusy || !repoInput.trim()}
+                  onClick={() => void handleBindProjectRepo(repoInput.trim())}
+                >
+                  Bind
+                </button>
+                {projectWs?.repoPath && (
+                  <button
+                    type="button"
+                    className="detail-chip"
+                    disabled={wtBusy}
+                    onClick={() => void handleBindProjectRepo(null)}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {wtError && <div className="item-ctx-error">{wtError}</div>}
             </div>
           )}
         </div>

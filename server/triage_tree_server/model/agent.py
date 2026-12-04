@@ -38,6 +38,8 @@ class T3Thread(Agent):
 
     environment_id: str | None = None
     t3_project_id: str | None = None
+    worktree_path: str | None = None
+    branch: str | None = None
     raw_status: str = "idle"
     settled: bool = False
     unread: bool = False

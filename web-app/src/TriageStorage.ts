@@ -12,9 +12,29 @@ import { Note } from "./model/Note";
 import { Suggestion } from "./model/Suggestion";
 import { TaskItem } from "./model/TaskItem";
 import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode } from "./model/TreeNode";
+import {
+  IssueWorktreeBinding,
+  ProjectWorkspace,
+  QueuedAction,
+  WorktreeSlot,
+} from "./model/Worktree";
 
 // Ensure all @entityType classes are retained and registered at startup
-void [TreeNode, Folder, TaskItem, Note, Agent, T3Thread, Suggestion, KanbanColumn, KanbanCard];
+void [
+  TreeNode,
+  Folder,
+  TaskItem,
+  Note,
+  Agent,
+  T3Thread,
+  Suggestion,
+  KanbanColumn,
+  KanbanCard,
+  ProjectWorkspace,
+  WorktreeSlot,
+  IssueWorktreeBinding,
+  QueuedAction,
+];
 
 const log = getLogger("TriageStorage");
 
@@ -112,6 +132,23 @@ export class TriageStore extends InMemoryStore {
       (e): e is KanbanCard => e instanceof KanbanCard
     );
     return TreeNode.sortByRank(raw);
+  }
+
+  worktreeSlotsOf(projectId: string): WorktreeSlot[] {
+    const raw = Array.from(this.find({ parentId: projectId })).filter(
+      (e): e is WorktreeSlot => e instanceof WorktreeSlot
+    );
+    return raw.sort((a, b) => {
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+      return a.rank - b.rank || a.id.localeCompare(b.id);
+    });
+  }
+
+  queuedActionsOf(slotId: string): QueuedAction[] {
+    const raw = Array.from(this.find({ parentId: slotId })).filter(
+      (e): e is QueuedAction => e instanceof QueuedAction
+    );
+    return raw.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
   }
 
   isEffectivelyArchived(nodeId: string): boolean {

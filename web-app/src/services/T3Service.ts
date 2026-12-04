@@ -71,10 +71,16 @@ export interface T3CatalogProvider {
   models: T3CatalogModel[];
 }
 
+export interface T3TrackedFolder {
+  name: string;
+  path: string;
+}
+
 export interface T3CatalogProject {
   id: string;
   title: string;
   workspace_root: string;
+  tracked_folders?: T3TrackedFolder[];
   default_model_selection: T3ModelSelection | null;
 }
 
@@ -345,6 +351,8 @@ export class T3Service {
       projectId?: string;
       modelSelection?: T3ModelSelection;
       title?: string;
+      worktreePath?: string | null;
+      branch?: string | null;
       notify?: boolean;
     } = {}
   ): Promise<AssignNewAgentResult> {
@@ -354,6 +362,8 @@ export class T3Service {
     if (opts.projectId) body.project_id = opts.projectId;
     if (opts.modelSelection) body.model_selection = opts.modelSelection;
     if (opts.title && opts.title.trim()) body.title = opts.title.trim();
+    if (opts.worktreePath) body.worktree_path = opts.worktreePath;
+    if (opts.branch) body.branch = opts.branch;
 
     const resp = await fetch(
       `${SERVER_BASE_URL}/api/items/${encodeURIComponent(itemId)}/assign-new-agent`,

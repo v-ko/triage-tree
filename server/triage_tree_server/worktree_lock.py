@@ -1,0 +1,799 @@
+"""Deterministic per-worktree lock coordinator, unified dispatch, and auto-drain queue."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+import attrs
+from sivkit.libs.action import action
+from sivkit.libs.model import dump_to_dict
+from sivkit.storage.delta import Delta
+from sivkit.storage.origin import Origin
+
+from triage_tree_server.actions.worktrees import (
+    claim_worktree_slot,
+    enqueue_worktree_action,
+    release_worktree_slot,
+    remove_queued_action,
+    reorder_queued_action,
+)
+from triage_tree_server.model import (
+    LOCK_RESPECTING_ACTIONS,
+    Agent,
+    Folder,
+    IssueWorktreeBinding,
+    QueuedAction,
+    T3Thread,
+    TaskItem,
+    TreeNode,
+    WorktreeSlot,
+)
+from triage_tree_server.storage_service import StorageService
+from triage_tree_server.t3_uri import parse_file_uri
+from triage_tree_server.worktree_service import (
+    WorktreeService,
+    find_enclosing_project_id,
+    get_effective_worktree_slot,
+    get_project_workspace,
+    is_agent_worktree_compatible,
+    normalize_fs_path,
+)
+
+log = logging.getLogger(__name__)
+
+VALID_DISPATCH_KINDS = (
+    "implement",
+    "review",
+    "test",
+    "assess",
+    "plan",
+    "continue",
+    "next-step",
+)
+
+_INTRO_BY_KIND: dict[str, str] = {
+    "implement": "You have been assigned to implement TriageTree issue `{id}`: **{title}**",
+    "review": "You have been assigned to review TriageTree issue `{id}`: **{title}**",
+    "test": "You have been assigned to test TriageTree issue `{id}`: **{title}**",
+    "assess": "You have been assigned to assess TriageTree issue `{id}`: **{title}**",
+    "plan": "You have been assigned to triage & plan TriageTree issue `{id}`: **{title}**",
+    "continue": "You have been assigned to continue TriageTree issue `{id}`: **{title}**",
+    "next-step": "You have been assigned to TriageTree issue `{id}`: **{title}**",
+}
+
+_DIRECTIVE_BY_KIND: dict[str, str] = {
+    "implement": (
+        "Please start implementing this issue. Update its status to `in-progress` "
+        "when you start and `testing-needed` when done, and commit your changes at the end."
+    ),
+    "review": "Please review the completed work for this issue and report any findings.",
+    "test": "Please test and verify the implementation for this issue and report any problems.",
+    "assess": (
+        "Please assess this issue, inspect the relevant context, clarify open questions, "
+        "and report back before implementing."
+    ),
+    "plan": "Please inspect the relevant context, clarify open questions, and propose a plan before implementing.",
+    "continue": (
+        "Please check the current progress and continue implementing the remaining work. "
+        "Commit your changes at the end of the implementation."
+    ),
+    "next-step": "Please inspect the context and take or propose the next step for this issue.",
+}
+
+
+def _is_effectively_archived(storage: StorageService, node_id: str) -> bool:
+    cur_id = node_id
+    seen: set[str] = set()
+    while cur_id and cur_id not in seen:
+        seen.add(cur_id)
+        ent = storage.store.find_one(id=cur_id)
+        if not isinstance(ent, TreeNode):
+            break
+        if getattr(ent, "archived_at", None):
+            return True
+        cur_id = ent.parent_id
+    return False
+
+
+def _open_blocker_titles(storage: StorageService, item: TaskItem) -> list[str]:
+    titles: list[str] = []
+    for dep_id in item.depends_on or []:
+        dep = storage.store.find_one(id=dep_id)
+        if isinstance(dep, TaskItem) and dep.status != "done":
+            if dep.title:
+                titles.append(dep.title)
+        elif isinstance(dep, Folder) and not dep.done:
+            if dep.title:
+                titles.append(dep.title)
+    return titles
+
+
+def _attached_doc_paths(storage: StorageService, item_id: str) -> list[str]:
+    notes = storage.list_notes(parent_id=item_id)
+    paths: list[str] = []
+    seen: set[str] = set()
+    for note in notes:
+        if not note.url:
+            continue
+        fp = parse_file_uri(note.url)
+        if fp and fp not in seen:
+            seen.add(fp)
+            paths.append(fp)
+    return paths
+
+
+def format_dispatch_prompt(
+    storage: StorageService,
+    item: TaskItem,
+    kind: str,
+    *,
+    locked_by_other_title: str | None = None,
+) -> str:
+    """Build the standardized next-action prompt, including attached docs and lock notices."""
+    resolved_kind = kind if kind in VALID_DISPATCH_KINDS else "next-step"
+    chain = [*storage.get_ancestor_chain(item.parent_id), item.title]
+    chain = [c for c in chain if c]
+    open_blockers = _open_blocker_titles(storage, item)
+    attached_docs = _attached_doc_paths(storage, item.id)
+
+    lines = [_INTRO_BY_KIND[resolved_kind].format(id=item.id, title=item.title)]
+    if len(chain) > 1:
+        lines.append(f"Path: {' › '.join(chain)}")
+    if open_blockers:
+        lines.append(f"Open blockers: {', '.join(open_blockers)}")
+    if attached_docs:
+        lines.append(f"Attached docs: {', '.join(attached_docs)}")
+    if item.description.strip():
+        lines.extend(["", "Description:", item.description.strip()])
+    lines.extend(["", _DIRECTIVE_BY_KIND[resolved_kind]])
+
+    if locked_by_other_title and resolved_kind not in LOCK_RESPECTING_ACTIONS:
+        lines.extend(
+            [
+                "",
+                (
+                    f'Note: This worktree is currently locked by another in-progress issue '
+                    f'("{locked_by_other_title}"). Please do not modify repository files '
+                    f"or git state while working on this."
+                ),
+            ]
+        )
+    return "\n".join(lines)
+
+
+@action("triage.clear_agent_pending", issuer="service")
+def _clear_agent_pending(store: Any, agent_id: str) -> None:
+    ag = store.find_one(id=agent_id)
+    if isinstance(ag, Agent) and ag.pending_dispatch:
+        store.update_one(attrs.evolve(ag, pending_dispatch=False))
+
+
+@action("triage.restore_queued_action", issuer="service")
+def _restore_queued_action(store: Any, entry: QueuedAction) -> None:
+    if store.find_one(id=entry.id) is None:
+        store.insert_one(attrs.evolve(entry))
+
+
+@action("triage.rollback_item_status", issuer="service")
+def _rollback_item_status(
+    store: Any, item_id: str, expected_current: str, prev_status: str
+) -> None:
+    item = store.find_one(id=item_id)
+    if isinstance(item, TaskItem) and item.status == expected_current:
+        store.update_one(attrs.evolve(item, status=prev_status))
+
+
+@action("triage.remove_stale_binding", issuer="service")
+def _remove_stale_binding(store: Any, binding_id: str) -> None:
+    existing = store.find_one(id=binding_id)
+    if isinstance(existing, IssueWorktreeBinding):
+        store.remove_one(existing)
+
+
+class WorktreeLockService:
+    """Watches SivKit store mutations to maintain deterministic worktree locks and auto-drain queues."""
+
+    def __init__(
+        self,
+        storage: StorageService,
+        worktree_service: WorktreeService,
+        t3_bridge: Any | None = None,
+    ) -> None:
+        self._storage = storage
+        self._worktrees = worktree_service
+        self._t3 = t3_bridge
+        self._slot_locks: dict[str, asyncio.Lock] = {}
+        self._reconcile_task: asyncio.Task[None] | None = None
+        self._reconcile_pending = False
+        self._reconciling = False
+        self._drain_errors: dict[str, str] = {}
+        # `(slot_id, issue_id)` pairs explicitly unlocked by the user so reconciliation won't reclaim them
+        self._manually_released: set[tuple[str, str]] = set()
+        self._pending_refresh_projects: set[str] = set()
+        self._started = False
+
+    def _slot_lock(self, slot_id: str) -> asyncio.Lock:
+        lock = self._slot_locks.get(slot_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._slot_locks[slot_id] = lock
+        return lock
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self._started = True
+        self._storage.store.add_on_changes_callback(self._on_store_changes)
+
+    def stop(self) -> None:
+        self._started = False
+        task, self._reconcile_task = self._reconcile_task, None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def get_drain_errors(self) -> dict[str, str]:
+        return dict(self._drain_errors)
+
+    def _find_usable_local_agent(self, item_id: str) -> T3Thread | None:
+        local_env = getattr(self._t3, "environment_id", None) if self._t3 is not None else None
+        for agent in self._storage.list_agents(parent_id=item_id):
+            if not isinstance(agent, T3Thread):
+                continue
+            if agent.archived:
+                continue
+            if (
+                local_env is not None
+                and agent.environment_id is not None
+                and agent.environment_id != local_env
+            ):
+                continue
+            return agent
+        return None
+
+    def _project_t3_id(self, project_id: str) -> str | None:
+        folder = self._storage.store.find_one(id=project_id)
+        return folder.t3_project_id if isinstance(folder, Folder) else None
+
+    def _should_release_slot(self, slot: WorktreeSlot) -> bool:
+        issue_id = slot.active_issue_id
+        if not issue_id:
+            return False
+        item = self._storage.store.find_one(id=issue_id)
+        if not isinstance(item, TaskItem):
+            return True
+        if item.status in ("done", "rejected") or item.frozen:
+            return True
+        if _is_effectively_archived(self._storage, item.id):
+            return True
+        proj_id, eff_slot = get_effective_worktree_slot(
+            self._storage.store, item.id, ensure_primary=False
+        )
+        if proj_id != slot.parent_id:
+            return True
+        if eff_slot is not None and eff_slot.id != slot.id:
+            return True
+        return False
+
+    def _is_queue_entry_stale(self, slot: WorktreeSlot, entry: QueuedAction) -> bool:
+        item = self._storage.store.find_one(id=entry.issue_id)
+        if not isinstance(item, TaskItem):
+            return True
+        if item.status in ("done", "rejected") or item.frozen:
+            return True
+        if _is_effectively_archived(self._storage, item.id):
+            return True
+        proj_id, eff_slot = get_effective_worktree_slot(
+            self._storage.store, item.id, ensure_primary=False
+        )
+        if proj_id != slot.parent_id:
+            return True
+        if eff_slot is not None and eff_slot.id != slot.id:
+            return True
+        return False
+
+    def _on_store_changes(self, delta: Delta, origin: Origin | None = None) -> None:
+        if not self._started or self._reconciling:
+            return
+        store = self._storage.store
+        relevant = False
+        for change in delta.changes():
+            ent = store.find_one(id=change.entity_id)
+            if change.is_delete():
+                relevant = True
+                continue
+            if isinstance(ent, TaskItem):
+                relevant = True
+                if ent.status != "in-progress":
+                    self._manually_released = {
+                        pair for pair in self._manually_released if pair[1] != ent.id
+                    }
+            elif isinstance(
+                ent,
+                (Folder, WorktreeSlot, IssueWorktreeBinding, QueuedAction, Agent),
+            ):
+                relevant = True
+                if isinstance(ent, T3Thread) and ent.worktree_path:
+                    pid = find_enclosing_project_id(store, ent.parent_id)
+                    if pid:
+                        norm_wt = normalize_fs_path(ent.worktree_path)
+                        ws = get_project_workspace(store, pid)
+                        norm_repo = normalize_fs_path(ws.repo_path) if ws else None
+                        known = {
+                            normalize_fs_path(s.worktree_path)
+                            for s in store.find(type=WorktreeSlot, parent_id=pid)
+                            if isinstance(s, WorktreeSlot) and s.worktree_path
+                        }
+                        if norm_wt and norm_wt != norm_repo and norm_wt not in known:
+                            self._pending_refresh_projects.add(pid)
+        if not relevant:
+            return
+        self.schedule_reconcile()
+
+    def schedule_reconcile(self) -> None:
+        self._reconcile_pending = True
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._reconcile_pending = False
+            self._reconcile_locks_sync()
+            return
+        if self._reconcile_task is not None and not self._reconcile_task.done():
+            return
+        self._reconcile_task = loop.create_task(self._reconcile_loop())
+
+    async def _reconcile_loop(self) -> None:
+        while (self._reconcile_pending or self._pending_refresh_projects) and self._started:
+            self._reconcile_pending = False
+            if self._pending_refresh_projects:
+                refresh_ids = list(self._pending_refresh_projects)
+                self._pending_refresh_projects.clear()
+                for pid in refresh_ids:
+                    if not self._started:
+                        return
+                    try:
+                        await self._worktrees.refresh_project(pid)
+                    except (KeyError, ValueError):
+                        pass
+            await self.reconcile_and_drain()
+
+    def _reconcile_locks_sync(self) -> list[str]:
+        """Synchronously prune stale bindings/queue items, release expired locks, and claim free slots."""
+        store = self._storage.store
+        self._reconciling = True
+        try:
+            # 1. Prune stale IssueWorktreeBindings (deleted issue or moved to a different project)
+            for binding in list(store.find(type=IssueWorktreeBinding)):
+                if not isinstance(binding, IssueWorktreeBinding):
+                    continue
+                item = store.find_one(id=binding.issue_id)
+                slot = store.find_one(id=binding.parent_id)
+                if (
+                    not isinstance(item, TaskItem)
+                    or not isinstance(slot, WorktreeSlot)
+                    or find_enclosing_project_id(store, item.id) != slot.parent_id
+                ):
+                    _remove_stale_binding(store, binding.id)
+
+            # 2. Release locks whose active issue reached done/rejected/frozen/archived/moved/rebound
+            slots = [
+                e for e in store.find(type=WorktreeSlot) if isinstance(e, WorktreeSlot)
+            ]
+            for slot in slots:
+                if slot.active_issue_id and self._should_release_slot(slot):
+                    release_worktree_slot(store, slot.id)
+                    self._drain_errors.pop(slot.id, None)
+
+            # 3. Prune stale queue entries (closed/frozen/archived/deleted/moved)
+            for qa in list(store.find(type=QueuedAction)):
+                if not isinstance(qa, QueuedAction):
+                    continue
+                slot = store.find_one(id=qa.parent_id)
+                if not isinstance(slot, WorktreeSlot) or self._is_queue_entry_stale(slot, qa):
+                    remove_queued_action(store, qa.id)
+
+            # 4. Auto-claim free worktree slots for issues manually moved to `in-progress`
+            #    (never steals a lock, never jumps ahead of any queued action, respects manual unlock)
+            in_prog_items = [
+                e
+                for e in store.find(type=TaskItem)
+                if isinstance(e, TaskItem)
+                and e.status == "in-progress"
+                and not e.frozen
+                and not _is_effectively_archived(self._storage, e.id)
+            ]
+            in_prog_items.sort(key=lambda it: (it.created_at, it.id))
+            for item in in_prog_items:
+                proj_id, eff_slot = get_effective_worktree_slot(
+                    store, item.id, ensure_primary=True
+                )
+                if not proj_id or eff_slot is None:
+                    continue
+                if eff_slot.active_issue_id is not None:
+                    continue
+                if (eff_slot.id, item.id) in self._manually_released:
+                    continue
+                if any(store.find(type=QueuedAction, parent_id=eff_slot.id)):
+                    continue
+                claim_worktree_slot(store, eff_slot.id, item.id)
+
+            # 5. Collect unlocked slots that have queued work waiting
+            drainable: list[str] = []
+            for slot in store.find(type=WorktreeSlot):
+                if not isinstance(slot, WorktreeSlot) or slot.active_issue_id is not None:
+                    continue
+                if any(store.find(type=QueuedAction, parent_id=slot.id)):
+                    drainable.append(slot.id)
+            return drainable
+        finally:
+            self._reconciling = False
+
+    async def reconcile_and_drain(self) -> list[dict[str, Any]]:
+        """Reconcile lock state and drain #1 queued item for every newly-freed slot."""
+        drainable = self._reconcile_locks_sync()
+        dispatched: list[dict[str, Any]] = []
+        for slot_id in drainable:
+            res = await self.drain_slot(slot_id)
+            if res is not None:
+                dispatched.append(res)
+        return dispatched
+
+    async def drain_slot(self, slot_id: str) -> dict[str, Any] | None:
+        """Attempt to pop and dispatch the #1 queued action for an unlocked `WorktreeSlot`."""
+        async with self._slot_lock(slot_id):
+            store = self._storage.store
+            slot = store.find_one(id=slot_id)
+            if not isinstance(slot, WorktreeSlot) or slot.active_issue_id is not None:
+                return None
+
+            entries = [
+                e
+                for e in store.find(type=QueuedAction, parent_id=slot_id)
+                if isinstance(e, QueuedAction)
+            ]
+            entries.sort(key=lambda e: (e.rank, e.id))
+            valid_entry: QueuedAction | None = None
+            for cand in entries:
+                if self._is_queue_entry_stale(slot, cand):
+                    remove_queued_action(store, cand.id)
+                    continue
+                valid_entry = cand
+                break
+
+            if valid_entry is None:
+                self._drain_errors.pop(slot_id, None)
+                return None
+
+            if self._t3 is None or not self._t3.connected:
+                return None
+
+            item = store.find_one(id=valid_entry.issue_id)
+            if not isinstance(item, TaskItem):
+                remove_queued_action(store, valid_entry.id)
+                return None
+
+            agent = self._find_usable_local_agent(item.id)
+            if agent is None:
+                self._drain_errors[slot_id] = (
+                    f'Queued issue "{item.title}" has no active local T3 agent assigned — auto-dispatch paused.'
+                )
+                return None
+
+            ws = get_project_workspace(store, slot.parent_id)
+            repo_path = ws.repo_path if ws else None
+            if not is_agent_worktree_compatible(
+                agent.worktree_path,
+                slot,
+                repo_path,
+                agent_t3_project_id=agent.t3_project_id,
+                project_t3_project_id=self._project_t3_id(slot.parent_id),
+            ):
+                self._drain_errors[slot_id] = (
+                    f'Agent "{agent.name}" is on a different worktree than "{item.title}" — auto-dispatch paused.'
+                )
+                return None
+
+            prev_status = item.status
+            flipped_status = prev_status == "ready" and valid_entry.action_kind == "implement"
+            prompt = format_dispatch_prompt(self._storage, item, valid_entry.action_kind)
+            self._manually_released.discard((slot_id, item.id))
+
+            self._reconciling = True
+            try:
+                claimed_slot = claim_worktree_slot(
+                    store,
+                    slot_id,
+                    item.id,
+                    flip_ready_to_in_progress=flipped_status,
+                    clear_queue_entry_id=valid_entry.id,
+                    clear_agent_pending_id=agent.id,
+                )
+                claimed_locked_at = claimed_slot.locked_at
+            finally:
+                self._reconciling = False
+
+            try:
+                cmd_id = await self._t3.send_prompt(agent.id, prompt)
+            except BaseException as exc:  # noqa: BLE001
+                log.warning(
+                    "Auto-drain prompt failed for issue %s on slot %s: %s",
+                    item.id,
+                    slot_id,
+                    exc,
+                )
+                self._reconciling = True
+                try:
+                    cur_slot = store.find_one(id=slot_id)
+                    if (
+                        isinstance(cur_slot, WorktreeSlot)
+                        and cur_slot.active_issue_id == item.id
+                        and cur_slot.locked_at == claimed_locked_at
+                    ):
+                        release_worktree_slot(store, slot_id)
+                    if flipped_status:
+                        _rollback_item_status(store, item.id, "in-progress", prev_status)
+                    _restore_queued_action(store, valid_entry)
+                finally:
+                    self._reconciling = False
+                if not isinstance(exc, Exception):
+                    raise
+                self._drain_errors[slot_id] = f"Auto-dispatch failed: {exc}"
+                return None
+
+            self._drain_errors.pop(slot_id, None)
+            return {
+                "status": "dispatched",
+                "slot_id": slot_id,
+                "issue_id": item.id,
+                "agent_id": agent.id,
+                "action_kind": valid_entry.action_kind,
+                "command_id": cmd_id,
+            }
+
+    async def dispatch_issue(
+        self,
+        item_id: str,
+        kind: str,
+        *,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Dispatch or queue a next-action for `item_id` using deterministic worktree lock rules."""
+        clean_kind = (kind or "").strip().lower()
+        if clean_kind not in VALID_DISPATCH_KINDS:
+            raise ValueError(
+                f"Invalid dispatch kind {kind!r}; expected one of {', '.join(VALID_DISPATCH_KINDS)}"
+            )
+
+        store = self._storage.store
+        for _attempt in range(3):
+            pre_item = store.find_one(id=item_id)
+            if not isinstance(pre_item, TaskItem):
+                raise KeyError(f"TaskItem {item_id!r} not found")
+
+            pre_project_id, pre_slot = get_effective_worktree_slot(
+                store, pre_item.id, ensure_primary=True
+            )
+
+            # Outside any Project -> immediate dispatch (no locking/queuing)
+            if pre_slot is None or pre_project_id is None:
+                agent = self._find_usable_local_agent(pre_item.id)
+                if agent is None:
+                    raise ValueError(f"TaskItem {item_id!r} has no active local T3 agent assigned")
+                if self._t3 is None or not self._t3.connected:
+                    raise ConnectionError("Triage Tree is not connected to local T3 Code server")
+                prompt = format_dispatch_prompt(self._storage, pre_item, clean_kind)
+                cmd_id = await self._t3.send_prompt(agent.id, prompt)
+                _clear_agent_pending(store, agent.id)
+                return {
+                    "status": "dispatched",
+                    "issue_id": pre_item.id,
+                    "agent_id": agent.id,
+                    "action_kind": clean_kind,
+                    "command_id": cmd_id,
+                    "prompt": prompt,
+                    "locked_notice": False,
+                }
+
+            async with self._slot_lock(pre_slot.id):
+                # Re-validate issue, agent, and effective slot INSIDE the mutex
+                item = store.find_one(id=item_id)
+                if not isinstance(item, TaskItem):
+                    raise KeyError(f"TaskItem {item_id!r} not found")
+
+                project_id, cur_slot = get_effective_worktree_slot(
+                    store, item.id, ensure_primary=True
+                )
+                if cur_slot is None or project_id is None:
+                    continue
+                if cur_slot.id != pre_slot.id:
+                    # Issue moved or rebound while waiting for the mutex — retry on new slot
+                    continue
+
+                agent = self._find_usable_local_agent(item.id)
+                if agent is None:
+                    raise ValueError(f"TaskItem {item_id!r} has no active local T3 agent assigned")
+
+                if cur_slot.active_issue_id and self._should_release_slot(cur_slot):
+                    cur_slot = release_worktree_slot(store, cur_slot.id) or cur_slot
+
+                ws = get_project_workspace(store, project_id)
+                repo_path = ws.repo_path if ws else None
+                wt_compatible = is_agent_worktree_compatible(
+                    agent.worktree_path,
+                    cur_slot,
+                    repo_path,
+                    agent_t3_project_id=agent.t3_project_id,
+                    project_t3_project_id=self._project_t3_id(project_id),
+                )
+                if not force and not wt_compatible:
+                    agent_wt_label = agent.branch or agent.worktree_path or "main"
+                    slot_label = cur_slot.branch or cur_slot.worktree_path or "main"
+                    raise ValueError(
+                        f'Worktree mismatch: agent "{agent.name}" is on "{agent_wt_label}" '
+                        f'but issue targets "{slot_label}". Spawn/assign a matching agent, '
+                        f"change the issue's worktree, or Shift+click to override."
+                    )
+
+                locked_by_other = bool(
+                    cur_slot.active_issue_id and cur_slot.active_issue_id != item.id
+                )
+                slot_queue = [
+                    e
+                    for e in store.find(type=QueuedAction, parent_id=cur_slot.id)
+                    if isinstance(e, QueuedAction) and not self._is_queue_entry_stale(cur_slot, e)
+                ]
+                has_queue_ahead = any(qa.issue_id != item.id for qa in slot_queue)
+
+                active_other_title: str | None = None
+                if locked_by_other and cur_slot.active_issue_id:
+                    other_ent = store.find_one(id=cur_slot.active_issue_id)
+                    active_other_title = (
+                        other_ent.title
+                        if isinstance(other_ent, TaskItem) and other_ent.title
+                        else cur_slot.active_issue_id
+                    )
+
+                # Lock-respecting action while locked by another issue OR behind an existing queue -> enqueue
+                if (
+                    clean_kind in LOCK_RESPECTING_ACTIONS
+                    and (locked_by_other or has_queue_ahead)
+                    and not force
+                ):
+                    entry = enqueue_worktree_action(
+                        store,
+                        cur_slot.id,
+                        item.id,
+                        clean_kind,
+                        agent_id=agent.id,
+                        clear_agent_pending_id=agent.id,
+                    )
+                    return {
+                        "status": "queued",
+                        "slot_id": cur_slot.id,
+                        "issue_id": item.id,
+                        "agent_id": agent.id,
+                        "action_kind": clean_kind,
+                        "entry": dump_to_dict(entry),
+                        "locked_by_issue_id": cur_slot.active_issue_id,
+                        "locked_by_title": active_other_title,
+                    }
+
+                if self._t3 is None or not self._t3.connected:
+                    raise ConnectionError("Triage Tree is not connected to local T3 Code server")
+
+                existing_qa = next(
+                    (
+                        e
+                        for e in store.find(type=QueuedAction)
+                        if isinstance(e, QueuedAction) and e.issue_id == item.id
+                    ),
+                    None,
+                )
+
+                newly_claimed = False
+                claimed_locked_at: str | None = None
+                prev_status = item.status
+                flipped_status = False
+                should_claim = (
+                    clean_kind in LOCK_RESPECTING_ACTIONS
+                    and not locked_by_other
+                    and wt_compatible
+                )
+                if should_claim:
+                    self._manually_released.discard((cur_slot.id, item.id))
+                    newly_claimed = cur_slot.active_issue_id != item.id
+                    flipped_status = prev_status == "ready" and clean_kind == "implement"
+                    self._reconciling = True
+                    try:
+                        cur_slot = claim_worktree_slot(
+                            store,
+                            cur_slot.id,
+                            item.id,
+                            flip_ready_to_in_progress=flipped_status,
+                            clear_agent_pending_id=agent.id,
+                        )
+                        claimed_locked_at = cur_slot.locked_at
+                    finally:
+                        self._reconciling = False
+                else:
+                    _clear_agent_pending(store, agent.id)
+
+                refreshed_item = store.find_one(id=item.id)
+                assert isinstance(refreshed_item, TaskItem)
+                prompt = format_dispatch_prompt(
+                    self._storage,
+                    refreshed_item,
+                    clean_kind,
+                    locked_by_other_title=active_other_title if locked_by_other else None,
+                )
+                try:
+                    cmd_id = await self._t3.send_prompt(agent.id, prompt)
+                except BaseException:
+                    if newly_claimed or flipped_status:
+                        self._reconciling = True
+                        try:
+                            if newly_claimed:
+                                live_slot = store.find_one(id=cur_slot.id)
+                                if (
+                                    isinstance(live_slot, WorktreeSlot)
+                                    and live_slot.active_issue_id == item.id
+                                    and live_slot.locked_at == claimed_locked_at
+                                ):
+                                    release_worktree_slot(store, cur_slot.id)
+                            if flipped_status:
+                                _rollback_item_status(store, item.id, "in-progress", prev_status)
+                        finally:
+                            self._reconciling = False
+                    raise
+
+                # Only remove any prior queued entry after send_prompt succeeded
+                if existing_qa is not None:
+                    remove_queued_action(store, existing_qa.id)
+
+                return {
+                    "status": "dispatched",
+                    "slot_id": cur_slot.id,
+                    "issue_id": item.id,
+                    "agent_id": agent.id,
+                    "action_kind": clean_kind,
+                    "command_id": cmd_id,
+                    "prompt": prompt,
+                    "locked_notice": bool(
+                        locked_by_other and clean_kind not in LOCK_RESPECTING_ACTIONS
+                    ),
+                }
+
+        raise RuntimeError(f"Worktree binding for issue {item_id!r} changed repeatedly; retry dispatch")
+
+    async def manual_release_slot(self, slot_id: str) -> dict[str, Any]:
+        async with self._slot_lock(slot_id):
+            slot = self._storage.store.find_one(id=slot_id)
+            if not isinstance(slot, WorktreeSlot):
+                raise KeyError(f"WorktreeSlot {slot_id!r} not found")
+            prev_holder = slot.active_issue_id
+            if prev_holder:
+                self._manually_released.add((slot_id, prev_holder))
+            self._reconciling = True
+            try:
+                released = release_worktree_slot(self._storage.store, slot_id)
+            finally:
+                self._reconciling = False
+            self._drain_errors.pop(slot_id, None)
+        drained = await self.drain_slot(slot_id)
+        return {
+            "ok": True,
+            "slot": dump_to_dict(released) if released else None,
+            "drained": drained,
+        }
+
+    def cancel_queued_action(self, slot_id: str, entry_id: str) -> bool:
+        entry = self._storage.store.find_one(id=entry_id)
+        if not isinstance(entry, QueuedAction) or entry.parent_id != slot_id:
+            return False
+        self._drain_errors.pop(slot_id, None)
+        return remove_queued_action(self._storage.store, entry_id)
+
+    def reorder_queue(self, slot_id: str, entry_id: str, new_index: int) -> list[dict[str, Any]]:
+        entries = reorder_queued_action(self._storage.store, slot_id, entry_id, new_index)
+        return [dump_to_dict(e) for e in entries]

@@ -138,6 +138,11 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
     if (!menu || !pos) return null;
 
     const boundProjId = state.getBoundT3ProjectId(menu.itemId);
+    const issueWorktreeSlot = !menu.isFolder
+      ? state.getEffectiveWorktreeSlotForIssue(menu.itemId)
+      : null;
+    const nonPrimaryWorktree =
+      issueWorktreeSlot && !issueWorktreeSlot.isPrimary ? issueWorktreeSlot : null;
     const defaultProject =
       (boundProjId ? projects.find((p) => p.id === boundProjId) : undefined) ??
       projects.find((p) => p.id === catalog.default_project_id) ??
@@ -146,11 +151,12 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
     const defaultSel =
       defaultProject?.default_model_selection ?? catalog.default_model_selection;
     const defaultModelName = (() => {
-      if (!defaultSel) return "T3 default";
+      const wtSuffix = nonPrimaryWorktree ? ` · ⎇ ${nonPrimaryWorktree.label}` : "";
+      if (!defaultSel) return `T3 default${wtSuffix}`;
       const prov = providers.find((p) => p.id === defaultSel.instanceId);
       const m = prov?.models.find((mod) => mod.slug === defaultSel.model);
       const label = m?.name || defaultSel.model;
-      return defaultProject ? `${defaultProject.title} · ${label}` : label;
+      return `${defaultProject ? `${defaultProject.title} · ${label}` : label}${wtSuffix}`;
     })();
 
     const handleSelectProject = (nextProjId: string) => {
@@ -224,6 +230,8 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           projectId: chosenProjectId,
           modelSelection,
           title,
+          worktreePath: nonPrimaryWorktree?.worktreePath ?? undefined,
+          branch: nonPrimaryWorktree?.branch ?? undefined,
           notify: false,
         });
         const envId = state.t3EnvironmentId;

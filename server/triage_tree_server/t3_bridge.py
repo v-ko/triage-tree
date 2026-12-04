@@ -325,6 +325,14 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         if isinstance(raw_project_id, str) and raw_project_id.strip()
         else None
     )
+    raw_wt = thread.get("worktreePath")
+    worktree_path = (
+        raw_wt.strip() if isinstance(raw_wt, str) and raw_wt.strip() else None
+    )
+    raw_branch = thread.get("branch")
+    branch = (
+        raw_branch.strip() if isinstance(raw_branch, str) and raw_branch.strip() else None
+    )
 
     ctx_usage = _parse_context_usage(thread.get("contextUsage"))
 
@@ -332,6 +340,8 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         "thread_id": tid,
         "title": str(thread.get("title") or "New thread"),
         "t3_project_id": t3_project_id,
+        "worktree_path": worktree_path,
+        "branch": branch,
         "status": raw_status,
         "display_state": display_state,
         "settled": settled,
@@ -540,6 +550,10 @@ class T3BridgeService:
         self._active_t3_pinned_at_ms: float = 0.0
         self._ignored_visit_until: dict[str, float] = {}
         self._task: asyncio.Task[None] | None = None
+        self._connected_callbacks: list[Callable[[bool], None]] = []
+
+    def add_connected_callback(self, cb: Callable[[bool], None]) -> None:
+        self._connected_callbacks.append(cb)
 
     def attach_storage(self, storage: Any) -> None:
         """Bind the SivKit StorageService so T3 thread state syncs directly into the store."""
@@ -586,10 +600,23 @@ class T3BridgeService:
         for pid, proj in self._projects.items():
             root = str(proj.get("workspaceRoot") or "")
             title = str(proj.get("title") or (Path(root).name if root else pid))
+            raw_tracked = proj.get("trackedFolders") or []
+            tracked_folders: list[dict[str, str]] = []
+            if isinstance(raw_tracked, list):
+                for tf in raw_tracked:
+                    if not isinstance(tf, dict):
+                        continue
+                    tf_path = str(tf.get("path") or "").strip()
+                    if not tf_path:
+                        continue
+                    tf_name = str(tf.get("name") or Path(tf_path).name).strip()
+                    tracked_folders.append({"name": tf_name, "path": tf_path})
+            tracked_folders.sort(key=lambda f: f["name"].lower())
             entry: dict[str, Any] = {
                 "id": pid,
                 "title": title,
                 "workspace_root": root,
+                "tracked_folders": tracked_folders,
                 "default_model_selection": (
                     dict(proj["defaultModelSelection"])
                     if isinstance(proj.get("defaultModelSelection"), dict)
@@ -687,7 +714,12 @@ class T3BridgeService:
         self._set_connected(False)
 
     def _set_connected(self, connected: bool) -> None:
+        changed = self._connected != connected
         self._connected = connected
+        if changed:
+            for cb in list(self._connected_callbacks):
+                with suppress(Exception):
+                    cb(connected)
 
     async def _run_loop(self) -> None:
         while True:
@@ -1112,6 +1144,8 @@ class T3BridgeService:
         project_id: str | None = None,
         title: str | None = None,
         model_selection: dict[str, Any] | None = None,
+        branch: str | None = None,
+        worktree_path: str | None = None,
     ) -> dict[str, Any]:
         """Create a new local T3 thread, using a random Bulgarian name as title by default."""
         conn = self._require_connection()
@@ -1141,6 +1175,9 @@ class T3BridgeService:
             ]
             clean_title = pick_bulgarian_name(used_titles)
 
+        clean_branch = (branch or "").strip() or None
+        clean_wt = (worktree_path or "").strip() or None
+
         thread_id = str(uuid.uuid4())
         cmd: dict[str, Any] = {
             "type": "thread.create",
@@ -1151,8 +1188,8 @@ class T3BridgeService:
             "modelSelection": resolved_selection,
             "runtimeMode": "full-access",
             "interactionMode": "default",
-            "branch": None,
-            "worktreePath": None,
+            "branch": clean_branch,
+            "worktreePath": clean_wt,
             "createdBy": "user",
             "creationSource": "web",
         }
@@ -1166,6 +1203,8 @@ class T3BridgeService:
             "title": clean_title,
             "project_id": resolved_project_id,
             "model_selection": resolved_selection,
+            "branch": clean_branch,
+            "worktree_path": clean_wt,
         }
 
     async def fork_thread(

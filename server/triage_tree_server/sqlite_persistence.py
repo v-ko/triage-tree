@@ -68,6 +68,8 @@ def _make_t3_thread_dict(
         "created_at": created_at,
         "environment_id": environment_id,
         "t3_project_id": None,
+        "worktree_path": None,
+        "branch": None,
         "raw_status": "idle",
         "settled": False,
         "unread": False,

@@ -4,11 +4,15 @@ import {
   AgentViewState,
   AppViewState,
   FolderViewState,
+  IssueWorktreeBindingViewState,
   KanbanCardViewState,
   KanbanColumnViewState,
   NoteViewState,
+  ProjectWorkspaceViewState,
+  QueuedActionViewState,
   SuggestionViewState,
   TaskItemViewState,
+  WorktreeSlotViewState,
 } from "../AppViewState";
 import { TriageStore } from "../TriageStorage";
 import { Agent } from "../model/Agent";
@@ -17,6 +21,12 @@ import { KanbanCard, KanbanColumn } from "../model/Kanban";
 import { Note } from "../model/Note";
 import { Suggestion } from "../model/Suggestion";
 import { TaskItem } from "../model/TaskItem";
+import {
+  IssueWorktreeBinding,
+  ProjectWorkspace,
+  QueuedAction,
+  WorktreeSlot,
+} from "../model/Worktree";
 
 function clearTreeNodeSelection(appState: AppViewState, id: string): void {
   appState.collapsedIds.delete(id);
@@ -63,6 +73,17 @@ export function mainProjection(
         appState.kanbanColumnsById.set(entity.id, new KanbanColumnViewState(entity));
       } else if (entity instanceof KanbanCard) {
         appState.kanbanCardsById.set(entity.id, new KanbanCardViewState(entity));
+      } else if (entity instanceof ProjectWorkspace) {
+        appState.projectWorkspacesById.set(entity.id, new ProjectWorkspaceViewState(entity));
+      } else if (entity instanceof WorktreeSlot) {
+        appState.worktreeSlotsById.set(entity.id, new WorktreeSlotViewState(entity));
+      } else if (entity instanceof IssueWorktreeBinding) {
+        appState.issueWorktreeBindingsById.set(
+          entity.id,
+          new IssueWorktreeBindingViewState(entity)
+        );
+      } else if (entity instanceof QueuedAction) {
+        appState.queuedActionsById.set(entity.id, new QueuedActionViewState(entity));
       }
     }
     appState.hasPersistedCollapsedIds = true;
@@ -97,6 +118,18 @@ export function mainProjection(
       }
       if (appState.kanbanCardsById.has(id)) {
         appState.kanbanCardsById.delete(id);
+      }
+      if (appState.projectWorkspacesById.has(id)) {
+        appState.projectWorkspacesById.delete(id);
+      }
+      if (appState.worktreeSlotsById.has(id)) {
+        appState.worktreeSlotsById.delete(id);
+      }
+      if (appState.issueWorktreeBindingsById.has(id)) {
+        appState.issueWorktreeBindingsById.delete(id);
+      }
+      if (appState.queuedActionsById.has(id)) {
+        appState.queuedActionsById.delete(id);
       }
       continue;
     }
@@ -139,6 +172,26 @@ export function mainProjection(
       const existing = appState.kanbanCardsById.get(id);
       if (existing) existing.update(entity);
       else appState.kanbanCardsById.set(id, new KanbanCardViewState(entity));
+    } else if (entity instanceof ProjectWorkspace) {
+      const existing = appState.projectWorkspacesById.get(id);
+      if (existing) existing.update(entity);
+      else appState.projectWorkspacesById.set(id, new ProjectWorkspaceViewState(entity));
+    } else if (entity instanceof WorktreeSlot) {
+      const existing = appState.worktreeSlotsById.get(id);
+      if (existing) existing.update(entity);
+      else appState.worktreeSlotsById.set(id, new WorktreeSlotViewState(entity));
+    } else if (entity instanceof IssueWorktreeBinding) {
+      const existing = appState.issueWorktreeBindingsById.get(id);
+      if (existing) existing.update(entity);
+      else
+        appState.issueWorktreeBindingsById.set(
+          id,
+          new IssueWorktreeBindingViewState(entity)
+        );
+    } else if (entity instanceof QueuedAction) {
+      const existing = appState.queuedActionsById.get(id);
+      if (existing) existing.update(entity);
+      else appState.queuedActionsById.set(id, new QueuedActionViewState(entity));
     }
   }
 }

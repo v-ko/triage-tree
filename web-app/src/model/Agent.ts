@@ -50,6 +50,8 @@ export abstract class Agent<T extends AgentData = AgentData> extends Entity<T> {
 export interface T3ThreadData extends AgentData {
   environment_id: string | null;
   t3_project_id: string | null;
+  worktree_path: string | null;
+  branch: string | null;
   raw_status: string;
   settled: boolean;
   unread: boolean;
@@ -73,6 +75,8 @@ export class T3Thread extends Agent<T3ThreadData> {
     name?: string;
     environmentId?: string | null;
     t3ProjectId?: string | null;
+    worktreePath?: string | null;
+    branch?: string | null;
     rank?: number;
     pendingDispatch?: boolean;
   }): T3Thread {
@@ -87,6 +91,8 @@ export class T3Thread extends Agent<T3ThreadData> {
       created_at: new Date().toISOString(),
       environment_id: opts.environmentId ?? null,
       t3_project_id: opts.t3ProjectId ?? null,
+      worktree_path: opts.worktreePath ?? null,
+      branch: opts.branch ?? null,
       raw_status: "idle",
       settled: false,
       unread: false,
@@ -108,6 +114,12 @@ export class T3Thread extends Agent<T3ThreadData> {
   }
   get t3ProjectId(): string | null {
     return this._data.t3_project_id;
+  }
+  get worktreePath(): string | null {
+    return this._data.worktree_path ?? null;
+  }
+  get branch(): string | null {
+    return this._data.branch ?? null;
   }
   get rawStatus(): string {
     return this._data.raw_status;

@@ -451,7 +451,8 @@ class NoteActions {
   async dispatchAssignedAgent(
     state: AppViewState,
     itemId: string,
-    kind: AgentDispatchKind
+    kind: AgentDispatchKind,
+    opts?: { force?: boolean }
   ): Promise<void> {
     const store = triage.storage.store;
     const item = store.getItem(itemId);
@@ -459,9 +460,30 @@ class NoteActions {
     const agent = store.agentsOf(item.id)[0];
     if (!agent || !(agent instanceof T3Thread)) return;
 
-    const prompt = formatAgentDispatchPrompt(state, item, kind);
-    await triage.t3.sendPrompt(agent.id, prompt);
-    this.dismissAgentPending(state, agent.id);
+    try {
+      const res = await triage.worktrees.dispatchIssue(item.id, kind, Boolean(opts?.force));
+      if (res.status === "queued") {
+        const holder = res.locked_by_title ? ` (locked by "${res.locked_by_title}")` : "";
+        this.setStatusBanner(
+          state,
+          { kind: "info", message: `Queued ${kind} for "${item.title}"${holder}` },
+          4000
+        );
+      } else if (res.locked_notice) {
+        this.setStatusBanner(
+          state,
+          {
+            kind: "info",
+            message: `Sent ${kind} with read-only worktree lock reminder`,
+          },
+          4000
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setStatusBanner(state, { kind: "error", message: msg }, 7000);
+      throw err;
+    }
   }
 
   @action

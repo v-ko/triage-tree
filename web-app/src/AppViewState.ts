@@ -67,6 +67,20 @@ import {
   upcomingPeriodicDueDate,
 } from "./model/TaskItem";
 import { TreeNode } from "./model/TreeNode";
+import {
+  IssueWorktreeBinding,
+  IssueWorktreeBindingData,
+  issueWorktreeBindingId,
+  primaryWorktreeSlotId,
+  ProjectWorkspace,
+  ProjectWorkspaceData,
+  projectWorkspaceId,
+  QueuedAction,
+  QueuedActionData,
+  WorktreeSlot,
+  WorktreeSlotData,
+  worktreeSlotLabel,
+} from "./model/Worktree";
 import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
 import { type ThreadOpenTarget } from "./model/UserSettings";
 import {
@@ -737,6 +751,12 @@ export class AgentViewState extends ProjectedViewState {
   get activeInT3(): boolean {
     return Boolean(this._t3?.active_in_t3);
   }
+  get worktreePath(): string | null {
+    return this._t3?.worktree_path ?? null;
+  }
+  get branch(): string | null {
+    return this._t3?.branch ?? null;
+  }
   get contextUsedTokens(): number | null {
     const v = this._t3?.context_used_tokens;
     return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
@@ -878,6 +898,147 @@ export class SuggestionViewState extends ProjectedViewState {
   }
 }
 
+export class ProjectWorkspaceViewState extends ProjectedViewState {
+  _data: ProjectWorkspaceData;
+
+  constructor(entity: ProjectWorkspace) {
+    super();
+    this._data = entity.data();
+    makeObservable(this, {
+      _data: observable,
+    });
+  }
+
+  update(entity: ProjectWorkspace): void {
+    this._data = entity.data();
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get projectId(): string {
+    return this._data.parent_id;
+  }
+  get repoPath(): string | null {
+    return this._data.repo_path;
+  }
+  get worktreesBaseDir(): string | null {
+    return this._data.worktrees_base_dir;
+  }
+}
+
+export class WorktreeSlotViewState extends ProjectedViewState {
+  _data: WorktreeSlotData;
+
+  constructor(entity: WorktreeSlot) {
+    super();
+    this._data = entity.data();
+    makeObservable(this, {
+      _data: observable,
+    });
+  }
+
+  update(entity: WorktreeSlot): void {
+    this._data = entity.data();
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get projectId(): string {
+    return this._data.parent_id;
+  }
+  get isPrimary(): boolean {
+    return Boolean(this._data.is_primary);
+  }
+  get worktreePath(): string | null {
+    return this._data.worktree_path;
+  }
+  get branch(): string | null {
+    return this._data.branch;
+  }
+  get label(): string {
+    return worktreeSlotLabel({
+      branch: this.branch,
+      worktreePath: this.worktreePath,
+      isPrimary: this.isPrimary,
+    });
+  }
+  get activeIssueId(): string | null {
+    return this._data.active_issue_id;
+  }
+  get lockedAt(): string | null {
+    return this._data.locked_at;
+  }
+  get rank(): number {
+    return this._data.rank;
+  }
+}
+
+export class IssueWorktreeBindingViewState extends ProjectedViewState {
+  _data: IssueWorktreeBindingData;
+
+  constructor(entity: IssueWorktreeBinding) {
+    super();
+    this._data = entity.data();
+    makeObservable(this, {
+      _data: observable,
+    });
+  }
+
+  update(entity: IssueWorktreeBinding): void {
+    this._data = entity.data();
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get slotId(): string {
+    return this._data.parent_id;
+  }
+  get issueId(): string {
+    return this._data.issue_id;
+  }
+}
+
+export class QueuedActionViewState extends ProjectedViewState {
+  _data: QueuedActionData;
+
+  constructor(entity: QueuedAction) {
+    super();
+    this._data = entity.data();
+    makeObservable(this, {
+      _data: observable,
+    });
+  }
+
+  update(entity: QueuedAction): void {
+    this._data = entity.data();
+  }
+
+  get id(): string {
+    return this._data.id;
+  }
+  get slotId(): string {
+    return this._data.parent_id;
+  }
+  get issueId(): string {
+    return this._data.issue_id;
+  }
+  get actionKind(): string {
+    return this._data.action_kind;
+  }
+  get agentId(): string | null {
+    return this._data.agent_id;
+  }
+  get rank(): number {
+    return this._data.rank;
+  }
+  get queuedAt(): string {
+    return this._data.queued_at;
+  }
+}
+
 export class AppViewState {
   connected: boolean = false;
   configConnected: boolean = false;
@@ -889,6 +1050,10 @@ export class AppViewState {
   suggestionsById: ObservableMap<string, SuggestionViewState> = observable.map();
   kanbanColumnsById: ObservableMap<string, KanbanColumnViewState> = observable.map();
   kanbanCardsById: ObservableMap<string, KanbanCardViewState> = observable.map();
+  projectWorkspacesById: ObservableMap<string, ProjectWorkspaceViewState> = observable.map();
+  worktreeSlotsById: ObservableMap<string, WorktreeSlotViewState> = observable.map();
+  issueWorktreeBindingsById: ObservableMap<string, IssueWorktreeBindingViewState> = observable.map();
+  queuedActionsById: ObservableMap<string, QueuedActionViewState> = observable.map();
 
   t3Connected: boolean = false;
   t3EnvironmentId: string | null = null;
@@ -971,6 +1136,10 @@ export class AppViewState {
       suggestionsById: observable,
       kanbanColumnsById: observable,
       kanbanCardsById: observable,
+      projectWorkspacesById: observable,
+      worktreeSlotsById: observable,
+      issueWorktreeBindingsById: observable,
+      queuedActionsById: observable,
       t3Connected: observable,
       t3EnvironmentId: observable,
       t3ActiveThreadId: observable,
@@ -1284,6 +1453,87 @@ export class AppViewState {
     const proj = this.t3Catalog.projects.find((p) => p.id === projectId);
     const root = proj?.workspace_root?.trim();
     return root || null;
+  }
+
+  /** Nearest enclosing Folder with `isProject === true`, or null if outside any Project. */
+  getEnclosingProjectId(nodeId: string): string | null {
+    let cur = this.getTreeNode(nodeId);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.nodeKind === "folder" && cur.isProject && !cur.isArchivedSelf) return cur.id;
+      cur = this.getTreeNode(cur.parentId);
+    }
+    return null;
+  }
+
+  getProjectWorkspace(projectId: string): ProjectWorkspaceViewState | null {
+    return this.projectWorkspacesById.get(projectWorkspaceId(projectId)) ?? null;
+  }
+
+  getWorktreeSlotsForProject(projectId: string): WorktreeSlotViewState[] {
+    const list: WorktreeSlotViewState[] = [];
+    for (const slot of this.worktreeSlotsById.values()) {
+      if (slot.projectId === projectId) list.push(slot);
+    }
+    list.sort((a, b) => {
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+      return a.rank - b.rank || a.id.localeCompare(b.id);
+    });
+    return list;
+  }
+
+  getPrimaryWorktreeSlot(projectId: string): WorktreeSlotViewState | null {
+    const byId = this.worktreeSlotsById.get(primaryWorktreeSlotId(projectId));
+    if (byId) return byId;
+    for (const slot of this.worktreeSlotsById.values()) {
+      if (slot.projectId === projectId && slot.isPrimary) return slot;
+    }
+    return null;
+  }
+
+  getExplicitWorktreeSlotForIssue(issueId: string): WorktreeSlotViewState | null {
+    const projectId = this.getEnclosingProjectId(issueId);
+    if (!projectId) return null;
+    const binding = this.issueWorktreeBindingsById.get(issueWorktreeBindingId(issueId));
+    if (!binding) return null;
+    const slot = this.worktreeSlotsById.get(binding.slotId) ?? null;
+    return slot && slot.projectId === projectId ? slot : null;
+  }
+
+  /** Effective WorktreeSlot for an issue (explicit binding, or enclosing Project's primary slot). */
+  getEffectiveWorktreeSlotForIssue(issueId: string): WorktreeSlotViewState | null {
+    const projectId = this.getEnclosingProjectId(issueId);
+    if (!projectId) return null;
+    const explicit = this.getExplicitWorktreeSlotForIssue(issueId);
+    if (explicit && explicit.projectId === projectId) return explicit;
+    return this.getPrimaryWorktreeSlot(projectId);
+  }
+
+  getQueuedActionsForSlot(slotId: string): QueuedActionViewState[] {
+    const list: QueuedActionViewState[] = [];
+    for (const qa of this.queuedActionsById.values()) {
+      if (qa.slotId === slotId) list.push(qa);
+    }
+    list.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
+    return list;
+  }
+
+  getQueuedActionForIssue(
+    issueId: string
+  ): { entry: QueuedActionViewState; position: number; slot: WorktreeSlotViewState | null } | null {
+    for (const qa of this.queuedActionsById.values()) {
+      if (qa.issueId === issueId) {
+        const list = this.getQueuedActionsForSlot(qa.slotId);
+        const idx = list.findIndex((x) => x.id === qa.id);
+        return {
+          entry: qa,
+          position: idx >= 0 ? idx + 1 : 1,
+          slot: this.worktreeSlotsById.get(qa.slotId) ?? null,
+        };
+      }
+    }
+    return null;
   }
 
   /** Active TaskItem/Folder cards explicitly parked in Buffer (if any). */
