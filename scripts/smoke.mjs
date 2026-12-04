@@ -1092,35 +1092,61 @@ async function run() {
       "Menubar Horizon updated to 1m"
     );
 
-    // Toggle combined Priority column checkbox -> open 2D rectangular diagram -> drag/click -> undo -> uncheck
+    // Toggle combined Priority column checkbox -> test stacked Start + Importance sliders, target-date scrub pill & live score
     await page.click('.col-combine-toggle input[type="checkbox"]');
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('.tree-col-hdr-priority')) && !document.querySelector('.tree-col-hdr-phase')`),
       "Combined Priority column active"
     );
-    await page.click(`#treePane .row[data-id="${taskB}"] .row-priority-col`);
+    assert.equal(
+      await page.evaluate(
+        `document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-watermark')?.textContent === 'start' &&
+         document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-imp .priority-track-watermark')?.textContent === 'imp'`
+      ),
+      true,
+      "Stacked Start and Imp tracks render watermarks"
+    );
+    // Slide Start track on taskB and confirm floating target-date scrub pill appears while dragging, then clears on left-edge click
+    const startTrackBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .priority-track-start`);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: startTrackBox.left + startTrackBox.width * 0.45,
+      y: startTrackBox.y,
+      button: "left",
+      clickCount: 1,
+    });
     await waitFor(
       () =>
         page.evaluate(
-          `Boolean(document.querySelector('.priority-2d-popover')) &&
-           Boolean(document.querySelector('.priority-2d-heatmap')) &&
-           Boolean(document.querySelector('.priority-2d-legend')) &&
-           document.querySelectorAll('.priority-2d-val-card').length === 3`
+          `Boolean(document.querySelector('.priority-scrub-pill .priority-scrub-date')?.textContent)`
         ),
-      "2D Priority diagram popover rendered with heatmap, legend, and live values"
+      "Floating target-date scrub pill shown while sliding Start track"
     );
-    const hitBox = await page.boxCenter(".priority-2d-hit");
-    await page.mouseClick(hitBox.left + hitBox.width * 0.45, hitBox.top + hitBox.height * 0.2);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: startTrackBox.left + startTrackBox.width * 0.45,
+      y: startTrackBox.y,
+      button: "left",
+      clickCount: 1,
+    });
     await waitFor(
       () =>
         page.evaluate(
-          `Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-col-sub')?.textContent?.includes('·'))`
+          `!document.querySelector('.priority-scrub-pill') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-val')?.textContent) &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-stack-score.has-value')?.textContent)`
         ),
-      "2D click set both Start date and Importance atomically"
+      "Stacked Start slider set start date and updated live Priority score"
     );
-    await page.press("Escape");
-    await waitFor(() => page.evaluate(`!document.querySelector('.priority-2d-popover')`), "2D popover closed via Escape");
-    await page.press("z", { ctrl: true }); // Undo 2D change so taskB stays unscheduled for Priority Queue checks
+    // Click left edge of Start track to clear start date back cleanly
+    await page.mouseClick(startTrackBox.left + 1, startTrackBox.y);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-val')`
+        ),
+      "Stacked Start slider left edge cleared start date"
+    );
     await page.click('.col-combine-toggle input[type="checkbox"]');
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('.tree-col-hdr-phase')) && Boolean(document.querySelector('.tree-col-hdr-importance'))`),

@@ -243,23 +243,6 @@ export function parsePriorityFormula(raw: unknown): PriorityFormulaId | undefine
   return undefined;
 }
 
-/**
- * Evaluate the continuous 2D priority surface `(daysToStart, importance) -> [0, 10]`
- * across a Horizon span `spanDays` using the active formula.
- */
-export function evaluatePrioritySurfaceScore(
-  formulaId: PriorityFormulaId,
-  importance: number,
-  daysToStart: number,
-  spanDays: number
-): number {
-  const spec = getPriorityFormula(formulaId);
-  const clampedImp = clamp(importance, 0, 10);
-  const safeSpan = Math.max(1, spanDays);
-  const tau = daysToStart / safeSpan;
-  return clamp(spec.evaluateScheduled(clampedImp, tau), 0, 10);
-}
-
 export function computePriorityScore(
   formulaId: PriorityFormulaId,
   input: PriorityScoreInput

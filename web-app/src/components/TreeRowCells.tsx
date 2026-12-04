@@ -1,16 +1,15 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState, VisibleTreeRow } from "../AppViewState";
 import { treeActions } from "../actions/tree";
 import {
   computeTomatoGrid,
   DURATION_STEPS,
-  horizonSpanDays,
   stepToDateIso,
+  todayIso,
 } from "../model/TaskItem";
-import { formatDeltaDaysCompact } from "../model/priorityScore";
 import { TomatoIcon } from "./Icons";
-import type { Priority2DPopoverState } from "./Priority2DPopover";
 
 function pixelToImportance(el: HTMLElement, clientX: number): number {
   const rect = el.getBoundingClientRect();
@@ -188,26 +187,102 @@ export const ImportanceCell: React.FC<{
   );
 });
 
+const SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function formatTargetDateShort(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!m) return isoDate;
+  const year = Number(m[1]);
+  const month = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, month, day));
+  if (Number.isNaN(d.getTime())) return isoDate;
+  const wd = SHORT_WEEKDAYS[d.getUTCDay()];
+  const mon = SHORT_MONTHS[d.getUTCMonth()];
+  const curYear = Number(todayIso().slice(0, 4));
+  return year !== curYear ? `${mon} ${day}, ${year}` : `${wd}, ${mon} ${day}`;
+}
+
 export const PriorityCell: React.FC<{
   state: AppViewState;
   row: VisibleTreeRow;
   linking: boolean;
-  isPopoverOpen: boolean;
-  onOpenPopover: (popover: Priority2DPopoverState) => void;
-}> = observer(({ state, row, linking, isPopoverOpen, onOpenPopover }) => {
+}> = observer(({ state, row, linking }) => {
+  const [startDrag, setStartDrag] = useState<{
+    step: number;
+    clientX: number;
+    topY: number;
+  } | null>(null);
+  const [impDrag, setImpDrag] = useState<number | null>(null);
+
   const { item } = row;
+  const closed = item.isDone || item.isRejected;
+  const canDragStart = !linking && !closed && !item.isPeriodicSelf;
   const hidePhase = item.isRejected || (item.isDone && !item.isPeriodicSelf);
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
-  const priority = state.computeNodePriority(item);
-  const hasStart = Boolean(
-    !hidePhase && (item.isPeriodicSelf || item.frozenUntil)
-  );
-  const hasImportance = item.importance > 0;
-  const hasValue = hasStart || hasImportance;
-  const clampedScore = Math.max(0, Math.min(10, priority.score));
-  const fillPct = hasValue ? Math.max(4, Math.round((clampedScore / 10) * 100)) : 0;
 
-  const tierClass = !hasValue
+  const isStartDragging = startDrag !== null;
+  const maxIdx = DURATION_STEPS.length - 1;
+  const startFillPct = isStartDragging
+    ? startDrag.step > 0
+      ? Math.max(5, Math.round((startDrag.step / maxIdx) * 100))
+      : 0
+    : phase === null
+      ? 0
+      : phase.fill === null
+        ? 100
+        : phase.fill > 0
+          ? Math.max(5, Math.round(phase.fill * 100))
+          : 0;
+
+  const startKind = isStartDragging
+    ? startDrag.step > 0
+      ? "due"
+      : null
+    : (phase?.kind ?? null);
+  const startLabel = isStartDragging
+    ? startDrag.step > 0
+      ? formatFreezeStepShort(startDrag.step)
+      : ""
+    : (phase?.label ?? "");
+  const showStartFill = isStartDragging ? startDrag.step > 0 : phase !== null;
+
+  const displayImp = impDrag !== null ? impDrag : item.importance;
+  const impFillPct = Math.max(0, Math.min(100, (displayImp / 10) * 100));
+
+  const dragStartIso =
+    isStartDragging ? (startDrag.step > 0 ? stepToDateIso(startDrag.step) : null) : undefined;
+  const livePriority = state.computeNodePriority(
+    item,
+    undefined,
+    isStartDragging || impDrag !== null
+      ? {
+          importance: impDrag !== null ? impDrag : undefined,
+          startDate: dragStartIso,
+        }
+      : undefined
+  );
+
+  const hasStartVal = isStartDragging
+    ? startDrag.step > 0
+    : Boolean(!hidePhase && (item.isPeriodicSelf || item.frozenUntil));
+  const hasAnyScore = hasStartVal || displayImp > 0;
+  const clampedScore = Math.max(0, Math.min(10, livePriority.score));
+  const scoreTier = !hasAnyScore
     ? ""
     : clampedScore >= 7
       ? "tier-high"
@@ -215,129 +290,177 @@ export const PriorityCell: React.FC<{
         ? "tier-mid"
         : "tier-low";
 
-  const spanDays = horizonSpanDays(state.priorityHorizon);
-  const rawDays = priority.daysToStart ?? 0;
-  const dotX =
-    2.5 +
-    (Math.max(0, Math.min(spanDays, rawDays)) / Math.max(1, spanDays)) * 17;
-  const dotY =
-    13.5 - (Math.max(0, Math.min(10, item.importance)) / 10) * 11;
+  const startTooltip = isStartDragging
+    ? startDrag.step > 0
+      ? `Starts in ${DURATION_STEPS[startDrag.step].label} (${stepToDateIso(startDrag.step)})`
+      : "Release to clear start date"
+    : canDragStart
+      ? phase
+        ? `${phase.tooltip} (click or drag to set start date; left edge clears)`
+        : "Click or drag to set start date (1d – 1y; left edge clears)"
+      : (phase?.tooltip ?? "No start date or periodic schedule");
 
-  const startShort = (() => {
-    if (!hasStart) return "";
-    if (phase?.ripened) return item.isPeriodicSelf ? "↻now" : "now";
-    if (priority.daysToStart !== null) {
-      const compact = formatDeltaDaysCompact(priority.daysToStart);
-      return item.isPeriodicSelf ? `↻${compact}` : compact;
-    }
-    return phase?.label || "";
-  })();
+  const impTooltip =
+    displayImp > 0
+      ? `Importance: ${displayImp.toFixed(1)} / 10.0 (click or drag to set; left edge clears)`
+      : "Click or drag to set importance (0.0 – 10.0)";
 
-  const subParts: string[] = [];
-  if (startShort) subParts.push(startShort);
-  if (hasImportance) subParts.push(item.importance.toFixed(1));
-  const subText = subParts.join("·");
-
-  const tooltip = hasValue
-    ? `${priority.tooltip}\n\nClick to open 2D Priority diagram`
-    : "Click to open 2D Priority diagram (set Start & Importance)";
+  const scrubPillLeft = startDrag
+    ? Math.max(66, Math.min(window.innerWidth - 66, startDrag.clientX))
+    : 0;
+  const scrubDateIso = startDrag && startDrag.step > 0 ? stepToDateIso(startDrag.step) : "";
 
   return (
     <div
       className={[
         "row-priority-col",
-        hasValue ? "has-value" : "",
-        tierClass,
-        phase?.kind === "periodic" ? "is-periodic" : "",
-        phase?.ripened ? "is-ripened" : "",
-        phase?.overflow ? "is-overflow" : "",
-        isPopoverOpen ? "popover-open" : "",
+        hasAnyScore ? "has-value" : "",
+        isStartDragging || impDrag !== null ? "is-dragging" : "",
       ]
         .filter(Boolean)
         .join(" ")}
-      role="button"
-      tabIndex={0}
-      aria-label={
-        hasValue
-          ? `Priority ${priority.score.toFixed(1)} (${subText}) — open 2D slider`
-          : "Set Priority (open 2D slider)"
-      }
-      aria-expanded={isPopoverOpen}
-      title={tooltip}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (linking) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        onOpenPopover({
-          itemId: item.id,
-          anchorRect: {
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-            width: rect.width,
-            height: rect.height,
-          },
-        });
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          e.stopPropagation();
-          if (linking) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          onOpenPopover({
-            itemId: item.id,
-            anchorRect: {
-              left: rect.left,
-              top: rect.top,
-              right: rect.right,
-              bottom: rect.bottom,
-              width: rect.width,
-              height: rect.height,
-            },
-          });
-        }
-      }}
+      onClick={(e) => e.stopPropagation()}
     >
-      {hasValue && (
-        <>
-          <div className="priority-col-fill" style={{ width: `${fillPct}%` }} />
-          <svg
-            className="priority-mini-plot"
-            width={22}
-            height={16}
-            viewBox="0 0 22 16"
-            aria-hidden="true"
+      <div className="priority-stack-tracks">
+        {/* Top half: Start / Periodic tiered slider (1d – 1y) */}
+        <div
+          className={[
+            "priority-track",
+            "priority-track-start",
+            canDragStart ? "draggable" : "",
+            isStartDragging ? "dragging" : "",
+            startKind ? `has-phase ${startKind}` : "",
+            !isStartDragging && phase?.ripened ? "ripened" : "",
+            !isStartDragging && phase?.overflow ? "overflow" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          title={startTooltip}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!canDragStart && !linking) {
+              treeActions.selectSingle(state, item.id, Boolean(state.detailId));
+            }
+          }}
+          onPointerDown={(e) => {
+            if (!canDragStart || e.button !== 0) return;
+            e.stopPropagation();
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            const rect = e.currentTarget.getBoundingClientRect();
+            setStartDrag({
+              step: pixelToFreezeStep(e.currentTarget, e.clientX),
+              clientX: e.clientX,
+              topY: rect.top,
+            });
+          }}
+          onPointerMove={(e) => {
+            if (startDrag === null) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            setStartDrag({
+              step: pixelToFreezeStep(e.currentTarget, e.clientX),
+              clientX: e.clientX,
+              topY: rect.top,
+            });
+          }}
+          onPointerUp={(e) => {
+            if (startDrag === null) return;
+            const step = pixelToFreezeStep(e.currentTarget, e.clientX);
+            setStartDrag(null);
+            treeActions.setDueDate(state, item.id, step > 0 ? stepToDateIso(step) : "");
+          }}
+          onPointerCancel={() => {
+            if (startDrag !== null) setStartDrag(null);
+          }}
+        >
+          {showStartFill && (
+            <div className="priority-track-fill" style={{ width: `${startFillPct}%` }} />
+          )}
+          <span className="priority-track-watermark" aria-hidden="true">
+            {item.isPeriodicSelf ? "per" : "start"}
+          </span>
+          {startLabel && <span className="priority-track-val">{startLabel}</span>}
+        </div>
+
+        {/* Bottom half: Importance slider (0.0 – 10.0) */}
+        <div
+          className={[
+            "priority-track",
+            "priority-track-imp",
+            "draggable",
+            displayImp > 0 ? "has-value" : "",
+            impDrag !== null ? "dragging" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          title={impTooltip}
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            if (linking || e.button !== 0) return;
+            e.stopPropagation();
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setImpDrag(pixelToImportance(e.currentTarget, e.clientX));
+          }}
+          onPointerMove={(e) => {
+            if (impDrag === null) return;
+            setImpDrag(pixelToImportance(e.currentTarget, e.clientX));
+          }}
+          onPointerUp={(e) => {
+            if (impDrag === null) return;
+            const val = pixelToImportance(e.currentTarget, e.clientX);
+            setImpDrag(null);
+            treeActions.setImportance(state, item.id, val);
+          }}
+          onPointerCancel={() => {
+            if (impDrag !== null) setImpDrag(null);
+          }}
+        >
+          {displayImp > 0 && (
+            <div className="priority-track-fill" style={{ width: `${impFillPct}%` }} />
+          )}
+          <span className="priority-track-watermark" aria-hidden="true">
+            imp
+          </span>
+          {displayImp > 0 && (
+            <span className="priority-track-val">{displayImp.toFixed(1)}</span>
+          )}
+        </div>
+      </div>
+
+      {/* Right strip: Live combined Priority score */}
+      <div
+        className={`priority-stack-score ${scoreTier} ${hasAnyScore ? "has-value" : ""}`}
+        title={hasAnyScore ? livePriority.tooltip : "Slide Start or Imp to score priority"}
+      >
+        {hasAnyScore ? livePriority.score.toFixed(1) : ""}
+      </div>
+
+      {/* Floating target-date pill while scrubbing the Start slider */}
+      {startDrag !== null &&
+        createPortal(
+          <div
+            className={`priority-scrub-pill ${startDrag.step === 0 ? "is-clear" : ""}`}
+            style={{ left: `${scrubPillLeft}px`, top: `${Math.max(32, startDrag.topY - 6)}px` }}
+            role="status"
+            aria-live="polite"
           >
-            <rect
-              x={1}
-              y={1}
-              width={20}
-              height={14}
-              rx={2}
-              className="priority-mini-frame"
-            />
-            <line
-              x1={dotX}
-              y1={1}
-              x2={dotX}
-              y2={15}
-              className="priority-mini-guide"
-            />
-            <line
-              x1={1}
-              y1={dotY}
-              x2={21}
-              y2={dotY}
-              className="priority-mini-guide"
-            />
-            <circle cx={dotX} cy={dotY} r={2.3} className="priority-mini-dot" />
-          </svg>
-          {subText && <span className="priority-col-sub">{subText}</span>}
-          <span className="priority-col-score">{priority.score.toFixed(1)}</span>
-        </>
-      )}
+            {startDrag.step > 0 ? (
+              <>
+                <span className="priority-scrub-delta">
+                  {formatFreezeStepShort(startDrag.step)}
+                </span>
+                <span className="priority-scrub-sep">·</span>
+                <span className="priority-scrub-date">
+                  {formatTargetDateShort(scrubDateIso)}
+                </span>
+              </>
+            ) : (
+              <span className="priority-scrub-clear">Clear start</span>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

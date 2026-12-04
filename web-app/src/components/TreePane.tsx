@@ -16,7 +16,6 @@ import { AssignNewAgentMenu, type ItemContextMenuState } from "./AssignNewAgentM
 import { DependencyArrowsOverlay } from "./DependencyArrowsOverlay";
 import { TomatoIcon } from "./Icons";
 import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
-import { Priority2DPopover, type Priority2DPopoverState } from "./Priority2DPopover";
 import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 import { WorktreeLinksOverlay } from "./WorktreeLinksOverlay";
@@ -59,13 +58,6 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [wtPopover, setWtPopover] = useState<WorktreePopoverState | null>(null);
-  const [priorityPopover, setPriorityPopover] = useState<Priority2DPopoverState | null>(null);
-
-  useEffect(() => {
-    if (!state.combinePriorityColumn && priorityPopover) {
-      setPriorityPopover(null);
-    }
-  }, [state.combinePriorityColumn, priorityPopover]);
 
   useEffect(() => {
     const onUp = () => {
@@ -312,7 +304,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           <span>Item</span>
           <label
             className="col-combine-toggle"
-            title="Switch between separate Start + Importance columns and a combined Priority column with a 2D slider"
+            title="Switch between separate Start + Importance columns and a combined stacked Priority column"
           >
             <input
               type="checkbox"
@@ -332,7 +324,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         </div>
         {state.combinePriorityColumn ? (
           <div className="tree-col-hdr-priority">
-            <span title="Combined Start + Importance priority score (click any cell for 2D slider)">
+            <span title="Stacked Start + Importance sliders with live Priority score">
               Priority
             </span>
             <button
@@ -453,23 +445,12 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               onOpenContextMenu={(menu) => {
                 setLinkCtxMenu(null);
                 setWtPopover(null);
-                setPriorityPopover(null);
                 setCtxMenu(menu);
               }}
               onOpenWorktreePopover={(pop) => {
                 setCtxMenu(null);
                 setLinkCtxMenu(null);
-                setPriorityPopover(null);
                 setWtPopover(pop);
-              }}
-              priorityPopoverItemId={priorityPopover?.itemId ?? null}
-              onOpenPriorityPopover={(pop) => {
-                setCtxMenu(null);
-                setLinkCtxMenu(null);
-                setWtPopover(null);
-                setPriorityPopover((prev) =>
-                  prev && prev.itemId === pop.itemId ? null : pop
-                );
               }}
             />
             {!r.isCollapsed &&
@@ -562,11 +543,6 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       <AssignNewAgentMenu state={state} menu={ctxMenu} onClose={() => setCtxMenu(null)} />
       <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
       <WorktreePopover state={state} popover={wtPopover} onClose={() => setWtPopover(null)} />
-      <Priority2DPopover
-        state={state}
-        popover={priorityPopover}
-        onClose={() => setPriorityPopover(null)}
-      />
     </div>
   );
 });

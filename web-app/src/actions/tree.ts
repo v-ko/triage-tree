@@ -770,35 +770,6 @@ class TreeActions {
     store.updateOne(target);
   }
 
-  /** Atomically set importance and (optionally) start date from the 2D Priority slider. */
-  @action
-  setPriority2d(
-    _state: AppViewState,
-    id: string,
-    importance: number,
-    until?: string
-  ): void {
-    const store = triage.storage.store;
-    const target = ensureIssueOrFolderInStore(store, id);
-    if (!target) return;
-    const clamped = clampImportance(importance);
-    const patch: Record<string, unknown> = { importance: clamped };
-    if (until !== undefined) {
-      const cleanUntil = until.trim();
-      if (cleanUntil) {
-        const nextSince =
-          target.frozenUntil === cleanUntil && target.frozenSince ? target.frozenSince : todayIso();
-        patch.frozen_until = cleanUntil;
-        patch.frozen_since = nextSince;
-      } else {
-        patch.frozen_until = null;
-        patch.frozen_since = null;
-      }
-    }
-    target.replace(patch);
-    store.updateOne(target);
-  }
-
   @action
   setTomatoes(_state: AppViewState, id: string, count: number): void {
     const store = triage.storage.store;
