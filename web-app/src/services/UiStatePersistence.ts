@@ -1,8 +1,6 @@
 import { reaction } from "mobx";
 import type { AppViewState } from "../AppViewState";
 import {
-  PHASE_SCALE_OPTIONS,
-  PhaseScale,
   PRIORITY_HORIZON_OPTIONS,
   PriorityHorizon,
 } from "../model/TaskItem";
@@ -25,7 +23,6 @@ export interface PrioritySkipEntry {
 export interface PersistedUiState {
   hidePrivate: boolean;
   showArchive: boolean;
-  phaseScale: PhaseScale;
   kanbanCollapsed: boolean;
   kanbanHeight: number;
   sidePane: RightPaneMode;
@@ -37,6 +34,7 @@ export interface PersistedUiState {
   priorityHorizon: PriorityHorizon;
   priorityFormula: PriorityFormulaId;
   priorityMinScore: number;
+  combinePriorityColumn: boolean;
 }
 
 export interface LoadedUiState {
@@ -47,13 +45,6 @@ export interface LoadedUiState {
 function clampNumber(val: unknown, min: number, max: number): number | undefined {
   if (typeof val !== "number" || !Number.isFinite(val)) return undefined;
   return Math.round(Math.max(min, Math.min(max, val)));
-}
-
-function parsePhaseScale(val: unknown): PhaseScale | undefined {
-  if (typeof val === "string" && PHASE_SCALE_OPTIONS.some((o) => o.value === val)) {
-    return val as PhaseScale;
-  }
-  return undefined;
 }
 
 function parsePriorityHorizon(val: unknown): PriorityHorizon | undefined {
@@ -77,8 +68,6 @@ export function loadUiState(): LoadedUiState {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (typeof parsed.hidePrivate === "boolean") values.hidePrivate = parsed.hidePrivate;
       if (typeof parsed.showArchive === "boolean") values.showArchive = parsed.showArchive;
-      const scale = parsePhaseScale(parsed.phaseScale);
-      if (scale) values.phaseScale = scale;
       if (typeof parsed.kanbanCollapsed === "boolean") values.kanbanCollapsed = parsed.kanbanCollapsed;
       const kh = clampNumber(parsed.kanbanHeight, 120, 900);
       if (kh !== undefined) values.kanbanHeight = kh;
@@ -115,12 +104,16 @@ export function loadUiState(): LoadedUiState {
         }
         values.prioritySkips = skips;
       }
-      const horizon = parsePriorityHorizon(parsed.priorityHorizon);
+      const horizon =
+        parsePriorityHorizon(parsed.priorityHorizon) ?? parsePriorityHorizon(parsed.phaseScale);
       if (horizon) values.priorityHorizon = horizon;
       const formula = parsePriorityFormula(parsed.priorityFormula);
       if (formula) values.priorityFormula = formula;
       if (typeof parsed.priorityMinScore === "number" && Number.isFinite(parsed.priorityMinScore)) {
         values.priorityMinScore = Math.round(Math.max(0, Math.min(10, parsed.priorityMinScore)) * 10) / 10;
+      }
+      if (typeof parsed.combinePriorityColumn === "boolean") {
+        values.combinePriorityColumn = parsed.combinePriorityColumn;
       }
       return { values, hasCollapsedIds };
     }
@@ -130,9 +123,9 @@ export function loadUiState(): LoadedUiState {
     if (legacyHidePrivate === "true" || legacyHidePrivate === "false") {
       values.hidePrivate = legacyHidePrivate === "true";
     }
-    const legacyScale = parsePhaseScale(window.localStorage.getItem(LEGACY_PHASE_SCALE_KEY));
+    const legacyScale = parsePriorityHorizon(window.localStorage.getItem(LEGACY_PHASE_SCALE_KEY));
     if (legacyScale) {
-      values.phaseScale = legacyScale;
+      values.priorityHorizon = legacyScale;
     }
   } catch {
     // Ignore storage / parse errors (e.g. private browsing)
@@ -145,7 +138,6 @@ function serializeUiState(state: AppViewState): PersistedUiState {
   return {
     hidePrivate: state.hidePrivate,
     showArchive: state.showArchive,
-    phaseScale: state.phaseScale,
     kanbanCollapsed: state.kanbanCollapsed,
     kanbanHeight: state.kanbanHeight,
     sidePane: state.sidePane,
@@ -157,6 +149,7 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     priorityHorizon: state.priorityHorizon,
     priorityFormula: state.priorityFormula,
     priorityMinScore: state.priorityMinScore,
+    combinePriorityColumn: state.combinePriorityColumn,
   };
 }
 

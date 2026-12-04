@@ -5,9 +5,12 @@ import { treeActions } from "../actions/tree";
 import {
   computeTomatoGrid,
   DURATION_STEPS,
+  horizonSpanDays,
   stepToDateIso,
 } from "../model/TaskItem";
+import { formatDeltaDaysCompact } from "../model/priorityScore";
 import { TomatoIcon } from "./Icons";
+import type { Priority2DPopoverState } from "./Priority2DPopover";
 
 function pixelToImportance(el: HTMLElement, clientX: number): number {
   const rect = el.getBoundingClientRect();
@@ -46,7 +49,7 @@ export const PhaseCell: React.FC<{
   const closed = item.isDone || item.isRejected;
   const canDragDue = !linking && !closed && !item.isPeriodicSelf;
   const hidePhase = item.isRejected || (item.isDone && !item.isPeriodicSelf);
-  const phase = hidePhase ? null : item.getPeriodPhase(state.phaseScale);
+  const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const isDragging = dragStep !== null;
   const maxIdx = DURATION_STEPS.length - 1;
@@ -179,6 +182,160 @@ export const ImportanceCell: React.FC<{
         <>
           <div className="imp-fill" style={{ width: `${fillPct}%` }} />
           <span className="imp-label">{displayVal.toFixed(1)}</span>
+        </>
+      )}
+    </div>
+  );
+});
+
+export const PriorityCell: React.FC<{
+  state: AppViewState;
+  row: VisibleTreeRow;
+  linking: boolean;
+  isPopoverOpen: boolean;
+  onOpenPopover: (popover: Priority2DPopoverState) => void;
+}> = observer(({ state, row, linking, isPopoverOpen, onOpenPopover }) => {
+  const { item } = row;
+  const hidePhase = item.isRejected || (item.isDone && !item.isPeriodicSelf);
+  const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
+  const priority = state.computeNodePriority(item);
+  const hasStart = Boolean(
+    !hidePhase && (item.isPeriodicSelf || item.frozenUntil)
+  );
+  const hasImportance = item.importance > 0;
+  const hasValue = hasStart || hasImportance;
+  const clampedScore = Math.max(0, Math.min(10, priority.score));
+  const fillPct = hasValue ? Math.max(4, Math.round((clampedScore / 10) * 100)) : 0;
+
+  const tierClass = !hasValue
+    ? ""
+    : clampedScore >= 7
+      ? "tier-high"
+      : clampedScore >= 4
+        ? "tier-mid"
+        : "tier-low";
+
+  const spanDays = horizonSpanDays(state.priorityHorizon);
+  const rawDays = priority.daysToStart ?? 0;
+  const dotX =
+    2.5 +
+    (Math.max(0, Math.min(spanDays, rawDays)) / Math.max(1, spanDays)) * 17;
+  const dotY =
+    13.5 - (Math.max(0, Math.min(10, item.importance)) / 10) * 11;
+
+  const startShort = (() => {
+    if (!hasStart) return "";
+    if (phase?.ripened) return item.isPeriodicSelf ? "↻now" : "now";
+    if (priority.daysToStart !== null) {
+      const compact = formatDeltaDaysCompact(priority.daysToStart);
+      return item.isPeriodicSelf ? `↻${compact}` : compact;
+    }
+    return phase?.label || "";
+  })();
+
+  const subParts: string[] = [];
+  if (startShort) subParts.push(startShort);
+  if (hasImportance) subParts.push(item.importance.toFixed(1));
+  const subText = subParts.join("·");
+
+  const tooltip = hasValue
+    ? `${priority.tooltip}\n\nClick to open 2D Priority diagram`
+    : "Click to open 2D Priority diagram (set Start & Importance)";
+
+  return (
+    <div
+      className={[
+        "row-priority-col",
+        hasValue ? "has-value" : "",
+        tierClass,
+        phase?.kind === "periodic" ? "is-periodic" : "",
+        phase?.ripened ? "is-ripened" : "",
+        phase?.overflow ? "is-overflow" : "",
+        isPopoverOpen ? "popover-open" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      role="button"
+      tabIndex={0}
+      aria-label={
+        hasValue
+          ? `Priority ${priority.score.toFixed(1)} (${subText}) — open 2D slider`
+          : "Set Priority (open 2D slider)"
+      }
+      aria-expanded={isPopoverOpen}
+      title={tooltip}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (linking) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        onOpenPopover({
+          itemId: item.id,
+          anchorRect: {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+          },
+        });
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (linking) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          onOpenPopover({
+            itemId: item.id,
+            anchorRect: {
+              left: rect.left,
+              top: rect.top,
+              right: rect.right,
+              bottom: rect.bottom,
+              width: rect.width,
+              height: rect.height,
+            },
+          });
+        }
+      }}
+    >
+      {hasValue && (
+        <>
+          <div className="priority-col-fill" style={{ width: `${fillPct}%` }} />
+          <svg
+            className="priority-mini-plot"
+            width={22}
+            height={16}
+            viewBox="0 0 22 16"
+            aria-hidden="true"
+          >
+            <rect
+              x={1}
+              y={1}
+              width={20}
+              height={14}
+              rx={2}
+              className="priority-mini-frame"
+            />
+            <line
+              x1={dotX}
+              y1={1}
+              x2={dotX}
+              y2={15}
+              className="priority-mini-guide"
+            />
+            <line
+              x1={1}
+              y1={dotY}
+              x2={21}
+              y2={dotY}
+              className="priority-mini-guide"
+            />
+            <circle cx={dotX} cy={dotY} r={2.3} className="priority-mini-dot" />
+          </svg>
+          {subText && <span className="priority-col-sub">{subText}</span>}
+          <span className="priority-col-score">{priority.score.toFixed(1)}</span>
         </>
       )}
     </div>

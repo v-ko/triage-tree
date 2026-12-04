@@ -81,6 +81,8 @@ export function computeReferencePeriodDays(opts: {
   startDate?: string | null;
   deferredSince?: string | null;
   createdAt?: string | null;
+  horizonDays?: number;
+  horizonLabel?: string;
   fallbackDays?: number;
 }): { days: number | null; source: string } {
   if (opts.isPeriodic) {
@@ -111,6 +113,15 @@ export function computeReferencePeriodDays(opts: {
   const start = (opts.startDate || "").trim();
   if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
     return { days: null, source: "unscheduled" };
+  }
+
+  if (opts.horizonDays && opts.horizonDays > 0) {
+    return {
+      days: opts.horizonDays,
+      source: opts.horizonLabel
+        ? `horizon ${opts.horizonLabel} (${opts.horizonDays}d)`
+        : `horizon ${opts.horizonDays}d`,
+    };
   }
 
   const since = (opts.deferredSince || "").trim();
@@ -230,6 +241,23 @@ export function parsePriorityFormula(raw: unknown): PriorityFormulaId | undefine
     return raw as PriorityFormulaId;
   }
   return undefined;
+}
+
+/**
+ * Evaluate the continuous 2D priority surface `(daysToStart, importance) -> [0, 10]`
+ * across a Horizon span `spanDays` using the active formula.
+ */
+export function evaluatePrioritySurfaceScore(
+  formulaId: PriorityFormulaId,
+  importance: number,
+  daysToStart: number,
+  spanDays: number
+): number {
+  const spec = getPriorityFormula(formulaId);
+  const clampedImp = clamp(importance, 0, 10);
+  const safeSpan = Math.max(1, spanDays);
+  const tau = daysToStart / safeSpan;
+  return clamp(spec.evaluateScheduled(clampedImp, tau), 0, 10);
 }
 
 export function computePriorityScore(

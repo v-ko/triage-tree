@@ -16,7 +16,8 @@ import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import type { ItemContextMenuState } from "./AssignNewAgentMenu";
 import { StatusMenuButton } from "./StatusMenuButton";
-import { ImportanceCell, PhaseCell, TomatoesCell } from "./TreeRowCells";
+import { ImportanceCell, PhaseCell, PriorityCell, TomatoesCell } from "./TreeRowCells";
+import type { Priority2DPopoverState } from "./Priority2DPopover";
 import type { DragPayload } from "./TreePane";
 import type { WorktreePopoverState } from "./WorktreePopover";
 
@@ -81,6 +82,8 @@ interface TreeRowProps {
   rootMostSelection: (clickedId: string) => string[];
   onOpenContextMenu: (menu: ItemContextMenuState) => void;
   onOpenWorktreePopover?: (popover: WorktreePopoverState) => void;
+  priorityPopoverItemId?: string | null;
+  onOpenPriorityPopover?: (popover: Priority2DPopoverState) => void;
 }
 
 export const TreeRow: React.FC<TreeRowProps> = observer(
@@ -99,6 +102,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     rootMostSelection,
     onOpenContextMenu,
     onOpenWorktreePopover,
+    priorityPopoverItemId,
+    onOpenPriorityPopover,
   }) => {
     const {
       item,
@@ -854,8 +859,20 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           tomatoes={item.tomatoes}
           disabled={isFolder}
         />
-        <PhaseCell state={state} row={row} linking={Boolean(linking)} />
-        <ImportanceCell state={state} itemId={item.id} importance={item.importance} />
+        {state.combinePriorityColumn ? (
+          <PriorityCell
+            state={state}
+            row={row}
+            linking={Boolean(linking)}
+            isPopoverOpen={priorityPopoverItemId === item.id}
+            onOpenPopover={(pop) => onOpenPriorityPopover?.(pop)}
+          />
+        ) : (
+          <>
+            <PhaseCell state={state} row={row} linking={Boolean(linking)} />
+            <ImportanceCell state={state} itemId={item.id} importance={item.importance} />
+          </>
+        )}
       </div>
     );
   }

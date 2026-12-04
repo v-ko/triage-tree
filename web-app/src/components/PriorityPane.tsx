@@ -113,24 +113,6 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
       </div>
 
       <div className="priority-controls">
-        <div className="priority-control-row" role="group" aria-label="Planning horizon">
-          <span className="priority-horizon-label">Horizon</span>
-          <div className="priority-horizon-btns">
-            {PRIORITY_HORIZON_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`priority-horizon-btn ${state.priorityHorizon === opt.value ? "active" : ""}`}
-                aria-pressed={state.priorityHorizon === opt.value}
-                title={`Include periodic & start-dated items within ${opt.label}`}
-                onClick={() => treeActions.setPriorityHorizon(state, opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
         <div
           className="priority-control-row"
           title="Filter queue to items with priority score ≥ threshold — shift it up or down to match available work time."
@@ -198,7 +180,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             <div className="priority-policy-heading">Included</div>
             <p className="priority-policy-text">
               Active tree issues only. Periodic and start-dated items appear if they start within
-              the planning horizon (
+              the <strong>Horizon</strong> set in the top menubar (
               {PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ??
                 state.priorityHorizon}
               ). Shift the <strong>Threshold</strong> slider to filter by minimum priority score.

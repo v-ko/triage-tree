@@ -644,7 +644,7 @@ export const PHASE_SCALE_OPTIONS: readonly { value: PhaseScale; label: string; d
   { value: "1y", label: "1y", days: 365 },
 ];
 
-export type PriorityHorizon = "today" | "3d" | "1w" | "2w" | "1m";
+export type PriorityHorizon = "today" | "3d" | "1w" | "2w" | "1m" | "3m" | "1y";
 
 export const PRIORITY_HORIZON_OPTIONS: readonly {
   value: PriorityHorizon;
@@ -656,10 +656,26 @@ export const PRIORITY_HORIZON_OPTIONS: readonly {
   { value: "1w", label: "1w", days: 7 },
   { value: "2w", label: "2w", days: 14 },
   { value: "1m", label: "1m", days: 30 },
+  { value: "3m", label: "3m", days: 90 },
+  { value: "1y", label: "1y", days: 365 },
 ];
 
+export function horizonDays(horizon: PriorityHorizon): number {
+  return PRIORITY_HORIZON_OPTIONS.find((o) => o.value === horizon)?.days ?? 14;
+}
+
+/** Positive day span used for 2D Priority diagram X-axis and formula period scaling. */
+export function horizonSpanDays(horizon: PriorityHorizon): number {
+  const days = horizonDays(horizon);
+  return days > 0 ? days : 7;
+}
+
+export function horizonLabel(horizon: PriorityHorizon): string {
+  return PRIORITY_HORIZON_OPTIONS.find((o) => o.value === horizon)?.label ?? horizon;
+}
+
 export function horizonCutoffIso(horizon: PriorityHorizon, today: string = todayIso()): string {
-  const days = PRIORITY_HORIZON_OPTIONS.find((o) => o.value === horizon)?.days ?? 0;
+  const days = horizonDays(horizon);
   return days > 0 ? addDaysIso(days, today) : today;
 }
 
@@ -682,14 +698,18 @@ function formatRemainingDays(daysLeft: number): string {
 
 export function computePeriodPhase(
   task: TaskFieldsInput,
-  scale: PhaseScale = "1m",
+  scale: PriorityHorizon | PhaseScale = "2w",
   createdAt?: string,
   today: string = todayIso()
 ): PeriodPhaseInfo | null {
   const periodicDone = task.status === "done" && isPeriodicTask(task);
   if (isClosedStatus(task.status) && !periodicDone) return null;
 
-  const scaleDays = PHASE_SCALE_OPTIONS.find((o) => o.value === scale)?.days ?? null;
+  const horizonOpt = PRIORITY_HORIZON_OPTIONS.find((o) => o.value === scale);
+  const scaleDays =
+    horizonOpt !== undefined
+      ? horizonOpt.days
+      : (PHASE_SCALE_OPTIONS.find((o) => o.value === scale)?.days ?? null);
 
   const evalTimed = (
     kind: "periodic" | "due",
@@ -744,6 +764,9 @@ export function computePeriodPhase(
       fill = 1;
     } else if (scaleDays === null) {
       fill = elapsedFrac;
+    } else if (scaleDays === 0) {
+      overflow = daysLeft > 0;
+      fill = daysLeft > 0 ? 1 : 0;
     } else {
       const ratio = daysLeft / scaleDays;
       overflow = ratio > 1;

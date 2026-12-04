@@ -1077,7 +1077,56 @@ async function run() {
     assert.ok(opensAfterSpawn.some((e) => e.kind === "chat-window"), "Default threadOpenTarget opened chat-window stub");
     step("6. Buffer notes, Agent drag/assign/dispatch/rename/read/lobby/fork, human assignee, live context pie & active T3, spawn agent");
 
-    // 7. Priority Pane (ordering, Buffer dirty badge, threshold, formula, skip/reset, scroll-into-view) & Kanban Board
+    // 7. Priority Pane (ordering, Buffer dirty badge, threshold, formula, skip/reset), menubar Horizon & 2D Priority column
+    // Verify Horizon lives in the main menubar and updates cleanly
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.tree-header .hdr-horizon-select');
+      if (!sel) throw new Error('Horizon selector missing from main menubar');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '1m');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.equal(
+      await page.evaluate(`document.querySelector('.tree-header .hdr-horizon-select')?.value`),
+      "1m",
+      "Menubar Horizon updated to 1m"
+    );
+
+    // Toggle combined Priority column checkbox -> open 2D rectangular diagram -> drag/click -> undo -> uncheck
+    await page.click('.col-combine-toggle input[type="checkbox"]');
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.tree-col-hdr-priority')) && !document.querySelector('.tree-col-hdr-phase')`),
+      "Combined Priority column active"
+    );
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-priority-col`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.priority-2d-popover')) &&
+           Boolean(document.querySelector('.priority-2d-heatmap')) &&
+           Boolean(document.querySelector('.priority-2d-legend')) &&
+           document.querySelectorAll('.priority-2d-val-card').length === 3`
+        ),
+      "2D Priority diagram popover rendered with heatmap, legend, and live values"
+    );
+    const hitBox = await page.boxCenter(".priority-2d-hit");
+    await page.mouseClick(hitBox.left + hitBox.width * 0.45, hitBox.top + hitBox.height * 0.2);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-col-sub')?.textContent?.includes('·'))`
+        ),
+      "2D click set both Start date and Importance atomically"
+    );
+    await page.press("Escape");
+    await waitFor(() => page.evaluate(`!document.querySelector('.priority-2d-popover')`), "2D popover closed via Escape");
+    await page.press("z", { ctrl: true }); // Undo 2D change so taskB stays unscheduled for Priority Queue checks
+    await page.click('.col-combine-toggle input[type="checkbox"]');
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.tree-col-hdr-phase')) && Boolean(document.querySelector('.tree-col-hdr-importance'))`),
+      "Unchecking restored separate Start and Importance columns"
+    );
+
     await page.click('.tree-header button[title="Toggle Priority queue"]');
     await waitFor(() => page.evaluate(`!document.querySelector('.priority-pane')?.classList.contains('collapsed')`), "Priority pane opened");
 

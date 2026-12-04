@@ -34,6 +34,7 @@ const ACTION_LABELS: Record<string, string> = {
   setDueDate: "Set start date",
   setImportance: "Set importance",
   setImportanceSelected: "Set importance",
+  setPriority2d: "Set priority",
   rescaleImportances: "Rescale importance",
   setTomatoes: "Update tomatoes",
   stepTomatoes: "Update tomatoes",

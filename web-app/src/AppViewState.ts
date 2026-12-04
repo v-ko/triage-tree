@@ -44,6 +44,8 @@ import {
   computePeriodPhase,
   DerivedNodeState,
   horizonCutoffIso,
+  horizonLabel,
+  horizonSpanDays,
   isFrozenRipenedTask,
   isFrozenTask,
   isPeriodicDueTask,
@@ -57,7 +59,6 @@ import {
   PeriodHistoryEntry,
   PeriodPhaseInfo,
   PhaseScale,
-  PRIORITY_HORIZON_OPTIONS,
   PriorityHorizon,
   RollupNodeInput,
   TaskItem,
@@ -310,7 +311,7 @@ export class FolderViewState extends ProjectedViewState {
   get lastAssigneeName(): string {
     return "";
   }
-  getPeriodPhase(scale: PhaseScale): PeriodPhaseInfo | null {
+  getPeriodPhase(scale: PriorityHorizon | PhaseScale): PeriodPhaseInfo | null {
     return computePeriodPhase(
       {
         status: this.status,
@@ -477,7 +478,7 @@ export class TaskItemViewState extends ProjectedViewState {
   get lastAssigneeName(): string {
     return this._data.last_assignee_name || "";
   }
-  getPeriodPhase(scale: PhaseScale): PeriodPhaseInfo | null {
+  getPeriodPhase(scale: PriorityHorizon | PhaseScale): PeriodPhaseInfo | null {
     return computePeriodPhase(
       {
         status: this.status,
@@ -666,7 +667,7 @@ export class NoteViewState extends ProjectedViewState {
   get lastAssigneeName(): string {
     return "";
   }
-  getPeriodPhase(_scale: PhaseScale): PeriodPhaseInfo | null {
+  getPeriodPhase(_scale: PriorityHorizon | PhaseScale): PeriodPhaseInfo | null {
     return null;
   }
 }
@@ -1072,7 +1073,6 @@ export class AppViewState {
   // Locally persisted UI/layout & tree-folding state (never synced as entity mutations)
   hidePrivate: boolean = false;
   showArchive: boolean = false;
-  phaseScale: PhaseScale = "1m";
   kanbanCollapsed: boolean = false;
   kanbanHeight: number = 230;
   sidePane: RightPaneMode = "buffer";
@@ -1081,9 +1081,10 @@ export class AppViewState {
   collapsedIds: ObservableSet<string> = observable.set();
   hasPersistedCollapsedIds: boolean = false;
   prioritySkips: ObservableMap<string, PrioritySkipEntry> = observable.map();
-  priorityHorizon: PriorityHorizon = "today";
+  priorityHorizon: PriorityHorizon = "2w";
   priorityFormula: PriorityFormulaId = "z";
   priorityMinScore: number = 0;
+  combinePriorityColumn: boolean = false;
 
   detailId: string | null = null;
 
@@ -1102,7 +1103,6 @@ export class AppViewState {
     const v = loaded.values;
     if (v.hidePrivate !== undefined) this.hidePrivate = v.hidePrivate;
     if (v.showArchive !== undefined) this.showArchive = v.showArchive;
-    if (v.phaseScale !== undefined) this.phaseScale = v.phaseScale;
     if (v.kanbanCollapsed !== undefined) this.kanbanCollapsed = v.kanbanCollapsed;
     if (v.kanbanHeight !== undefined) this.kanbanHeight = v.kanbanHeight;
     if (v.sidePane !== undefined) this.sidePane = v.sidePane;
@@ -1123,6 +1123,9 @@ export class AppViewState {
     if (v.priorityHorizon !== undefined) this.priorityHorizon = v.priorityHorizon;
     if (v.priorityFormula !== undefined) this.priorityFormula = v.priorityFormula;
     if (v.priorityMinScore !== undefined) this.priorityMinScore = v.priorityMinScore;
+    if (v.combinePriorityColumn !== undefined) {
+      this.combinePriorityColumn = v.combinePriorityColumn;
+    }
     this.hasPersistedCollapsedIds = loaded.hasCollapsedIds;
 
     makeObservable(this, {
@@ -1153,7 +1156,6 @@ export class AppViewState {
       reviewId: observable,
       hidePrivate: observable,
       showArchive: observable,
-      phaseScale: observable,
       kanbanCollapsed: observable,
       kanbanHeight: observable,
       sidePane: observable,
@@ -1167,6 +1169,7 @@ export class AppViewState {
       priorityHorizon: observable,
       priorityFormula: observable,
       priorityMinScore: observable,
+      combinePriorityColumn: observable,
       detailId: observable,
       linkingDep: observable,
       hoveredDepId: observable,
@@ -1771,14 +1774,53 @@ export class AppViewState {
   }
 
   /**
-   * Active, actionable issues from the tree ordered by:
-   * hot (🔥 first) -> effective importance (importance - skips * 2.0, desc)
-   * -> status/urgency tier (in-progress > ready > due now > upcoming in horizon > open)
-   * -> earliest due/tick date -> unblocks count (desc) -> tree order.
+   * Compute a node's live priority score using the active formula, daily skips,
+   * start/periodic date, and unified Planning Horizon.
    */
+  computeNodePriority(
+    node: TreeNodeViewState,
+    today: string = todayIso(),
+    override?: { importance?: number; startDate?: string | null }
+  ): PriorityScoreResult {
+    const spanDays = horizonSpanDays(this.priorityHorizon);
+    const hLabel = horizonLabel(this.priorityHorizon);
+    const baseImportance =
+      override?.importance !== undefined ? clampImportance(override.importance) : node.importance;
+    const startDateStr =
+      override?.startDate !== undefined
+        ? override.startDate
+        : node.isPeriodicSelf
+          ? node.effectiveNextDue
+          : node.frozenUntil;
+    const skipCount = this.getPrioritySkipCount(node.id);
+    const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
+    const effectiveImportance = Math.round((baseImportance - skipPenalty) * 10) / 10;
+    const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
+    const refPeriod = computeReferencePeriodDays({
+      isPeriodic: node.isPeriodicSelf,
+      periodSpec: node.periodSpec,
+      periodDaysRaw: node.periodDays,
+      startDate: startDateStr,
+      deferredSince: node.frozenSince,
+      createdAt: node.createdAt,
+      horizonDays: spanDays,
+      horizonLabel: hLabel,
+      fallbackDays: spanDays,
+    });
+    return computePriorityScore(this.priorityFormula, {
+      effectiveImportance,
+      baseImportance,
+      skipCount,
+      skipPenalty,
+      daysToStart,
+      periodDays: refPeriod.days,
+      periodSource: refPeriod.source,
+    });
+  }
+
   /**
    * Unfiltered active Priority Queue entries ranked by:
-   * Hot -> computed priority score (selected formula of start date, reference period, and effective importance)
+   * Hot -> computed priority score (selected formula of start date, horizon/period, and effective importance)
    * -> status tier -> earliest start date -> unblocks count (desc) -> tree order.
    */
   get priorityQueueAllItems(): PriorityQueueEntry[] {
@@ -1788,9 +1830,6 @@ export class AppViewState {
     const kanbanTaskIds = this.kanbanLinkedTaskIds;
     const today = todayIso();
     const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
-    const horizonDays =
-      PRIORITY_HORIZON_OPTIONS.find((o) => o.value === this.priorityHorizon)?.days ?? 14;
-    const formulaId = this.priorityFormula;
     const entries: PriorityQueueEntry[] = [];
     const visited = new Set<string>();
     let order = 0;
@@ -1839,25 +1878,7 @@ export class AppViewState {
             const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
             const effectiveImportance =
               Math.round((node.importance - skipPenalty) * 10) / 10;
-            const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
-            const refPeriod = computeReferencePeriodDays({
-              isPeriodic: node.isPeriodicSelf,
-              periodSpec: node.periodSpec,
-              periodDaysRaw: node.periodDays,
-              startDate: startDateStr,
-              deferredSince: node.frozenSince,
-              createdAt: node.createdAt,
-              fallbackDays: Math.max(7, horizonDays),
-            });
-            const priority = computePriorityScore(formulaId, {
-              effectiveImportance,
-              baseImportance: node.importance,
-              skipCount,
-              skipPenalty,
-              daysToStart,
-              periodDays: refPeriod.days,
-              periodSource: refPeriod.source,
-            });
+            const priority = this.computeNodePriority(node, today);
             entries.push({
               item: node,
               chain,

@@ -5,7 +5,7 @@ import { DropPosition, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { tandemActions } from "../actions/tandem";
 import { triage } from "../facade";
-import { PHASE_SCALE_OPTIONS, PhaseScale, TREE_ROOT_ID } from "../model/TaskItem";
+import { TREE_ROOT_ID } from "../model/TaskItem";
 import {
   classifyVerticalVisibility,
   domRectToSimple,
@@ -16,6 +16,7 @@ import { AssignNewAgentMenu, type ItemContextMenuState } from "./AssignNewAgentM
 import { DependencyArrowsOverlay } from "./DependencyArrowsOverlay";
 import { TomatoIcon } from "./Icons";
 import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
+import { Priority2DPopover, type Priority2DPopoverState } from "./Priority2DPopover";
 import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 import { WorktreeLinksOverlay } from "./WorktreeLinksOverlay";
@@ -58,6 +59,13 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [wtPopover, setWtPopover] = useState<WorktreePopoverState | null>(null);
+  const [priorityPopover, setPriorityPopover] = useState<Priority2DPopoverState | null>(null);
+
+  useEffect(() => {
+    if (!state.combinePriorityColumn && priorityPopover) {
+      setPriorityPopover(null);
+    }
+  }, [state.combinePriorityColumn, priorityPopover]);
 
   useEffect(() => {
     const onUp = () => {
@@ -300,45 +308,73 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
     <div ref={stageRef} className="tree-stage">
       <div className="tree-col-header">
         <div className="tree-col-hdr-gutter" />
-        <div className="tree-col-hdr-main">Item</div>
+        <div className="tree-col-hdr-main">
+          <span>Item</span>
+          <label
+            className="col-combine-toggle"
+            title="Switch between separate Start + Importance columns and a combined Priority column with a 2D slider"
+          >
+            <input
+              type="checkbox"
+              checked={state.combinePriorityColumn}
+              onChange={(e) =>
+                treeActions.setCombinePriorityColumn(state, e.target.checked)
+              }
+            />
+            <span>Priority col</span>
+          </label>
+        </div>
         <div
           className="tree-col-hdr-tomatoes"
           title="Tomatoes logged (30-min work increments)"
         >
           <TomatoIcon className="tree-col-hdr-tomato-icon" />
         </div>
-        <div className="tree-col-hdr-phase">
-          <span>Start</span>
-          <select
-            className="col-scale-select"
-            aria-label="Start / Phase scale"
-            title="Start date & periodic bar scale"
-            value={state.phaseScale}
-            onChange={(e) => treeActions.setPhaseScale(state, e.target.value as PhaseScale)}
-          >
-            {PHASE_SCALE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="tree-col-hdr-importance">
-          <span>Importance</span>
-          <button
-            type="button"
-            className="col-norm-btn"
-            disabled={rescaleCount === 0}
-            title={
-              rescaleCount > 0
-                ? `Softmax-rescale ${rescaleCount} ${rescaleLabel} item${rescaleCount === 1 ? "" : "s"} to sum 10.0`
-                : "Set importance on open items to rescale"
-            }
-            onClick={() => treeActions.rescaleImportances(state, 10.0)}
-          >
-            Σ10
-          </button>
-        </div>
+        {state.combinePriorityColumn ? (
+          <div className="tree-col-hdr-priority">
+            <span title="Combined Start + Importance priority score (click any cell for 2D slider)">
+              Priority
+            </span>
+            <button
+              type="button"
+              className="col-norm-btn"
+              disabled={rescaleCount === 0}
+              title={
+                rescaleCount > 0
+                  ? `Softmax-rescale ${rescaleCount} ${rescaleLabel} item${rescaleCount === 1 ? "" : "s"} to sum 10.0`
+                  : "Set importance on open items to rescale"
+              }
+              onClick={() => treeActions.rescaleImportances(state, 10.0)}
+            >
+              Σ10
+            </button>
+          </div>
+        ) : (
+          <>
+            <div
+              className="tree-col-hdr-phase"
+              title="Start date & periodic phase scaled to the Horizon in the top menubar"
+            >
+              <span>Start</span>
+            </div>
+            <div className="tree-col-hdr-importance">
+              <span>Importance</span>
+              <button
+                type="button"
+                className="col-norm-btn"
+                disabled={rescaleCount === 0}
+                title={
+                  rescaleCount > 0
+                    ? `Softmax-rescale ${rescaleCount} ${rescaleLabel} item${rescaleCount === 1 ? "" : "s"} to sum 10.0`
+                    : "Set importance on open items to rescale"
+                }
+                onClick={() => treeActions.rescaleImportances(state, 10.0)}
+              >
+                Σ10
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       <div
@@ -417,12 +453,23 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               onOpenContextMenu={(menu) => {
                 setLinkCtxMenu(null);
                 setWtPopover(null);
+                setPriorityPopover(null);
                 setCtxMenu(menu);
               }}
               onOpenWorktreePopover={(pop) => {
                 setCtxMenu(null);
                 setLinkCtxMenu(null);
+                setPriorityPopover(null);
                 setWtPopover(pop);
+              }}
+              priorityPopoverItemId={priorityPopover?.itemId ?? null}
+              onOpenPriorityPopover={(pop) => {
+                setCtxMenu(null);
+                setLinkCtxMenu(null);
+                setWtPopover(null);
+                setPriorityPopover((prev) =>
+                  prev && prev.itemId === pop.itemId ? null : pop
+                );
               }}
             />
             {!r.isCollapsed &&
@@ -491,8 +538,14 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
             }}
           />
           <div className="row-tomatoes-col disabled" />
-          <div className="row-phase-col" />
-          <div className="row-importance-col" />
+          {state.combinePriorityColumn ? (
+            <div className="row-priority-col" />
+          ) : (
+            <>
+              <div className="row-phase-col" />
+              <div className="row-importance-col" />
+            </>
+          )}
         </div>
 
         {rows.length === 0 && (
@@ -509,6 +562,11 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       <AssignNewAgentMenu state={state} menu={ctxMenu} onClose={() => setCtxMenu(null)} />
       <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
       <WorktreePopover state={state} popover={wtPopover} onClose={() => setWtPopover(null)} />
+      <Priority2DPopover
+        state={state}
+        popover={priorityPopover}
+        onClose={() => setPriorityPopover(null)}
+      />
     </div>
   );
 });

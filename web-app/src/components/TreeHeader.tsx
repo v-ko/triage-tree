@@ -5,6 +5,7 @@ import { treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { kanbanActions } from "../actions/kanban";
 import { tandemActions } from "../actions/tandem";
+import { PRIORITY_HORIZON_OPTIONS, type PriorityHorizon } from "../model/TaskItem";
 import { ArchiveSettledModal } from "./ArchiveSettledModal";
 import { SettingsModal } from "./SettingsModal";
 import { ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
@@ -60,6 +61,26 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
       >
         ↷
       </button>
+      <label
+        className="hdr-horizon-control"
+        title="Horizon — shared planning window for Priority Queue, Start bars, and 2D Priority diagram"
+      >
+        <span className="hdr-horizon-label">Horizon</span>
+        <select
+          className="hdr-horizon-select"
+          aria-label="Horizon"
+          value={state.priorityHorizon}
+          onChange={(e) =>
+            treeActions.setPriorityHorizon(state, e.target.value as PriorityHorizon)
+          }
+        >
+          {PRIORITY_HORIZON_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
       {linking && linkingItem && (
         <div className={`linking-banner ${linking.mode}`}>
           <span className="linking-banner-text">
