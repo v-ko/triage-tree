@@ -1712,7 +1712,22 @@ class StorageService:
             patch["last_done"] = None
 
         updated = attrs.evolve(raw_target, **patch)
-        self.store.update_one(updated)
+        changes: list[Change] = [Change.update(raw_target, updated)]
+        if raw_target.status != normalized:
+            for ag in self.store.find(type=Agent, parent_id=raw_target.id):
+                if not isinstance(ag, T3Thread) or ag.archived:
+                    continue
+                if normalized in ("done", "rejected"):
+                    next_pending = False
+                elif normalized == "in-progress" and ag.is_running:
+                    next_pending = False
+                else:
+                    next_pending = True
+                if ag.pending_dispatch != next_pending:
+                    changes.append(
+                        Change.update(ag, attrs.evolve(ag, pending_dispatch=next_pending))
+                    )
+        self.store.apply_delta(Delta.from_changes(changes))
         return updated
 
     @action("triage.assign_item", issuer="service")

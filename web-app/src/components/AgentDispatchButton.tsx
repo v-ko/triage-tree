@@ -23,9 +23,9 @@ const DISPATCH_META: Record<
     hint: "Ask agent to implement this issue",
   },
   review: {
-    shortLabel: "Review",
-    menuLabel: "Start review",
-    hint: "Ask agent to review the completed work",
+    shortLabel: "Guided review",
+    menuLabel: "Start Guided Review",
+    hint: "Ask agent to create/open a Guided Review doc, link it to this issue, and attach to the GR session",
   },
   test: {
     shortLabel: "Test",

@@ -883,6 +883,37 @@ async function run() {
     assert.ok(dispatchCmd, "Fake T3 received message.dispatch");
     assert.ok(dispatchCmd.text.includes(taskA) && dispatchCmd.text.includes("Build smoke runner"));
 
+    // Switching taskA status to review-needed automatically resurfaces pending dispatch as "Guided review"
+    await page.click(`#treePane .row[data-id="${taskA}"] .status-menu-btn`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.status-menu'))`), "status menu open");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.status-menu .status-menu-item')].find(
+        (b) => b.textContent.includes('Review needed')
+      );
+      if (!btn) throw new Error('Review needed status item missing');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-main')?.textContent?.includes('Guided review')`
+        ),
+      "status change to review-needed resurfaced Guided review button"
+    );
+    await page.click(`#treePane .row[data-id="${taskA}"] .agent-dispatch-main`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-restore'))`),
+      "Guided review dispatch completed and cleared pending state"
+    );
+    const cmdsAfterGr = await fetch(`${fakeT3Url}/__fake_t3__/commands`).then((r) => r.json());
+    const grCmd = [...cmdsAfterGr].reverse().find((c) => c.type === "message.dispatch" && c.threadId === "th-smoke-1");
+    assert.ok(
+      grCmd &&
+        grCmd.text.includes("guidedReview_openSession") &&
+        grCmd.text.includes("triage_attach_note"),
+      "Guided review dispatch sent GR workflow prompt"
+    );
+
     // Right-click agent pill -> Rename -> "Alpha Renamed"
     await page.rightClick(`#treePane .row[data-id="${taskA}"] .agent-pill`);
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.agent-ctx-menu'))`), "agent context menu");

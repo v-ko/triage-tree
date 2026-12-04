@@ -55,7 +55,7 @@ VALID_DISPATCH_KINDS = (
 
 _INTRO_BY_KIND: dict[str, str] = {
     "implement": "You have been assigned to implement TriageTree issue `{id}`: **{title}**",
-    "review": "You have been assigned to review TriageTree issue `{id}`: **{title}**",
+    "review": "You have been assigned to prepare a Guided Review for TriageTree issue `{id}`: **{title}**",
     "test": "You have been assigned to test TriageTree issue `{id}`: **{title}**",
     "assess": "You have been assigned to assess TriageTree issue `{id}`: **{title}**",
     "plan": "You have been assigned to triage & plan TriageTree issue `{id}`: **{title}**",
@@ -68,7 +68,14 @@ _DIRECTIVE_BY_KIND: dict[str, str] = {
         "Please start implementing this issue. Update its status to `in-progress` "
         "when you start and `testing-needed` when done, and commit your changes at the end."
     ),
-    "review": "Please review the completed work for this issue and report any findings.",
+    "review": (
+        "Please prepare a Guided Review for this issue: create a `*.review.md` doc "
+        "(following `<project>-<phase>-<title>.review.md` naming), link it to this issue "
+        "via `triage_attach_note` (`parent_id=\"{id}\"` and its absolute path as `url`), "
+        "open it via `guidedReview_openSession`, write the initial structure/sections "
+        "incrementally via suggestions, and stay attached for feedback with "
+        "`guidedReview_waitForFeedback`."
+    ),
     "test": "Please test and verify the implementation for this issue and report any problems.",
     "assess": (
         "Please assess this issue, inspect the relevant context, clarify open questions, "
@@ -81,6 +88,23 @@ _DIRECTIVE_BY_KIND: dict[str, str] = {
     ),
     "next-step": "Please inspect the context and take or propose the next step for this issue.",
 }
+
+
+def default_dispatch_kind_for_item(item: TaskItem) -> str | None:
+    """Return the default next-action kind for a TaskItem (mirrors frontend AgentDispatchButton)."""
+    if item.status == "done":
+        return None
+    if item.status == "review-needed":
+        return "review"
+    if item.status == "testing-needed":
+        return "test"
+    if item.status == "ready":
+        return "implement"
+    if item.status == "in-progress":
+        return "continue"
+    if item.frozen or item.status == "rejected":
+        return "plan"
+    return "assess"
 
 
 def _is_effectively_archived(storage: StorageService, node_id: str) -> bool:
@@ -147,7 +171,21 @@ def format_dispatch_prompt(
         lines.append(f"Attached docs: {', '.join(attached_docs)}")
     if item.description.strip():
         lines.extend(["", "Description:", item.description.strip()])
-    lines.extend(["", _DIRECTIVE_BY_KIND[resolved_kind]])
+
+    if resolved_kind == "review":
+        review_docs = [p for p in attached_docs if p.lower().endswith(".review.md")]
+        if review_docs:
+            docs_list = ", ".join(f"`{p}`" for p in review_docs)
+            directive = (
+                f"Please continue the Guided Review using the attached review doc ({docs_list}): "
+                "open it via `guidedReview_openSession`, write/update the review incrementally "
+                "via suggestions, and stay attached for feedback with `guidedReview_waitForFeedback`."
+            )
+        else:
+            directive = _DIRECTIVE_BY_KIND["review"].format(id=item.id)
+    else:
+        directive = _DIRECTIVE_BY_KIND[resolved_kind]
+    lines.extend(["", directive])
 
     if locked_by_other_title and resolved_kind not in LOCK_RESPECTING_ACTIONS:
         lines.extend(

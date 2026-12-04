@@ -41,6 +41,37 @@ import { TreeNode } from "../model/TreeNode";
 
 export type DropPosition = "before" | "into" | "after";
 
+function pendingDispatchChangesForStatus(
+  state: AppViewState,
+  store: TriageStore,
+  itemId: string,
+  prevStatus: IssueStatus,
+  nextStatus: IssueStatus
+): Change[] {
+  if (prevStatus === nextStatus) return [];
+  const changes: Change[] = [];
+  for (const ag of store.agentsOf(itemId)) {
+    if (!(ag instanceof T3Thread) || ag.archived) continue;
+    const isLocalT3 =
+      !ag.environmentId ||
+      !state.t3EnvironmentId ||
+      ag.environmentId === state.t3EnvironmentId;
+    if (!isLocalT3) continue;
+    const nextPending =
+      nextStatus === "done" || nextStatus === "rejected"
+        ? false
+        : nextStatus === "in-progress" && ag.isRunning
+          ? false
+          : true;
+    if (ag.pendingDispatch !== nextPending) {
+      const updated = ag.copy();
+      updated.replace({ pending_dispatch: nextPending });
+      changes.push(ag.changeFrom(updated));
+    }
+  }
+  return changes;
+}
+
 export interface DetailDraft {
   title: string;
   description: string;
@@ -1165,6 +1196,11 @@ class TreeActions {
       });
       const ch = existing.changeFrom(nextTask);
       if (!ch.isEmpty()) changes.push(ch);
+      if (existing instanceof TaskItem) {
+        changes.push(
+          ...pendingDispatchChangesForStatus(state, store, existing.id, existing.status, nextStatus)
+        );
+      }
 
       // If converting Folder -> TaskItem and Folder lobby had >1 agents, rescue extras
       if (existing instanceof Folder) {
@@ -1285,8 +1321,16 @@ class TreeActions {
       patch.next_due = null;
       patch.last_done = null;
     }
-    item.replace(patch);
-    store.updateOne(item);
+    const prevStatus = item.status;
+    const updatedItem = item.copy();
+    updatedItem.replace(patch);
+    const changes: Change[] = [];
+    const itemChange = item.changeFrom(updatedItem);
+    if (!itemChange.isEmpty()) changes.push(itemChange);
+    changes.push(...pendingDispatchChangesForStatus(state, store, item.id, prevStatus, status));
+    if (changes.length > 0) {
+      store.applyDelta(Delta.fromChanges(changes));
+    }
 
     if (state.reviewMode) {
       advanceReviewAfterMutation(state, prevIdx);

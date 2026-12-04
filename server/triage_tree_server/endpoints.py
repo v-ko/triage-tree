@@ -43,7 +43,11 @@ from triage_tree_server.t3_uri import (
     to_canonical_file_uri,
 )
 from triage_tree_server.vscode_bridge import default_picker_dir, delete_local_doc, open_local_doc
-from triage_tree_server.worktree_lock import WorktreeLockService
+from triage_tree_server.worktree_lock import (
+    WorktreeLockService,
+    default_dispatch_kind_for_item,
+    format_dispatch_prompt,
+)
 from triage_tree_server.worktree_service import WorktreeService
 
 log = logging.getLogger(__name__)
@@ -293,29 +297,6 @@ def _serialize_suggestion(s: Suggestion) -> dict[str, Any]:
     return s.to_api_dict()
 
 
-def _format_assignment_prompt(storage: StorageService, item: TaskItem | Folder) -> str:
-    chain = [*storage.get_ancestor_chain(item.parent_id), item.title]
-    kind = "folder" if isinstance(item, Folder) else "issue"
-    lines = [f"You have been assigned to TriageTree {kind} `{item.id}`: **{item.title}**"]
-    if len(chain) > 1:
-        lines.append(f"Path: {' › '.join(chain)}")
-    if item.description.strip():
-        lines.extend(["", "Description:", item.description.strip()])
-    if isinstance(item, TaskItem):
-        if item.status == "review-needed":
-            lines.extend(["", "Please review the completed work for this issue and report any findings."])
-        elif item.status == "testing-needed":
-            lines.extend(["", "Please test and verify the implementation for this issue and report any problems."])
-        elif item.status not in ("done", "rejected"):
-            lines.extend(
-                [
-                    "",
-                    "Update this issue's status to `in-progress` when you start and `testing-needed` when done, and commit your changes at the end.",
-                ]
-            )
-    return "\n".join(lines)
-
-
 def build_router(
     storage: StorageService,
     t3_bridge: T3BridgeService | None = None,
@@ -503,7 +484,10 @@ def build_router(
         ):
             with suppress(Exception):
                 await t3_bridge.send_prompt(
-                    assigned_t3.id, _format_assignment_prompt(storage, item)
+                    assigned_t3.id,
+                    format_dispatch_prompt(
+                        storage, item, default_dispatch_kind_for_item(item) or "next-step"
+                    ),
                 )
 
         out = dump_to_dict(item)
@@ -555,7 +539,10 @@ def build_router(
         if req.notify and isinstance(item, TaskItem):
             with suppress(Exception):
                 await bridge.send_prompt(
-                    created["thread_id"], _format_assignment_prompt(storage, item)
+                    created["thread_id"],
+                    format_dispatch_prompt(
+                        storage, item, default_dispatch_kind_for_item(item) or "next-step"
+                    ),
                 )
 
         return {
@@ -827,7 +814,10 @@ def build_router(
             if body.notify and isinstance(item, TaskItem):
                 with suppress(Exception):
                     await bridge.send_prompt(
-                        forked["thread_id"], _format_assignment_prompt(storage, item)
+                        forked["thread_id"],
+                        format_dispatch_prompt(
+                            storage, item, default_dispatch_kind_for_item(item) or "next-step"
+                        ),
                     )
             result["item"] = dump_to_dict(item)
             agent_ent = storage.store.find_one(id=forked["thread_id"])

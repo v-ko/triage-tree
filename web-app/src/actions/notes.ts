@@ -60,53 +60,6 @@ export function defaultDispatchKindForItem(opts: {
   return "assess";
 }
 
-export function formatAgentDispatchPrompt(
-  state: AppViewState,
-  item: TaskItem,
-  kind: AgentDispatchKind
-): string {
-  const chain = [...state.getAncestorChain(item.parentId), item.title].filter(Boolean);
-  const openBlockers = state
-    .getOpenBlockerIds(item.id)
-    .map((bid) => state.getTreeNode(bid)?.title)
-    .filter((t): t is string => Boolean(t));
-
-  const introByKind: Record<AgentDispatchKind, string> = {
-    implement: `You have been assigned to implement TriageTree issue \`${item.id}\`: **${item.title}**`,
-    review: `You have been assigned to review TriageTree issue \`${item.id}\`: **${item.title}**`,
-    test: `You have been assigned to test TriageTree issue \`${item.id}\`: **${item.title}**`,
-    assess: `You have been assigned to assess TriageTree issue \`${item.id}\`: **${item.title}**`,
-    plan: `You have been assigned to triage & plan TriageTree issue \`${item.id}\`: **${item.title}**`,
-    continue: `You have been assigned to continue TriageTree issue \`${item.id}\`: **${item.title}**`,
-    "next-step": `You have been assigned to TriageTree issue \`${item.id}\`: **${item.title}**`,
-  };
-
-  const directiveByKind: Record<AgentDispatchKind, string> = {
-    implement:
-      "Please start implementing this issue. Update its status to `in-progress` when you start and `testing-needed` when done, and commit your changes at the end.",
-    review: "Please review the completed work for this issue and report any findings.",
-    test: "Please test and verify the implementation for this issue and report any problems.",
-    assess: "Please assess this issue, inspect the relevant context, clarify open questions, and report back before implementing.",
-    plan: "Please inspect the relevant context, clarify open questions, and propose a plan before implementing.",
-    continue:
-      "Please check the current progress and continue implementing the remaining work. Commit your changes at the end of the implementation.",
-    "next-step": "Please inspect the context and take or propose the next step for this issue.",
-  };
-
-  const lines = [introByKind[kind]];
-  if (chain.length > 1) {
-    lines.push(`Path: ${chain.join(" › ")}`);
-  }
-  if (openBlockers.length > 0) {
-    lines.push(`Open blockers: ${openBlockers.join(", ")}`);
-  }
-  if (item.description.trim()) {
-    lines.push("", "Description:", item.description.trim());
-  }
-  lines.push("", directiveByKind[kind]);
-  return lines.join("\n");
-}
-
 class NoteActions {
   private _bannerTimer: number | null = null;
 
@@ -394,9 +347,18 @@ class NoteActions {
     store.applyDelta(Delta.fromChanges(changes));
 
     if (shouldNotifyNow && isTaskTarget && targetNode instanceof TaskItem && isLocalT3 && state.t3Connected) {
-      const prompt = formatAgentDispatchPrompt(state, targetNode, "next-step");
-      void triage.t3.sendPrompt(agent.id, prompt).catch((err) => {
-        console.error("Failed to send T3 assignment message:", err);
+      const dispatchKind =
+        defaultDispatchKindForItem({
+          isDone: targetNode.status === "done",
+          isReviewNeeded: targetNode.status === "review-needed",
+          isTestingNeeded: targetNode.status === "testing-needed",
+          isReady: targetNode.status === "ready",
+          isInProgressExplicit: targetNode.status === "in-progress",
+          isFrozen: targetNode.frozen,
+          isRejected: targetNode.status === "rejected",
+        }) ?? "next-step";
+      void triage.worktrees.dispatchIssue(targetNode.id, dispatchKind).catch((err) => {
+        console.error("Failed to dispatch T3 assignment message:", err);
       });
     }
     return true;

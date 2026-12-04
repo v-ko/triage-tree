@@ -17,6 +17,7 @@ from starlette.websockets import WebSocketDisconnect
 from triage_tree_server.model import (
     IssueWorktreeBinding,
     ProjectWorkspace,
+    T3Thread,
     TaskItem,
     WorktreeSlot,
 )
@@ -499,3 +500,92 @@ def test_worktree_lock_guardrails_concurrency_rollback_and_cleanup(tmp_path: Pat
         slots_b = {s["id"]: s for s in client.get(f"/api/projects/{proj_b['id']}/worktrees").json()["worktrees"]}
         assert slots_b[f"wt:{proj_b['id']}:primary"]["active_issue_id"] == b2["id"]
         assert any(tid == "ag-b2" for tid, _ in bridge.sent_prompts)
+
+
+def test_guided_review_prompt_ssot_and_status_pending_dispatch_workflow(tmp_path: Path) -> None:
+    """Guided Review prompt SSOT across dispatch/assign, .review.md reuse, and pending_dispatch sync."""
+    bridge = _FakeT3Bridge()
+    app = create_app(data_dir=tmp_path, t3_bridge=bridge)
+
+    with TestClient(app) as client:
+        def _agent_pending(agent_id: str) -> bool:
+            async def _read() -> bool:
+                ent = app.state.storage.store.find_one(id=agent_id)
+                assert isinstance(ent, T3Thread)
+                return bool(ent.pending_dispatch)
+
+            return bool(client.portal.call(_read))
+
+        def _set_agent_running(agent_id: str, running: bool, pending: bool) -> None:
+            async def _write() -> None:
+                ent = app.state.storage.store.find_one(id=agent_id)
+                assert isinstance(ent, T3Thread)
+                app.state.storage.store.update_one(
+                    attrs.evolve(ent, is_running=running, pending_dispatch=pending)
+                )
+
+            client.portal.call(_write)
+
+        # 1. Assign an agent to an in-progress issue with pending_dispatch=False
+        issue = client.post(
+            "/api/items",
+            json={"title": "Refactor sync layer", "status": "in-progress"},
+        ).json()
+        client.post(
+            f"/api/items/{issue['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-test/ag-gr-1", "assignee_title": "Elena"},
+        )
+        assert _agent_pending("ag-gr-1") is False
+
+        # 2. Moving to review-needed via status API surfaces pending_dispatch automatically
+        resp = client.patch(f"/api/items/{issue['id']}/status", json={"status": "review-needed"})
+        assert resp.status_code == 200
+        assert _agent_pending("ag-gr-1") is True
+
+        # 3. Dispatching review without an attached .review.md instructs agent to create, link, and open GR
+        d1 = client.post(f"/api/items/{issue['id']}/dispatch", json={"kind": "review"})
+        assert d1.status_code == 200
+        prompt_create = d1.json()["prompt"]
+        assert "Guided Review" in prompt_create
+        assert "triage_attach_note" in prompt_create
+        assert f'parent_id="{issue["id"]}"' in prompt_create
+        assert "guidedReview_openSession" in prompt_create
+        assert "guidedReview_waitForFeedback" in prompt_create
+        assert _agent_pending("ag-gr-1") is False
+
+        # 4. Assigning a new agent with notify=True reuses the exact same single-source prompt
+        spawn = client.post(
+            f"/api/items/{issue['id']}/assign-new-agent",
+            json={"title": "Boris", "notify": True},
+        )
+        assert spawn.status_code == 200
+        new_tid = spawn.json()["thread_id"]
+        assert bridge.sent_prompts[-1] == (new_tid, prompt_create)
+
+        # 5. Attaching a .review.md doc switches the review prompt to continue/reuse that file
+        review_path = tmp_path / "triage-p1-sync.review.md"
+        review_path.write_text("# Guided Review\n", encoding="utf-8")
+        attach = client.post(
+            "/api/notes",
+            json={"parent_id": issue["id"], "url": str(review_path), "text": "triage-p1-sync.review.md"},
+        )
+        assert attach.status_code == 200
+        d2 = client.post(f"/api/items/{issue['id']}/dispatch", json={"kind": "review"})
+        assert d2.status_code == 200
+        prompt_reuse = d2.json()["prompt"]
+        assert str(review_path.resolve()) in prompt_reuse
+        assert "continue the Guided Review" in prompt_reuse
+        assert "guidedReview_openSession" in prompt_reuse
+        assert "triage_attach_note" not in prompt_reuse
+
+        # 6. Guardrail: running agent switching to in-progress does NOT re-enable pending_dispatch,
+        #    while testing-needed enables it and done clears it
+        _set_agent_running(new_tid, True, False)
+        client.patch(f"/api/items/{issue['id']}/status", json={"status": "in-progress"})
+        assert _agent_pending(new_tid) is False
+
+        client.patch(f"/api/items/{issue['id']}/status", json={"status": "testing-needed"})
+        assert _agent_pending(new_tid) is True
+
+        client.patch(f"/api/items/{issue['id']}/status", json={"status": "done"})
+        assert _agent_pending(new_tid) is False
