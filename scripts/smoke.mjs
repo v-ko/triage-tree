@@ -1092,19 +1092,32 @@ async function run() {
       "Menubar Horizon updated to 1m"
     );
 
-    // Toggle combined Priority column checkbox -> test stacked Start + Importance sliders, target-date scrub pill & live score
+    // Toggle combined Priority column checkbox -> verify scalar display at rest, then hover-revealed stacked Start + Imp sliders
     await page.click('.col-combine-toggle input[type="checkbox"]');
     await waitFor(
-      () => page.evaluate(`Boolean(document.querySelector('.tree-col-hdr-priority')) && !document.querySelector('.tree-col-hdr-phase')`),
-      "Combined Priority column active"
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.tree-col-hdr-priority')) &&
+           !document.querySelector('.tree-col-hdr-phase') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-scalar-label')?.textContent)`
+        ),
+      "Combined Priority column active showing scalar Priority score at rest"
     );
-    assert.equal(
-      await page.evaluate(
-        `document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-watermark')?.textContent === 'start' &&
-         document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-imp .priority-track-watermark')?.textContent === 'imp'`
-      ),
-      true,
-      "Stacked Start and Imp tracks render watermarks"
+    // Hover PriorityCell to reveal stacked Start + Imp tracks with watermarks, then drag Start track
+    const prioCellBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .row-priority-col`);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: prioCellBox.x,
+      y: prioCellBox.y,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `getComputedStyle(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-hover-stack')).opacity === '1' &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-watermark')?.textContent === 'start' &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-imp .priority-track-watermark')?.textContent === 'imp'`
+        ),
+      "Hover revealed stacked Start and Imp tracks with watermarks"
     );
     // Slide Start track on taskB and confirm floating target-date scrub pill appears while dragging, then clears on left-edge click
     const startTrackBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .priority-track-start`);

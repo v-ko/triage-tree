@@ -3255,7 +3255,7 @@ button.agent-pill-state:disabled {
   margin-top: 8px;
 }
 
-/* --- Combined Stacked Priority Column (Start + Imp + Live Score) ---------- */
+/* --- Combined Priority Column (Scalar at rest; Stacked Sliders on hover) --- */
 
 .row-priority-col {
   position: relative;
@@ -3268,6 +3268,85 @@ button.agent-pill-state:disabled {
   align-items: stretch;
   overflow: hidden;
   flex-shrink: 0;
+}
+
+/* At-rest scalar Priority bar (mirrors Start & Importance columns) */
+.priority-scalar-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  transition: opacity 0.1s ease;
+}
+.row-priority-col.has-value.tier-low .priority-scalar-view { background: #f8fafc; }
+.row-priority-col.has-value.tier-mid .priority-scalar-view { background: #fdf8f2; }
+.row-priority-col.has-value.tier-high .priority-scalar-view { background: #fdf3ee; }
+.row-priority-col.has-value.is-periodic .priority-scalar-view { background: #f4faf6; }
+.row-priority-col.has-value.is-ripened .priority-scalar-view { background: #fcf4f1; }
+.row-priority-col.is-overflow .priority-scalar-view {
+  box-shadow: inset -2px 0 0 rgba(120, 92, 36, 0.35);
+}
+.row-priority-col.is-periodic.is-overflow .priority-scalar-view {
+  box-shadow: inset -2px 0 0 rgba(30, 94, 64, 0.35);
+}
+
+.priority-scalar-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  pointer-events: none;
+  transition: width 0.15s ease;
+}
+.row-priority-col.tier-low .priority-scalar-fill { background: #dce4ee; }
+.row-priority-col.tier-mid .priority-scalar-fill { background: #f1c396; }
+.row-priority-col.tier-high .priority-scalar-fill { background: #f2a988; }
+.row-priority-col.is-periodic .priority-scalar-fill { background: #c3e8d4; }
+.row-priority-col.is-ripened .priority-scalar-fill { background: #f2cfc3; }
+
+.priority-scalar-label {
+  position: relative;
+  z-index: 1;
+  padding: 0 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  font-weight: 600;
+  line-height: 1;
+  color: #8a4314;
+  pointer-events: none;
+}
+.row-priority-col.tier-low .priority-scalar-label { color: #475569; }
+.row-priority-col.tier-high .priority-scalar-label { color: #9a2414; }
+.row-priority-col.is-periodic .priority-scalar-label { color: #1e5e40; }
+.row-priority-col.is-ripened .priority-scalar-label { color: #9c4328; }
+
+/* Hover / dragging reveals stacked Start + Imp sliders */
+.priority-hover-stack {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  background: var(--bg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s ease;
+}
+.row-priority-col:hover .priority-scalar-view,
+.row-priority-col.is-dragging .priority-scalar-view {
+  opacity: 0;
+}
+.row-priority-col:hover .priority-hover-stack,
+.row-priority-col.is-dragging .priority-hover-stack {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tree-add-row .row-priority-col:hover .priority-hover-stack {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .priority-stack-tracks {

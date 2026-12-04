@@ -282,6 +282,7 @@ export const PriorityCell: React.FC<{
     : Boolean(!hidePhase && (item.isPeriodicSelf || item.frozenUntil));
   const hasAnyScore = hasStartVal || displayImp > 0;
   const clampedScore = Math.max(0, Math.min(10, livePriority.score));
+  const scalarFillPct = hasAnyScore ? Math.max(4, Math.round((clampedScore / 10) * 100)) : 0;
   const scoreTier = !hasAnyScore
     ? ""
     : clampedScore >= 7
@@ -315,13 +316,30 @@ export const PriorityCell: React.FC<{
       className={[
         "row-priority-col",
         hasAnyScore ? "has-value" : "",
+        scoreTier,
+        !isStartDragging && phase?.kind === "periodic" ? "is-periodic" : "",
+        !isStartDragging && phase?.ripened ? "is-ripened" : "",
+        !isStartDragging && phase?.overflow ? "is-overflow" : "",
         isStartDragging || impDrag !== null ? "is-dragging" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      title={hasAnyScore ? livePriority.tooltip : "Hover to set Start date & Importance"}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="priority-stack-tracks">
+      {/* At-rest scalar Priority bar (matches separate Start & Importance columns) */}
+      <div className="priority-scalar-view" aria-hidden={isStartDragging || impDrag !== null}>
+        {hasAnyScore && (
+          <>
+            <div className="priority-scalar-fill" style={{ width: `${scalarFillPct}%` }} />
+            <span className="priority-scalar-label">{livePriority.score.toFixed(1)}</span>
+          </>
+        )}
+      </div>
+
+      {/* Hover / drag stacked Start + Importance sliders + live score */}
+      <div className="priority-hover-stack">
+        <div className="priority-stack-tracks">
         {/* Top half: Start / Periodic tiered slider (1d – 1y) */}
         <div
           className={[
@@ -434,6 +452,7 @@ export const PriorityCell: React.FC<{
         title={hasAnyScore ? livePriority.tooltip : "Slide Start or Imp to score priority"}
       >
         {hasAnyScore ? livePriority.score.toFixed(1) : ""}
+      </div>
       </div>
 
       {/* Floating target-date pill while scrubbing the Start slider */}
