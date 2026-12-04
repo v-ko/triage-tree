@@ -6,6 +6,7 @@ import { tandemActions } from "./actions/tandem";
 import { kanbanActions } from "./actions/kanban";
 import { copyItemRefsToClipboard, getSelectedCopyIds } from "./actions/clipboard";
 import { isCopyShortcut } from "./model/itemRef";
+import { isNewItemShortcut } from "./model/shortcuts";
 import { isRedoShortcut, isUndoShortcut } from "./model/undoHistory";
 import { triage } from "./facade";
 import { TreeHeader } from "./components/TreeHeader";
@@ -165,7 +166,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
             treeActions.selectSingle(state, parent.id, Boolean(state.detailId));
           }
         }
-      } else if (e.key === "n" || e.key === "N") {
+      } else if (isNewItemShortcut(e)) {
         e.preventDefault();
         treeActions.addTreeItem(
           state,

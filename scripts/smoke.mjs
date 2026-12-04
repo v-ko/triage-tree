@@ -580,11 +580,18 @@ async function run() {
     const taskB = await createChildUnderProject("Polish priority queue");
     const taskC = await createChildUnderProject("Write release notes");
 
-    // Blank create cancelled with Escape removes blank node cleanly
+    // Blank create via non-Latin KeyN (Cyrillic 'н') opens an empty inline input and Escape removes it cleanly
     const countBeforeEsc = await page.evaluate(`document.querySelectorAll('#treePane .row').length`);
     await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
-    await page.press("n");
-    await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane input.inline-input'))`), "blank inline input");
+    await page.press("н", { code: "KeyN" });
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const el = document.querySelector('#treePane input.inline-input');
+          return Boolean(el) && el.value === '';
+        })()`),
+      "blank inline input via Cyrillic KeyN"
+    );
     await page.press("Escape");
     await waitFor(
       () => page.evaluate(`!document.querySelector('#treePane input.inline-input') && document.querySelectorAll('#treePane .row').length === ${countBeforeEsc}`),
