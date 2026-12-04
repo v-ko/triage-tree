@@ -513,6 +513,7 @@ export class NoteViewState extends ProjectedViewState {
     return typeof u === "string" ? u : "";
   }
   get title(): string {
+    if (this.filePath) return this.fileBasename || this.filePath;
     return splitNoteTitleAndBody(this.text).title || this.fileBasename || this.url || "";
   }
   get description(): string {
@@ -1091,7 +1092,11 @@ export class AppViewState {
     return map;
   }
 
-  /** URL/bookmark attachment Notes grouped by parentId. */
+  /**
+   * Local-only file/URL link Notes grouped by parentId.
+   * These are working references kept strictly in local state (never synced to external
+   * issue trackers; pinned plans belong in `TaskItem.description`).
+   */
   get attachmentNotesByParentId(): Map<string, NoteViewState[]> {
     const map = new Map<string, NoteViewState[]>();
     for (const note of this.notesById.values()) {
@@ -1271,6 +1276,14 @@ export class AppViewState {
       cur = this.getTreeNode(cur.parentId);
     }
     return null;
+  }
+
+  getBoundT3WorkspaceRoot(nodeId: string): string | null {
+    const projectId = this.getBoundT3ProjectId(nodeId);
+    if (!projectId) return null;
+    const proj = this.t3Catalog.projects.find((p) => p.id === projectId);
+    const root = proj?.workspace_root?.trim();
+    return root || null;
   }
 
   /** Active TaskItem/Folder cards explicitly parked in Buffer (if any). */

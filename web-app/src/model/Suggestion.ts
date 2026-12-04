@@ -88,9 +88,13 @@ function extractTitleFromPayload(fwd: Record<string, unknown>): string {
   if (typeof fwd.name === "string" && fwd.name.trim()) return fwd.name.trim();
   const content = fwd.content as Record<string, unknown> | undefined;
   if (content && typeof content === "object") {
+    if (typeof content.url === "string" && content.url.trim()) {
+      const fileName = fileBasenameFromUri(content.url);
+      if (fileName) return fileName;
+    }
     if (typeof content.text === "string" && content.text.trim()) return content.text.trim();
     if (typeof content.url === "string" && content.url.trim()) {
-      return fileBasenameFromUri(content.url) || content.url.trim();
+      return content.url.trim();
     }
   }
   if (typeof fwd.uri === "string" && fwd.uri.trim()) return fwd.uri.trim();

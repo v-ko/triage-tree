@@ -9,7 +9,7 @@ A standalone **SivKit** application for tree-based multi-project triage, periodi
   - Live T3 Code bridge (`T3BridgeService`): streams thread states, catalogs, and `@misli/chat-ui` projections, supports thread state transitions, thread creation with Bulgarian names, renaming, and assignment prompts.
   - REST endpoints: `/api/tree`, `/api/items`, `/api/items/{id}/assign`, `/api/items/{id}/assign-new-agent`, `/api/buffer`, `/api/notes`, `/api/suggestions`, `/api/t3/*`.
 - **Frontend (`web-app/`):** React + TypeScript + MobX + SivKit `WebSocketSyncedStore`, `TreePane`/`TreeRow`, `BufferPane`/`SuggestionViews`, `DetailPane`/`PeriodicControl`, `AgentChatPill`, `AssignNewAgentMenu`, standalone `/chat` (`@misli/chat-ui`) route hosted in the `triage-tree-chat` PySide6/QML desktop window, and cross-pane `LinkOverlay`.
-- **MCP Server:** Built-in Streamable HTTP endpoint at `http://127.0.0.1:4180/mcp` plus optional stdio CLI `triage-tree-mcp`. Tools: `triage_get_tree`, `triage_list_suggestions`, `triage_add_suggestions`, `triage_edit_suggestion`, `triage_remove_suggestions`, `triage_attach_note`, `triage_list_notes`, `triage_assign_issue`.
+- **MCP Server:** Built-in Streamable HTTP endpoint at `http://127.0.0.1:4180/mcp` plus optional stdio CLI `triage-tree-mcp`. Tools: `triage_get_tree`, `triage_list_suggestions`, `triage_add_suggestions`, `triage_edit_suggestion`, `triage_remove_suggestions`, `triage_attach_note`, `triage_list_notes`, `triage_assign_issue`, `triage_set_issue_status`.
 
 ## Running
 ```bash

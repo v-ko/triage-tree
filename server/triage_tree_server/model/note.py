@@ -12,7 +12,13 @@ from triage_tree_server.model.tree_node import TreeNode, _now_iso
 
 @entity_type
 class Note(TreeNode):
-    """Lightweight note (content/style/metadata) for buffer jottings and pre-issue tree nodes."""
+    """Lightweight note (content/style/metadata) for buffer jottings, pre-issue tree nodes,
+    and local file/URL references (`content.url`).
+
+    Note for future tracker integrations: URL/file link Notes (`content.url`) are local-only
+    working references and must NOT be synced to external issue trackers — pinned plans and
+    specs belong directly in `TaskItem.description` (the issue body).
+    """
 
     content: dict[str, Any] = attrs.Factory(dict)
     style: dict[str, Any] = attrs.Factory(dict)

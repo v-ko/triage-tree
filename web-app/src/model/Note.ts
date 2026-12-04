@@ -244,6 +244,13 @@ export function joinNoteTitleAndBody(title: string, body: string): string {
   return `${title}\n\n${cleanBody}`;
 }
 
+/**
+ * Lightweight note for buffer jottings, pre-issue tree nodes, and local file/URL links (`content.url`).
+ *
+ * Note for future tracker integrations: URL/file link Notes (`content.url`) are local-only
+ * working references and must NOT be synced to external issue trackers — pinned plans and
+ * specs belong directly in `TaskItem.description` (the issue body).
+ */
 @entityType("Note")
 export class Note extends TreeNode<NoteData> {
   static create(opts: {
@@ -288,6 +295,7 @@ export class Note extends TreeNode<NoteData> {
     return typeof u === "string" ? u : "";
   }
   get titleLine(): string {
+    if (this.filePath) return this.fileBasename || this.filePath;
     return splitNoteTitleAndBody(this.text).title || this.fileBasename || this.url || "";
   }
   get bodyText(): string {

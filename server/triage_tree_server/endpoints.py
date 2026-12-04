@@ -42,7 +42,7 @@ from triage_tree_server.t3_uri import (
     read_local_t3_environment_id,
     to_canonical_file_uri,
 )
-from triage_tree_server.vscode_bridge import default_picker_dir, open_local_doc
+from triage_tree_server.vscode_bridge import default_picker_dir, delete_local_doc, open_local_doc
 
 log = logging.getLogger(__name__)
 _LOCAL_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\]|testserver)(?::\d+)?$", re.IGNORECASE)
@@ -123,6 +123,10 @@ class AssignItemRequest(BaseModel):
     destination: str | None = None
     return_to_buffer: bool = False
     notify: bool = False
+
+
+class SetItemStatusRequest(BaseModel):
+    status: str
 
 
 class AssignNewAgentRequest(BaseModel):
@@ -225,6 +229,10 @@ class OpenLocalDocRequest(BaseModel):
     mode: Literal["gr", "vscode"] = "gr"
 
 
+class DeleteLocalDocRequest(BaseModel):
+    uri: str
+
+
 class PickLocalDocRequest(BaseModel):
     start_dir: str | None = None
 
@@ -270,7 +278,12 @@ def _format_assignment_prompt(storage: StorageService, item: TaskItem | Folder) 
         elif item.status == "testing-needed":
             lines.extend(["", "Please test and verify the implementation for this issue and report any problems."])
         elif item.status not in ("done", "rejected"):
-            lines.extend(["", "Please commit your changes at the end of the implementation."])
+            lines.extend(
+                [
+                    "",
+                    "Update this issue's status to `in-progress` when you start and `testing-needed` when done, and commit your changes at the end.",
+                ]
+            )
     return "\n".join(lines)
 
 
@@ -401,6 +414,16 @@ def build_router(
                 metadata=req.metadata,
                 prepend=False,
             )
+        except KeyError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return dump_to_dict(item)
+
+    @router.patch("/api/items/{item_id}/status")
+    async def set_item_status(item_id: str, req: SetItemStatusRequest) -> dict[str, Any]:
+        try:
+            item = storage.set_item_status(item_id, req.status)
         except KeyError as err:
             raise HTTPException(status_code=404, detail=str(err))
         except ValueError as err:
@@ -892,6 +915,17 @@ def build_router(
         except FileNotFoundError as err:
             raise HTTPException(status_code=404, detail=str(err))
         except RuntimeError as err:
+            raise HTTPException(status_code=500, detail=str(err))
+
+    @router.post("/api/docs/delete", dependencies=[Depends(_require_local_http)])
+    async def docs_delete(req: DeleteLocalDocRequest) -> dict[str, Any]:
+        try:
+            return delete_local_doc(req.uri)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except FileNotFoundError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except OSError as err:
             raise HTTPException(status_code=500, detail=str(err))
 
     @router.post("/api/docs/pick", dependencies=[Depends(_require_local_http)])

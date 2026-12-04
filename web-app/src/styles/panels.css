@@ -483,9 +483,9 @@
   font-weight: 600;
 }
 .priority-badge.status-testing-needed {
-  background: #e6f7fa;
-  border-color: #9ad8e6;
-  color: #0e7490;
+  background: #fae8ff;
+  border-color: #e8b4f8;
+  color: #a21caf;
   font-weight: 600;
 }
 .priority-badge.status-in-progress {
@@ -1581,6 +1581,16 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.detail-links-section {
+  border-radius: 6px;
+  transition: background 100ms ease, box-shadow 100ms ease;
+}
+.detail-links-section.drop-active {
+  background: #eef5fe;
+  box-shadow: 0 0 0 2px #5896e8;
+  padding: 6px;
+  margin: -6px;
+}
 .detail-meta-del {
   border: none;
   background: transparent;
@@ -1655,6 +1665,15 @@
 }
 .detail-btn.danger { color: #b94a32; border-color: #ebd0c9; }
 .detail-btn.danger:hover { background: #fdf0ec; }
+.detail-btn.danger-solid {
+  background: #c53b2b;
+  border-color: #a82f21;
+  color: #ffffff;
+  font-weight: 500;
+}
+.detail-btn.danger-solid:hover:not(:disabled) {
+  background: #ad3123;
+}
 
 /* Right Page: Markdown Document Pane */
 .doc-pane {

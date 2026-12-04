@@ -779,18 +779,58 @@ async function run() {
       () => page.evaluate(`!document.querySelector('.detail-unsaved-badge') && document.getElementById('detailTitle')?.value === 'Write release notes'`),
       "DetailPane Discard restored baseline"
     );
+    const smokePlanPath = path.join(tmpDir, "smoke-plan.review.md");
+    await fs.writeFile(smokePlanPath, "# Smoke Plan\n", "utf8");
     await page.click('.detail-pane input[placeholder*="file://"]');
-    await page.type("/tmp/smoke-plan.review.md");
+    await page.type(smokePlanPath);
     await page.press("Enter");
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('.detail-pane .note-doc-badge.is-gr')) && Boolean(document.querySelector('#treePane .note-row'))`),
-      "GR review doc attached and rendered as ResourceNoteRow"
+      "GR review doc linked and rendered as ResourceNoteRow"
     );
-    await page.click('.detail-pane .detail-meta-del[title="Detach"]');
+    // Delete reference keeps the file on disk
+    await page.click('.detail-pane .detail-meta-del[title^="Delete reference"]');
     await waitFor(
       () => page.evaluate(`!document.querySelector('#treePane .note-row')`),
-      "GR review doc detached"
+      "GR review doc reference deleted"
     );
+    await fs.access(smokePlanPath);
+    // Re-link and permadelete via right-click context menu + confirmation modal
+    await page.click('.detail-pane input[placeholder*="file://"]');
+    await page.type(smokePlanPath);
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .note-row'))`),
+      "GR review doc re-linked"
+    );
+    await page.rightClick("#treePane .note-row");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.link-ctx-menu'))`),
+      "Link context menu opened"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.link-ctx-menu .item-ctx-primary')].find((b) =>
+        b.textContent.includes('Delete file permanently')
+      );
+      if (!btn) throw new Error('Delete file permanently menu item missing');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.confirm-delete-modal'))`),
+      "Delete file confirmation modal opened"
+    );
+    await page.click(".confirm-delete-modal .detail-btn.danger-solid");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.confirm-delete-modal') && !document.querySelector('#treePane .note-row')`),
+      "GR review doc permanently deleted"
+    );
+    let existsAfterPermadelete = true;
+    try {
+      await fs.access(smokePlanPath);
+    } catch {
+      existsAfterPermadelete = false;
+    }
+    assert.equal(existsAfterPermadelete, false, "Permadeleted file must be removed from disk");
     await page.press("Escape");
     await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
     step("5. Gutter multi-select, statuses, tomatoes, importance + Σ10, Hot/Private, deps, collapse, phase/periodic, DetailPane discard & attachments");

@@ -10,6 +10,7 @@ import {
   isLocalT3Ref,
   normalizeResourceUri,
   Note,
+  parseFileUri,
   type T3ThreadRef,
 } from "../model/Note";
 import { Folder } from "../model/Folder";
@@ -82,7 +83,7 @@ export function formatAgentDispatchPrompt(
 
   const directiveByKind: Record<AgentDispatchKind, string> = {
     implement:
-      "Please start implementing this issue. Commit your changes at the end of the implementation.",
+      "Please start implementing this issue. Update its status to `in-progress` when you start and `testing-needed` when done, and commit your changes at the end.",
     review: "Please review the completed work for this issue and report any findings.",
     test: "Please test and verify the implementation for this issue and report any problems.",
     assess: "Please assess this issue, inspect the relevant context, clarify open questions, and report back before implementing.",
@@ -183,12 +184,13 @@ class NoteActions {
     const siblings = triage.storage.store.treeChildrenOf(targetParent);
     const rank = TreeNode.getNewRankAt(siblings, siblings.length);
     const normUrl = url.trim() ? normalizeResourceUri(url, state.t3EnvironmentId) : "";
+    const isLocalFile = Boolean(normUrl && parseFileUri(normUrl));
     const meta: Record<string, unknown> = {};
     if (notes.trim()) meta.notes = notes.trim();
     const note = Note.create({
       parentId: targetParent,
       rank,
-      text: text.trim(),
+      text: isLocalFile ? "" : text.trim(),
       url: normUrl,
       metadata: meta,
     });
@@ -686,12 +688,13 @@ class NoteActions {
     parentId: string
   ): Promise<Note | null> {
     try {
-      const res = await triage.docs.pickLocalFile();
+      const startDir = state.getBoundT3WorkspaceRoot(parentId) ?? undefined;
+      const res = await triage.docs.pickLocalFile(startDir);
       if (res.cancelled || !res.uri) return null;
       if (parentId !== TREE_ROOT_ID && !triage.storage.store.getNode(parentId)) {
         this.setStatusBanner(
           state,
-          { kind: "info", message: "Target item was deleted — attachment skipped." },
+          { kind: "info", message: "Target item was deleted — link skipped." },
           4000
         );
         return null;
@@ -706,6 +709,19 @@ class NoteActions {
       );
       return null;
     }
+  }
+
+  async deleteLocalDocFile(state: AppViewState, noteId: string): Promise<void> {
+    const note = triage.storage.store.getNote(noteId);
+    if (!note || !note.url) return;
+    const label = note.fileBasename || note.url;
+    await triage.docs.deleteLocalDoc(note.url);
+    this.deleteNote(state, noteId);
+    this.setStatusBanner(
+      state,
+      { kind: "info", message: `Permanently deleted ${label}` },
+      4000
+    );
   }
 
   async openInT3(

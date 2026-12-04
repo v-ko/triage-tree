@@ -17,6 +17,12 @@ export interface PickLocalFileResult {
   uri: string | null;
 }
 
+export interface DeleteLocalDocResult {
+  ok: boolean;
+  deleted: boolean;
+  path: string;
+}
+
 async function readErrorDetail(resp: Response): Promise<string> {
   const raw = await resp.text().catch(() => "");
   if (raw) {
@@ -71,5 +77,24 @@ export class DocsService {
       throw new Error(await readErrorDetail(resp));
     }
     return (await resp.json()) as PickLocalFileResult;
+  }
+
+  async deleteLocalDoc(uri: string): Promise<DeleteLocalDocResult> {
+    const resp = await fetch(`${SERVER_BASE_URL}/api/docs/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uri }),
+    });
+    if (!resp.ok) {
+      if (resp.status === 404 || resp.status === 405) {
+        const detail = await readErrorDetail(resp);
+        if (resp.status === 405 || /^not found$/i.test(detail)) {
+          throw new Error("Restart the triage-tree server to enable deleting local files.");
+        }
+        throw new Error(detail);
+      }
+      throw new Error(await readErrorDetail(resp));
+    }
+    return (await resp.json()) as DeleteLocalDocResult;
   }
 }

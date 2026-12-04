@@ -161,14 +161,16 @@ def test_local_doc_attach_open_in_guided_review_and_fallback_workflow(
             assert parse_file_uri("//evil.example/foo.md") is None
 
             # 3. Attach via REST, MCP `triage_attach_note`, and MCP `triage_add_suggestions`
+            # Custom titles/text passed for local file notes must be dropped so filename is always shown
             issue = client.post("/api/items", json={"title": "Local docs feature"}).json()
             attached = client.post(
                 "/api/notes",
-                json={"parent_id": issue["id"], "url": str(plan_file)},
+                json={"parent_id": issue["id"], "url": str(plan_file), "text": "Custom Plan Title"},
             )
             assert attached.status_code == 200
             plan_uri = attached.json()["content"]["url"]
             assert plan_uri == to_canonical_file_uri(str(plan_file))
+            assert "text" not in attached.json()["content"]
 
             mcp_attach = client.post(
                 "/mcp",
@@ -178,7 +180,11 @@ def test_local_doc_attach_open_in_guided_review_and_fallback_workflow(
                     "method": "tools/call",
                     "params": {
                         "name": "triage_attach_note",
-                        "arguments": {"parent_id": issue["id"], "url": str(colon_review)},
+                        "arguments": {
+                            "parent_id": issue["id"],
+                            "url": str(colon_review),
+                            "text": "Ignored Review Title",
+                        },
                     },
                 },
             )
@@ -186,6 +192,7 @@ def test_local_doc_attach_open_in_guided_review_and_fallback_workflow(
             assert mcp_attach.json()["result"]["isError"] is False
             mcp_note = json.loads(mcp_attach.json()["result"]["content"][0]["text"])
             assert mcp_note["content"]["url"] == to_canonical_file_uri(str(colon_review))
+            assert "text" not in mcp_note["content"]
 
             mcp_sugg = client.post(
                 "/mcp",
@@ -204,6 +211,7 @@ def test_local_doc_attach_open_in_guided_review_and_fallback_workflow(
                                             "op": "attach_note",
                                             "parent_id": issue["id"],
                                             "url": str(colon_review),
+                                            "text": "Ignored Suggestion Title",
                                         }
                                     ],
                                 }
@@ -217,6 +225,7 @@ def test_local_doc_attach_open_in_guided_review_and_fallback_workflow(
             sugg_payload = json.loads(mcp_sugg.json()["result"]["content"][0]["text"])
             created_delta = next(iter(sugg_payload["added"][0]["delta"].values()))
             assert created_delta[2]["content"]["url"] == to_canonical_file_uri(str(colon_review))
+            assert "text" not in created_delta[2]["content"]
 
             # Filtering /api/notes by raw POSIX path matches the canonical file:// note
             found = client.get("/api/notes", params={"url": str(plan_file)}).json()
@@ -319,3 +328,44 @@ def test_local_doc_picker_endpoint_trailing_space_cancel_and_loopback_guard(
     with pytest.raises(HTTPException) as exc_info:
         endpoints._require_local_http(_FakeReq())  # type: ignore[arg-type]
     assert exc_info.value.status_code == 403
+
+
+def test_local_doc_delete_workflow_and_guardrails(tmp_path: Path) -> None:
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    plan_file = docs_dir / "phase 1: plan.md"
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+    plan_uri = to_canonical_file_uri(str(plan_file))
+
+    app = create_app(data_dir=tmp_path / "db", enable_t3_bridge=False)
+    with TestClient(app) as client:
+        # 1. Permanently delete an existing local file via canonical file:// URI
+        resp = client.post("/api/docs/delete", json={"uri": plan_uri})
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "deleted": True, "path": str(plan_file)}
+        assert not plan_file.exists()
+
+        # 2. Deleting an already-missing file returns 404
+        missing = client.post("/api/docs/delete", json={"uri": plan_uri})
+        assert missing.status_code == 404
+
+        # 3. Guardrails: refuse directories (400), non-file/remote URIs (400), cross-origin (403)
+        assert client.post("/api/docs/delete", json={"uri": str(docs_dir)}).status_code == 400
+        assert (
+            client.post("/api/docs/delete", json={"uri": "https://example.com/plan.md"}).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/docs/delete", json={"uri": "file://evil.example/etc/passwd"}
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/docs/delete",
+                json={"uri": plan_uri},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )

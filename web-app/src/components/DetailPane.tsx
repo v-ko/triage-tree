@@ -11,11 +11,12 @@ import {
   type IssueStatus,
   type ItemKind,
 } from "../model/TaskItem";
-import { splitNoteTitleAndBody } from "../model/Note";
+import { extractDroppedResourceUris, parseFileUri, splitNoteTitleAndBody } from "../model/Note";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
 import { CheckMarkIcon, CopyIcon, FlameIcon, SnowflakeIcon } from "./Icons";
+import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { PeriodicControl } from "./PeriodicControl";
 
 function draftFromItem(item: TreeNodeViewState): DetailDraft {
@@ -82,6 +83,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [attachUri, setAttachUri] = useState("");
   const [attachTitle, setAttachTitle] = useState("");
   const [pickingFile, setPickingFile] = useState(false);
+  const [linksDropActive, setLinksDropActive] = useState(false);
+  const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [blockerQuery, setBlockerQuery] = useState("");
   const [copiedRef, setCopiedRef] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
@@ -121,6 +124,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       setBlockerQuery("");
       setAttachUri("");
       setAttachTitle("");
+      setLinksDropActive(false);
+      setLinkCtxMenu(null);
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
@@ -265,7 +270,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const addAttachment = () => {
     const uri = attachUri.trim();
     if (!uri) return;
-    noteActions.addNote(state, item.id, uri, attachTitle.trim());
+    const isFile = parseFileUri(uri) !== null;
+    noteActions.addNote(state, item.id, uri, isFile ? "" : attachTitle.trim());
     setAttachUri("");
     setAttachTitle("");
   };
@@ -805,16 +811,70 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
-        <div>
-          <span className="detail-label">Attachments ({attachedNotes.length})</span>
+        <div
+          className={`detail-links-section ${linksDropActive ? "drop-active" : ""}`}
+          onDragOver={(e) => {
+            if (
+              e.dataTransfer.types.includes("text/uri-list") ||
+              e.dataTransfer.types.includes("text/plain") ||
+              e.dataTransfer.types.includes("Files")
+            ) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "link";
+              if (!linksDropActive) setLinksDropActive(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setLinksDropActive(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setLinksDropActive(false);
+            const uris = extractDroppedResourceUris(e.dataTransfer);
+            if (uris.length > 0) {
+              for (const uri of uris) {
+                noteActions.addNote(state, item.id, uri, "");
+              }
+            } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              noteActions.setStatusBanner(
+                state,
+                {
+                  kind: "info",
+                  message:
+                    "Browser drops hide local file paths — use Browse… or drag from VS Code.",
+                },
+                5000
+              );
+            }
+          }}
+        >
+          <span className="detail-label">Links ({attachedNotes.length})</span>
           {attachedNotes.length > 0 && (
             <div className="detail-meta-list">
               {attachedNotes.map((n) => {
-                const label = n.text || n.fileBasename || n.url;
-                const tooltip = n.filePath ? `${label}\n${n.filePath}` : n.url || n.text;
                 const isLocalFile = Boolean(n.filePath);
+                const label = isLocalFile
+                  ? n.fileBasename || n.filePath || n.url
+                  : n.text || n.fileBasename || n.url;
+                const tooltip = n.filePath ? `${label}\n${n.filePath}` : n.url || n.text;
+                const isWebUrl = !isLocalFile && /^https?:\/\//i.test(n.url);
                 return (
-                  <div key={n.id} className="detail-meta-row">
+                  <div
+                    key={n.id}
+                    className="detail-meta-row"
+                    onContextMenu={
+                      !n.t3Ref
+                        ? (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setLinkCtxMenu({ note: n, x: e.clientX, y: e.clientY });
+                          }
+                        : undefined
+                    }
+                  >
                     {n.localFileKind === "review" && (
                       <span className="note-doc-badge is-gr" title="Guided Review">
                         GR
@@ -824,8 +884,17 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                       <button
                         type="button"
                         className="detail-attach-link"
-                        title={`${tooltip}\nClick to open in VS Code (Guided Review)`}
+                        title={`${tooltip}\nClick to open in VS Code (Guided Review) · right-click for options`}
                         onClick={() => void noteActions.openLocalDoc(state, n.url, "gr")}
+                      >
+                        {label}
+                      </button>
+                    ) : isWebUrl ? (
+                      <button
+                        type="button"
+                        className="detail-attach-link"
+                        title={`${tooltip}\nClick to open in browser · right-click for options`}
+                        onClick={() => window.open(n.url, "_blank", "noopener,noreferrer")}
                       >
                         {label}
                       </button>
@@ -837,7 +906,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                     <button
                       type="button"
                       className="detail-meta-del"
-                      title="Detach"
+                      title={isLocalFile ? "Delete reference (keep file on disk)" : "Delete reference"}
                       onClick={() => noteActions.deleteNote(state, n.id)}
                     >
                       ×
@@ -860,20 +929,22 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 }
               }}
             />
-            <input
-              type="text"
-              value={attachTitle}
-              placeholder="title (optional)"
-              onChange={(e) => setAttachTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addAttachment();
-                }
-              }}
-            />
+            {parseFileUri(attachUri) === null && (
+              <input
+                type="text"
+                value={attachTitle}
+                placeholder="title (optional)"
+                onChange={(e) => setAttachTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addAttachment();
+                  }
+                }}
+              />
+            )}
             <button className="detail-chip" type="button" onClick={addAttachment}>
-              + Attach
+              + Link
             </button>
             <button
               className="detail-chip"
@@ -1077,6 +1148,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </>
         )}
       </div>
+      <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
     </aside>
   );
 });

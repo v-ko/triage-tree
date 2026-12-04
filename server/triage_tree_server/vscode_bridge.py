@@ -233,3 +233,23 @@ async def open_local_doc(
         "path": str(resolved),
         "launcher": used,
     }
+
+
+def delete_local_doc(uri: str) -> dict[str, Any]:
+    """Permanently delete a local regular file (or symlink) referenced by a `file://` URI."""
+    raw_path = parse_file_uri(uri)
+    if raw_path is None:
+        raise ValueError("Only local file:// URIs or absolute paths can be deleted")
+
+    target = Path(raw_path)
+    if not target.exists() and not target.is_symlink():
+        raise FileNotFoundError(f"File not found: {raw_path}")
+    if target.is_dir() and not target.is_symlink():
+        raise ValueError(f"Refusing to delete directory: {raw_path}")
+
+    target.unlink()
+    return {
+        "ok": True,
+        "deleted": True,
+        "path": str(target),
+    }

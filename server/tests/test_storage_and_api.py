@@ -764,3 +764,64 @@ def test_periodic_rollover_history_and_sqlite_backfill(tmp_path: Path) -> None:
         storage2.stop()
 
 
+def test_set_issue_status_rest_and_mcp_workflow(tmp_path: Path) -> None:
+    app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app) as client:
+        # 1. Seed a frozen TaskItem and a plain tree Note
+        issue = client.post(
+            "/api/items",
+            json={"title": "Impl status flow", "frozen": True, "frozen_until": "2026-12-30"},
+        ).json()
+        tree_note = client.post(
+            "/api/notes",
+            json={"text": "Quick note idea\nDetails here"},
+        ).json()
+
+        # 2. REST PATCH transitions frozen issue -> in-progress (clears frozen, keeps frozen_until)
+        r1 = client.patch(f"/api/items/{issue['id']}/status", json={"status": "in-progress"})
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert body1["status"] == "in-progress"
+        assert body1["frozen"] is False
+        assert body1["frozen_until"] == "2026-12-30"
+
+        # 3. MCP triage_set_issue_status transitions to testing-needed, then done (clears frozen_until)
+        mcp_testing = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "triage_set_issue_status",
+                    "arguments": {"item_id": issue["id"], "status": "testing-needed"},
+                },
+            },
+        )
+        assert mcp_testing.status_code == 200
+        assert mcp_testing.json()["result"]["isError"] is False
+        assert json.loads(mcp_testing.json()["result"]["content"][0]["text"])["status"] == "testing-needed"
+
+        r_done = client.patch(f"/api/items/{issue['id']}/status", json={"status": "done"})
+        assert r_done.status_code == 200
+        assert r_done.json()["status"] == "done"
+        assert r_done.json()["frozen_until"] is None
+
+        # 4. Setting status on a Note auto-promotes it in-place (same ID) to TaskItem
+        r_prom = client.patch(f"/api/items/{tree_note['id']}/status", json={"status": "in-progress"})
+        assert r_prom.status_code == 200
+        prom = r_prom.json()
+        assert prom["id"] == tree_note["id"]
+        assert prom["type_name"] == "TaskItem"
+        assert prom["status"] == "in-progress"
+        assert prom["title"] == "Quick note idea"
+
+        # 5. Guardrails: invalid status (400) and missing id (404)
+        assert (
+            client.patch(f"/api/items/{issue['id']}/status", json={"status": "bogus"}).status_code
+            == 400
+        )
+        assert client.patch("/api/items/nonexistent/status", json={"status": "done"}).status_code == 404
+
+
+

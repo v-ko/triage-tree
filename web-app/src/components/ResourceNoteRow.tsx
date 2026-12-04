@@ -6,16 +6,18 @@ import { isLocalT3Ref, t3ThreadWebUrl } from "../model/Note";
 import type { DragPayload } from "./TreePane";
 import { DocNoteIcon, ExternalLinkIcon, LinkNoteIcon, ReviewDocIcon } from "./Icons";
 import { AgentChatPill } from "./AgentChatPill";
+import type { LinkContextMenuState } from "./LinkContextMenu";
 
 interface ResourceNoteRowProps {
   state: AppViewState;
   note: NoteViewState;
   depth: number;
   dragRef: React.MutableRefObject<DragPayload | null>;
+  onOpenLinkContextMenu?: (menu: LinkContextMenuState) => void;
 }
 
 export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
-  ({ state, note, depth, dragRef }) => {
+  ({ state, note, depth, dragRef, onOpenLinkContextMenu }) => {
     const [busy, setBusy] = useState(false);
     const t3Ref = note.t3Ref;
     const filePath = note.filePath;
@@ -23,12 +25,14 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
     const isLocalT3 = isLocalT3Ref(t3Ref, state.t3EnvironmentId);
     const live = t3Ref && isLocalT3 ? state.agentsById.get(t3Ref.threadId) ?? null : null;
     const displayTitle =
-      (live?.rawName && live.rawName !== "New thread" ? live.rawName : "") ||
-      note.text ||
-      live?.name ||
-      (t3Ref
-        ? `T3 ${t3Ref.threadId.slice(0, 8)}`
-        : note.fileBasename || note.url || "Note");
+      filePath && !t3Ref
+        ? note.fileBasename || filePath
+        : (live?.rawName && live.rawName !== "New thread" ? live.rawName : "") ||
+          note.text ||
+          live?.name ||
+          (t3Ref
+            ? `T3 ${t3Ref.threadId.slice(0, 8)}`
+            : note.fileBasename || note.url || "Note");
     const webUrl = note.url ? t3ThreadWebUrl(note.url, state.t3EnvironmentId) : null;
     const displayState = live?.displayState ?? "regular";
 
@@ -72,9 +76,9 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
       );
 
     const rowTooltip = filePath
-      ? `${displayTitle}\n${filePath}\nClick to open in VS Code (Guided Review)`
+      ? `${displayTitle}\n${filePath}\nClick to open in VS Code (Guided Review) · right-click for options`
       : note.url
-        ? `${displayTitle}\n${note.url}`
+        ? `${displayTitle}\n${note.url}\nRight-click for options`
         : displayTitle;
 
     return (
@@ -93,6 +97,15 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
         ]
           .filter(Boolean)
           .join(" ")}
+        onContextMenu={
+          !t3Ref && onOpenLinkContextMenu
+            ? (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenLinkContextMenu({ note, x: e.clientX, y: e.clientY });
+              }
+            : undefined
+        }
       >
         <div className="note-row-gutter" aria-hidden="true" />
 
@@ -213,7 +226,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
           <button
             type="button"
             className="note-action-btn del-btn"
-            title="Detach from ticket"
+            title={filePath ? "Delete reference (keep file on disk)" : "Delete reference"}
             onClick={(e) => {
               e.stopPropagation();
               noteActions.deleteNote(state, note.id);

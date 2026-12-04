@@ -15,6 +15,7 @@ import { ArchiveSection } from "./ArchiveSection";
 import { AssignNewAgentMenu, type ItemContextMenuState } from "./AssignNewAgentMenu";
 import { DependencyArrowsOverlay } from "./DependencyArrowsOverlay";
 import { TomatoIcon } from "./Icons";
+import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 
@@ -53,6 +54,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   } | null>(null);
   const [newRootTitle, setNewRootTitle] = useState("");
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
+  const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
 
   useEffect(() => {
     const onUp = () => {
@@ -409,7 +411,10 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               isFocalBlocker={focalBlockerSet.has(r.item.id)}
               isFocalNext={focalDependantSet.has(r.item.id)}
               rootMostSelection={rootMostSelection}
-              onOpenContextMenu={setCtxMenu}
+              onOpenContextMenu={(menu) => {
+                setLinkCtxMenu(null);
+                setCtxMenu(menu);
+              }}
             />
             {!r.isCollapsed &&
               (state.attachmentNotesByParentId.get(r.item.id) || []).map((note) => (
@@ -419,6 +424,10 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
                   note={note}
                   depth={r.depth + 1}
                   dragRef={dragRef}
+                  onOpenLinkContextMenu={(menu) => {
+                    setCtxMenu(null);
+                    setLinkCtxMenu(menu);
+                  }}
                 />
               ))}
             {slotsAfterRowIdx
@@ -434,6 +443,10 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
             note={note}
             depth={0}
             dragRef={dragRef}
+            onOpenLinkContextMenu={(menu) => {
+              setCtxMenu(null);
+              setLinkCtxMenu(menu);
+            }}
           />
         ))}
 
@@ -484,6 +497,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
       <DependencyArrowsOverlay state={state} stageRef={stageRef} paneRef={paneRef} />
       <AssignNewAgentMenu state={state} menu={ctxMenu} onClose={() => setCtxMenu(null)} />
+      <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
     </div>
   );
 });

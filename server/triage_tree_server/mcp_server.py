@@ -126,7 +126,7 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "parent_id": {"type": "string", "description": "Target TaskItem or Folder id (defaults to tree root)."},
-                "text": {"type": "string", "description": "Optional note text or display title (defaults to filename for local docs)."},
+                "text": {"type": "string", "description": "Optional note text or display title (ignored for local file links, which always display their filename)."},
                 "url": {"type": "string", "description": "Optional resource URL / URI or local file path (e.g. /sync/projects/.../plan.md, file:///..., https://..., or T3 thread URI)."},
                 "uri": {"type": "string", "description": "Alias for url."},
                 "title": {"type": "string", "description": "Alias for text."},
@@ -172,6 +172,33 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["item_id"],
+        },
+    },
+    {
+        "name": "triage_set_issue_status",
+        "description": (
+            "Directly update a TaskItem issue's workflow status (e.g. 'in-progress', "
+            "'testing-needed', 'review-needed', 'ready', 'done', 'rejected', or '' for draft)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string", "description": "Target TaskItem issue id."},
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "ready",
+                        "in-progress",
+                        "review-needed",
+                        "testing-needed",
+                        "done",
+                        "rejected",
+                    ],
+                    "description": "New status for the issue.",
+                },
+            },
+            "required": ["item_id", "status"],
         },
     },
 ]
@@ -245,6 +272,15 @@ def call_tool(name: str, args: dict[str, Any], base_url: str | None = None) -> A
                 "return_to_buffer": bool(args.get("return_to_buffer", False)),
             }
             resp = client.post(f"/api/items/{item_id}/assign", json=payload)
+            resp.raise_for_status()
+            return resp.json()
+
+        if name == "triage_set_issue_status":
+            item_id = str(args["item_id"])
+            resp = client.patch(
+                f"/api/items/{item_id}/status",
+                json={"status": str(args.get("status") or "")},
+            )
             resp.raise_for_status()
             return resp.json()
 
@@ -343,6 +379,15 @@ def call_tool_direct(
             assignee_title=str(args.get("assignee_title") or ""),
             return_to_buffer=bool(args.get("return_to_buffer", False)),
             local_environment_id=local_environment_id,
+        )
+        return dump_to_dict(item)
+
+    if name == "triage_set_issue_status":
+        from sivkit.libs.model import dump_to_dict
+
+        item = storage.set_item_status(
+            str(args["item_id"]),
+            str(args.get("status") or ""),
         )
         return dump_to_dict(item)
 

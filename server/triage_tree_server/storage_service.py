@@ -34,7 +34,7 @@ from triage_tree_server.model import (
 from triage_tree_server.model.periodic import compute_period_rollover
 from triage_tree_server.settings_file_adapter import SettingsFileAdapter
 from triage_tree_server.sqlite_persistence import SqlitePersistence
-from triage_tree_server.t3_uri import normalize_resource_uri, parse_t3_thread_uri
+from triage_tree_server.t3_uri import normalize_resource_uri, parse_file_uri, parse_t3_thread_uri
 
 log = logging.getLogger(__name__)
 
@@ -559,12 +559,15 @@ class StorageService:
         content: dict[str, Any] = {}
         clean_text = text.strip()
         clean_url = url.strip()
-        if clean_text:
+        norm_url = (
+            normalize_resource_uri(clean_url, local_environment_id=local_environment_id)
+            if clean_url
+            else ""
+        )
+        if norm_url:
+            content["url"] = norm_url
+        if clean_text and not (norm_url and parse_file_uri(norm_url) is not None):
             content["text"] = clean_text
-        if clean_url:
-            content["url"] = normalize_resource_uri(
-                clean_url, local_environment_id=local_environment_id
-            )
         if not content:
             raise ValueError("Note requires non-empty text or url")
         now = _now_iso()
@@ -604,14 +607,16 @@ class StorageService:
             existing.parent_id = parent_id
             if rank is None:
                 existing.rank = self.next_rank(parent_id, prepend=False)
-        if text is not None:
-            existing.text = text
         if url is not None:
             existing.url = (
                 normalize_resource_uri(url, local_environment_id=local_environment_id)
                 if url.strip()
                 else ""
             )
+        if existing.url and parse_file_uri(existing.url) is not None:
+            existing.text = ""
+        elif text is not None:
+            existing.text = text
         if metadata is not None:
             existing.metadata = dict(metadata)
         if style is not None:
@@ -975,12 +980,15 @@ class StorageService:
                 parent_id = str(spec.get("parent_id") or TREE_ROOT_ID)
                 validate_parent(parent_id)
                 content = {}
-                if raw_text:
+                norm_url = (
+                    normalize_resource_uri(raw_url, local_environment_id=local_environment_id)
+                    if raw_url
+                    else ""
+                )
+                if norm_url:
+                    content["url"] = norm_url
+                if raw_text and not (norm_url and parse_file_uri(norm_url) is not None):
                     content["text"] = raw_text
-                if raw_url:
-                    content["url"] = normalize_resource_uri(
-                        raw_url, local_environment_id=local_environment_id
-                    )
                 now = _now_iso()
                 kwargs: dict[str, Any] = {
                     "parent_id": parent_id,
@@ -1610,6 +1618,98 @@ class StorageService:
         result = self.store.find_one(id=agent_id)
         assert isinstance(result, Agent)
         return result
+
+    @action("triage.set_item_status", issuer="service")
+    def set_item_status(
+        self,
+        item_id: str,
+        status: str,
+    ) -> TaskItem | Folder:
+        """Set the workflow status of a TaskItem (auto-promoting a Note) or Done state on a Folder."""
+        raw_status = (status or "").strip().lower()
+        normalized = "" if raw_status == "draft" else raw_status
+        valid_statuses = (
+            "",
+            "ready",
+            "in-progress",
+            "review-needed",
+            "testing-needed",
+            "done",
+            "rejected",
+        )
+        if normalized not in valid_statuses:
+            raise ValueError(
+                f"Invalid status {status!r}; expected one of: {', '.join(repr(s) for s in valid_statuses)}"
+            )
+
+        raw_target = self.store.find_one(id=item_id)
+        if not isinstance(raw_target, (TaskItem, Folder, Note)):
+            raise KeyError(f"TreeNode {item_id!r} not found")
+
+        if isinstance(raw_target, Folder):
+            if normalized == "done":
+                updated_folder = attrs.evolve(
+                    raw_target,
+                    done=True,
+                    frozen=False,
+                    frozen_until=None,
+                    frozen_since=None,
+                )
+            elif normalized == "":
+                updated_folder = attrs.evolve(raw_target, done=False)
+            else:
+                raise ValueError(
+                    f"Folder {item_id!r} only supports status '' (open) or 'done', got {status!r}"
+                )
+            self.store.update_one(updated_folder)
+            return updated_folder
+
+        if isinstance(raw_target, Note):
+            lines = raw_target.text.splitlines() if raw_target.text else []
+            title = (lines[0].strip() if lines else "") or raw_target.url or "Untitled item"
+            desc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+            if raw_target.url and title != raw_target.url and raw_target.url not in desc:
+                desc = f"{desc}\n\n{raw_target.url}" if desc else raw_target.url
+            promoted = TaskItem(
+                id=raw_target.id,
+                parent_id=raw_target.parent_id,
+                rank=raw_target.rank,
+                created_at=raw_target.created_at,
+                title=title,
+                description=desc,
+                status=normalized,
+                private=raw_target.private,
+                archived_at=raw_target.archived_at,
+                metadata=_clean_str_metadata(raw_target.metadata),
+            )
+            self.store.apply_delta(Delta.from_changes([Change.update(raw_target, promoted)]))
+            return promoted
+
+        patch: dict[str, Any] = {"status": normalized}
+        if normalized:
+            patch["frozen"] = False
+        if normalized in ("done", "rejected"):
+            patch["frozen_until"] = None
+            patch["frozen_since"] = None
+        if raw_target.period:
+            if normalized == "done" and raw_target.status != "done":
+                patch["last_done"] = datetime.now(timezone.utc).date().isoformat()
+            elif normalized != "done" and raw_target.status == "done":
+                hist = raw_target.period_history or []
+                patch["last_done"] = (
+                    str(hist[-1].get("completed_at") or "") or None
+                    if hist and isinstance(hist[-1], dict)
+                    else None
+                )
+        if normalized == "rejected":
+            patch["period"] = None
+            patch["period_days"] = None
+            patch["next_due"] = None
+            patch["last_done"] = None
+
+        updated = attrs.evolve(raw_target, **patch)
+        self.store.update_one(updated)
+        return updated
 
     @action("triage.assign_item", issuer="service")
     def assign_item(
