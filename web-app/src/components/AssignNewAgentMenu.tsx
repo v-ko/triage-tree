@@ -4,14 +4,18 @@ import { observer } from "mobx-react-lite";
 import type { AppViewState } from "../AppViewState";
 import { noteActions } from "../actions/notes";
 import { treeActions } from "../actions/tree";
-import { copyItemRefsToClipboard, getContextMenuCopyIds } from "../actions/clipboard";
+import {
+  copyItemRefsToClipboard,
+  getContextMenuCopyIds,
+  pasteClipboardAsChildItems,
+} from "../actions/clipboard";
 import { triage } from "../facade";
 import type {
   T3CatalogModel,
   T3CatalogProvider,
   T3ModelSelection,
 } from "../services/T3Service";
-import { CopyIcon, UserIcon } from "./Icons";
+import { CopyIcon, PasteIcon, UserIcon } from "./Icons";
 
 export interface ItemContextMenuState {
   itemId: string;
@@ -492,6 +496,25 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
             </span>
           </span>
           <span className="item-ctx-kbd">Ctrl+C</span>
+        </button>
+
+        <button
+          type="button"
+          className="item-ctx-primary"
+          disabled={busy}
+          title="Paste clipboard text split by blank lines (\n\n) as child items (Ctrl+V)"
+          onClick={() => {
+            void pasteClipboardAsChildItems(state, menu.itemId);
+            onClose();
+          }}
+        >
+          <span className="item-ctx-icon copy">
+            <PasteIcon />
+          </span>
+          <span className="item-ctx-text">
+            <span className="item-ctx-title">Paste child items</span>
+          </span>
+          <span className="item-ctx-kbd">Ctrl+V</span>
         </button>
 
         <div className="item-ctx-sep" />

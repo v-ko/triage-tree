@@ -11,6 +11,7 @@ export interface UndoEntry {
 
 const ACTION_LABELS: Record<string, string> = {
   addTreeItem: "Create item",
+  pasteNotesAsChildren: "Paste child items",
   finishInlineEdit: "Rename item",
   deleteItem: "Delete item",
   deleteSelectedTreeItems: "Delete items",

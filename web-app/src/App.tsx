@@ -4,7 +4,12 @@ import { AppViewState } from "./AppViewState";
 import { treeActions } from "./actions/tree";
 import { tandemActions } from "./actions/tandem";
 import { kanbanActions } from "./actions/kanban";
-import { copyItemRefsToClipboard, getSelectedCopyIds } from "./actions/clipboard";
+import {
+  copyItemRefsToClipboard,
+  getPasteTargetParentId,
+  getSelectedCopyIds,
+  pasteTextAsChildItems,
+} from "./actions/clipboard";
 import { isCopyShortcut } from "./model/itemRef";
 import { isNewItemShortcut } from "./model/shortcuts";
 import { isRedoShortcut, isUndoShortcut } from "./model/undoHistory";
@@ -219,8 +224,30 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
       }
     };
 
+    const onPaste = (e: ClipboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        activeEl?.isContentEditable ||
+        document.querySelector(".modal-backdrop")
+      ) {
+        return;
+      }
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (!text.trim()) return;
+      e.preventDefault();
+      pasteTextAsChildItems(state, text, getPasteTargetParentId(state));
+    };
+
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("paste", onPaste);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("paste", onPaste);
+    };
   }, [state]);
 
   // Derive declarative cross-pane OverlayLinks purely from state (zero DOM coupling)

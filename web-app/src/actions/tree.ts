@@ -367,6 +367,48 @@ class TreeActions {
   }
 
   @action
+  pasteNotesAsChildren(
+    state: AppViewState,
+    texts: string[],
+    targetParentId: string | null = null
+  ): Note[] {
+    const cleanTexts = texts.map((t) => t.trim()).filter((t) => t.length > 0);
+    if (cleanTexts.length === 0) return [];
+
+    const store = triage.storage.store;
+    let parentId = TREE_ROOT_ID;
+    if (targetParentId) {
+      const target = store.getNode(targetParentId);
+      if (target && target.parentId !== BUFFER_ROOT_ID && !target.archivedAt) {
+        parentId = target.id;
+        state.collapsedIds.delete(target.id);
+      }
+    }
+
+    const siblings: Array<{ rank: number }> = store
+      .treeChildrenOf(parentId)
+      .filter((s) => !(s instanceof Note && s.url));
+
+    const changes: Change[] = [];
+    const created: Note[] = [];
+    for (const text of cleanTexts) {
+      const rank = TreeNode.getNewRankAt(siblings, siblings.length);
+      const note = Note.create({ parentId, rank, text });
+      changes.push(Change.create(note));
+      siblings.push(note);
+      created.push(note);
+    }
+
+    if (changes.length > 0) {
+      store.applyDelta(Delta.fromChanges(changes));
+      state.selectedIds = new Set(created.map((c) => c.id));
+      state.selectedId = created[0].id;
+      state.rangeAnchorId = created[0].id;
+    }
+    return created;
+  }
+
+  @action
   moveItemsToTree(
     state: AppViewState,
     movingIds: string[],

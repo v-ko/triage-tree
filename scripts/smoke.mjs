@@ -627,7 +627,61 @@ async function run() {
       () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"] .row-title')?.textContent === 'Refine priority queue'`),
       "redo rename"
     );
-    step("4. Child creation (N), Escape cancel, inline rename, undo/redo");
+
+    // Pamet-style multi-note paste (\n\n delimiter) creates ordered child items under selected parent,
+    // preserves single-newline note bodies, selects all pasted items, ignores pastes inside inputs, and undoes atomically
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
+    const pasteCountBefore = await page.evaluate(`document.querySelectorAll('#treePane .row').length`);
+    await page.evaluate(`(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "Pasted one\\nfirst body line\\n\\nPasted two\\r\\n\\r\\n   \\n\\nPasted three");
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const rows = [...document.querySelectorAll('#treePane .row')];
+          if (rows.length !== ${pasteCountBefore + 3}) return false;
+          const bIdx = rows.findIndex((r) => r.getAttribute('data-id') === ${JSON.stringify(taskB)});
+          if (bIdx < 0) return false;
+          const titles = rows.slice(bIdx + 1, bIdx + 4).map((r) => r.querySelector('.row-title')?.textContent?.trim());
+          return titles[0] === 'Pasted one' && titles[1] === 'Pasted two' && titles[2] === 'Pasted three';
+        })()`),
+      "pasted 3 ordered child items under taskB"
+    );
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#treePane .row.selected').length`),
+      3,
+      "all 3 pasted child items are selected"
+    );
+    await waitFor(
+      async () => {
+        const notes = await apiJson(`/api/notes?parent_id=${encodeURIComponent(taskB)}`);
+        return notes.some((n) => n.content?.text === "Pasted one\nfirst body line");
+      },
+      "single-newline body synced to server on pasted note"
+    );
+    // Pasting while an input is focused must NOT create tree rows
+    await page.evaluate(`(() => {
+      const inp = document.querySelector('.buffer-add input');
+      inp.focus();
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "Should stay in input\\n\\nNot a child");
+      inp.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      inp.blur();
+    })()`);
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#treePane .row').length`),
+      pasteCountBefore + 3,
+      "paste inside input did not create tree child items"
+    );
+    // Single Ctrl+Z undoes the entire batch paste cleanly
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('#treePane .row').length === ${pasteCountBefore}`),
+      "atomic undo removed all 3 pasted child items"
+    );
+    step("4. Child creation (N), Escape cancel, inline rename, multi-note paste, undo/redo");
 
     // 5. Gutter multi-select, statuses (Ready / QA needed / Review needed), tomatoes, importance + Σ10 rescale, Hot/Freeze/Private, Dependencies
     await page.click(`#treePane .row[data-id="${taskA}"] .row-select-col`);
