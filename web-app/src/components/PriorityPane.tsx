@@ -388,6 +388,20 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                     : priority.score >= 4
                       ? "mid"
                       : "low";
+              const startArgClass =
+                priority.daysToStart === null
+                  ? "empty"
+                  : periodicDue || dueNow
+                    ? "ripened"
+                    : periodicUpcoming || item.isPeriodicSelf
+                      ? "periodic"
+                      : "due";
+              const impArgClass =
+                skipCount > 0
+                  ? "dipped"
+                  : entry.effectiveImportance > 0
+                    ? "has-value"
+                    : "empty";
 
               return (
                 <React.Fragment key={item.id}>
@@ -416,11 +430,19 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                     <div className="priority-card-top">
                       <span className="priority-rank">#{idx + 1}</span>
                       <span className="priority-card-title">{item.title || "Untitled"}</span>
-                      <span
-                        className={`priority-imp priority-score-pill ${scoreTierClass}`}
-                        title={priority.tooltip}
-                      >
-                        {priority.repr}
+                      <span className="priority-formula-expr" title={priority.tooltip}>
+                        <span className="priority-formula-punct">{priority.letter}(</span>
+                        <span className={`priority-val-badge arg-start ${startArgClass}`}>
+                          {priority.deltaLabel}
+                        </span>
+                        <span className="priority-formula-punct">,</span>
+                        <span className={`priority-val-badge arg-imp ${impArgClass}`}>
+                          {priority.impLabel}
+                        </span>
+                        <span className="priority-formula-punct">)=</span>
+                        <span className={`priority-val-badge arg-result ${scoreTierClass}`}>
+                          {priority.scoreLabel}
+                        </span>
                       </span>
                       <button
                         type="button"

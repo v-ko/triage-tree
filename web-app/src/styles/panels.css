@@ -442,39 +442,93 @@
   color: var(--text);
   word-break: break-word;
 }
-.priority-imp {
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #fff4e0;
-  border: 1px solid #f0d29c;
-  color: #9a5b13;
+.priority-formula-expr {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
-}
-.priority-score-pill {
-  font-size: 10.5px;
-  letter-spacing: -0.01em;
   white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--text-muted);
   cursor: help;
 }
-.priority-score-pill.high {
-  background: #fff1db;
-  border-color: #eab971;
-  color: #964f0c;
+.priority-formula-punct {
+  font-weight: 500;
+  color: var(--text-muted);
 }
-.priority-score-pill.mid {
-  background: #eef4ff;
-  border-color: #c5d9fb;
-  color: #24519a;
+.priority-val-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-muted);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
 }
-.priority-score-pill.low {
+/* Start / Phase argument badge — mirrors .row-phase-col & .priority-track-start */
+.priority-val-badge.arg-start.periodic {
+  background: #e5f5ec;
+  border-color: #a8dcc0;
+  color: #1e5e40;
+}
+.priority-val-badge.arg-start.due {
+  background: #f5efe0;
+  border-color: #dfd0ac;
+  color: #6e521b;
+}
+.priority-val-badge.arg-start.ripened {
+  background: #fae9e2;
+  border-color: #ebbdb0;
+  color: #9c4328;
+}
+.priority-val-badge.arg-start.empty {
+  background: var(--bg-muted);
+  border-color: var(--border);
+  color: var(--text-faded);
+}
+/* Importance argument badge — mirrors .row-importance-col & .priority-track-imp */
+.priority-val-badge.arg-imp.has-value {
+  background: #fae8d4;
+  border-color: #ebb076;
+  color: #8a4314;
+}
+.priority-val-badge.arg-imp.empty {
+  background: var(--bg-muted);
+  border-color: var(--border);
+  color: var(--text-faded);
+}
+.priority-val-badge.arg-imp.dipped {
   background: var(--bg-muted);
   border-color: var(--border);
   color: var(--text-muted);
 }
-.priority-imp.dipped {
+/* Output score badge — mirrors .row-priority-col & .priority-stack-score */
+.priority-val-badge.arg-result {
+  font-weight: 700;
+}
+.priority-val-badge.arg-result.high {
+  background: #fbe6dc;
+  border-color: #f2a988;
+  color: #9a2414;
+}
+.priority-val-badge.arg-result.mid {
+  background: #fdf3e4;
+  border-color: #f1c396;
+  color: #9a4a12;
+}
+.priority-val-badge.arg-result.low {
+  background: #eef2f6;
+  border-color: #cfd9e5;
+  color: #475569;
+}
+.priority-val-badge.arg-result.dipped {
   background: var(--bg-muted);
   border-color: var(--border);
   color: var(--text-muted);

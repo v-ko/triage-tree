@@ -1210,6 +1210,28 @@ async function run() {
     assert.equal(prioTitles[0], "Refine priority queue", "Hot item ranks #1 in Priority queue");
     assert.ok(!prioTitles.includes("Write release notes"), "Blocked item is excluded from Priority queue");
 
+    // Priority card formula shows function/parens/comma/equals as plain text and both args + result as colored badges
+    assert.equal(
+      await page.evaluate(`(() => {
+        const expr = document.querySelector('.priority-card .priority-formula-expr');
+        if (!expr) return false;
+        const punct = [...expr.querySelectorAll('.priority-formula-punct')].map((el) => el.textContent);
+        const start = expr.querySelector('.priority-val-badge.arg-start');
+        const imp = expr.querySelector('.priority-val-badge.arg-imp');
+        const res = expr.querySelector('.priority-val-badge.arg-result');
+        return Boolean(start && imp && res) &&
+          punct.length === 3 &&
+          punct[0].endsWith('(') &&
+          punct[1] === ',' &&
+          punct[2] === ')=' &&
+          getComputedStyle(expr).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          getComputedStyle(imp).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+          getComputedStyle(res).backgroundColor !== 'rgba(0, 0, 0, 0)';
+      })()`),
+      true,
+      "Priority formula expression renders arguments and result as badges with plain-text syntax"
+    );
+
     // Dragging an item's importance slider shows a horizontal insert line in Priority queue,
     // temporarily scrolls the list to reveal/follow it, and restores scrollTop on release.
     const origTaskAImp = await page.evaluate(

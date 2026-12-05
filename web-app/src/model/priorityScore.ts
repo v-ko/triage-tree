@@ -25,6 +25,8 @@ export interface PriorityScoreResult {
   daysToStart: number | null;
   periodDays: number | null;
   deltaLabel: string;
+  impLabel: string;
+  scoreLabel: string;
   /** Compact card representation, e.g. `z(1d, 5.7)=6.9` or `z(—, 5.7)=5.7`. */
   repr: string;
   tooltip: string;
@@ -305,6 +307,8 @@ export function computePriorityScore(
     daysToStart: input.daysToStart,
     periodDays: input.periodDays,
     deltaLabel,
+    impLabel,
+    scoreLabel,
     repr,
     tooltip: lines.join("\n"),
   };
