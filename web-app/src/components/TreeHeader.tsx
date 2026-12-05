@@ -63,7 +63,7 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
       </button>
       <label
         className="hdr-horizon-control"
-        title="Horizon — shared planning window for Priority Queue, Start bars, and Priority column"
+        title="Horizon — shared planning window for Priority Queue, Leeway bars, and Priority column"
       >
         <span className="hdr-horizon-label">Horizon</span>
         <select

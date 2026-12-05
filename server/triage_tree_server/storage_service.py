@@ -213,7 +213,7 @@ class StorageService:
             )
             if not due:
                 continue
-            occ_iso, since_iso = due
+            occ_iso, leeway_until = due
             if (host.id, occ_iso) in existing_spawns:
                 continue
 
@@ -238,8 +238,8 @@ class StorageService:
                     status="ready",
                     importance=host.importance,
                     frozen=False,
-                    frozen_until=occ_iso,
-                    frozen_since=since_iso,
+                    frozen_until=leeway_until,
+                    frozen_since=occ_iso,
                     private=host.private,
                     rank=top_ranks[rank_cursor],
                     metadata={"periodic-host": host.id, "periodic-occ": occ_iso},
@@ -344,8 +344,8 @@ class StorageService:
                         importance=imp,
                         tomatoes=0,
                         frozen=False,
-                        frozen_until=occ_iso,
-                        frozen_since=since_iso,
+                        frozen_until=leeway_until,
+                        frozen_since=occ_iso,
                         depends_on=[id_map.get(d, d) for d in tpl.depends_on],
                         human_assignee=tpl.human_assignee,
                         last_assignee_name=None,
@@ -376,8 +376,8 @@ class StorageService:
                             importance=host.importance,
                             tomatoes=0,
                             frozen=False,
-                            frozen_until=occ_iso,
-                            frozen_since=since_iso,
+                            frozen_until=leeway_until,
+                            frozen_since=occ_iso,
                             depends_on=[],
                             human_assignee=None,
                             last_assignee_name=None,

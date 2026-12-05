@@ -81,13 +81,13 @@ export const PhaseCell: React.FC<{
 
   const tooltip = isDragging
     ? dragStep > 0
-      ? `Starts in ${DURATION_STEPS[dragStep].label} (${stepToDateIso(dragStep)})`
-      : "Release to clear start date"
+      ? `${DURATION_STEPS[dragStep].label} leeway (until ${stepToDateIso(dragStep)})`
+      : "Release to clear leeway"
     : canDragDue
       ? phase
-        ? `${phase.tooltip} (click or drag to set start date; left edge clears)`
-        : "Click or drag to set start date (1d – 1y; left edge clears)"
-      : (phase?.tooltip ?? "No start date or periodic schedule");
+        ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
+        : "Click or drag to set leeway (1d – 1y; left edge clears)"
+      : (phase?.tooltip ?? "No leeway or periodic schedule");
 
   return (
     <div
@@ -338,13 +338,13 @@ export const PriorityCell: React.FC<{
 
   const startTooltip = isStartDragging
     ? startDrag.step > 0
-      ? `Starts in ${DURATION_STEPS[startDrag.step].label} (${stepToDateIso(startDrag.step)})`
-      : "Release to clear start date"
+      ? `${DURATION_STEPS[startDrag.step].label} leeway (until ${stepToDateIso(startDrag.step)})`
+      : "Release to clear leeway"
     : canDragStart
       ? phase
-        ? `${phase.tooltip} (click or drag to set start date; left edge clears)`
-        : "Click or drag to set start date (1d – 1y; left edge clears)"
-      : (phase?.tooltip ?? "No start date or periodic schedule");
+        ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
+        : "Click or drag to set leeway (1d – 1y; left edge clears)"
+      : (phase?.tooltip ?? "No leeway or periodic schedule");
 
   const impTooltip =
     displayImp > 0
@@ -369,7 +369,7 @@ export const PriorityCell: React.FC<{
       ]
         .filter(Boolean)
         .join(" ")}
-      title={hasAnyScore ? livePriority.tooltip : "Hover to set Start date & Importance"}
+      title={hasAnyScore ? livePriority.tooltip : "Hover to set Leeway & Importance"}
       onClick={(e) => e.stopPropagation()}
     >
       {/* At-rest scalar Priority bar (matches separate Start & Importance columns) */}
@@ -440,7 +440,7 @@ export const PriorityCell: React.FC<{
             <div className="priority-track-fill" style={{ width: `${startFillPct}%` }} />
           )}
           <span className="priority-track-watermark" aria-hidden="true">
-            {item.isPeriodicSelf ? "per" : "start"}
+            {item.isPeriodicSelf ? "per" : "leeway"}
           </span>
           {startLabel && <span className="priority-track-val">{startLabel}</span>}
         </div>
@@ -505,7 +505,7 @@ export const PriorityCell: React.FC<{
       {/* Right strip: Live combined Priority score */}
       <div
         className={`priority-stack-score ${scoreTier} ${hasAnyScore ? "has-value" : ""}`}
-        title={hasAnyScore ? livePriority.tooltip : "Slide Start or Imp to score priority"}
+        title={hasAnyScore ? livePriority.tooltip : "Slide Leeway or Imp to score priority"}
       >
         {hasAnyScore ? livePriority.score.toFixed(1) : ""}
       </div>
@@ -531,7 +531,7 @@ export const PriorityCell: React.FC<{
                 </span>
               </>
             ) : (
-              <span className="priority-scrub-clear">Clear start</span>
+              <span className="priority-scrub-clear">Clear leeway</span>
             )}
           </div>,
           document.body

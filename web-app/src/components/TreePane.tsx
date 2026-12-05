@@ -306,7 +306,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           <span>Item</span>
           <label
             className="col-combine-toggle"
-            title="Switch between separate Start + Importance columns and a combined stacked Priority column"
+            title="Switch between separate Leeway + Importance columns and a combined stacked Priority column"
           >
             <input
               type="checkbox"
@@ -326,7 +326,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         </div>
         {state.combinePriorityColumn ? (
           <div className="tree-col-hdr-priority">
-            <span title="Stacked Start + Importance sliders with live Priority score">
+            <span title="Stacked Leeway + Importance sliders with live Priority score">
               Priority
             </span>
             <button
@@ -347,9 +347,9 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           <>
             <div
               className="tree-col-hdr-phase"
-              title="Start date & periodic phase scaled to the Horizon in the top menubar"
+              title="Leeway & periodic cadence scaled to the Horizon in the top menubar"
             >
-              <span>Start</span>
+              <span>Leeway</span>
             </div>
             <div className="tree-col-hdr-importance">
               <span>Importance</span>

@@ -736,7 +736,7 @@ class TreeActions {
     const sched = computePeriodicSchedule(norm, host.periodDays, anchor, todayIso());
     if (!sched) return;
     const occIso = mode === "current" ? sched.current : sched.next;
-    const sinceIso = mode === "current" ? sched.currentSince : sched.nextSince;
+    const leewayUntil = mode === "current" ? sched.next : sched.following;
 
     const changes: Change[] = [];
 
@@ -858,8 +858,8 @@ class TreeActions {
         status: "ready",
         importance: host.importance,
         frozen: false,
-        frozen_until: occIso,
-        frozen_since: sinceIso,
+        frozen_until: leewayUntil,
+        frozen_since: occIso,
         private: host.isPrivate,
         created_at: nowIso,
         metadata: { "periodic-host": host.id, "periodic-occ": occIso },
@@ -937,8 +937,8 @@ class TreeActions {
             importance: imp,
             tomatoes: 0,
             frozen: false,
-            frozen_until: occIso,
-            frozen_since: sinceIso,
+            frozen_until: leewayUntil,
+            frozen_since: occIso,
             depends_on: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             human_assignee: tpl.humanAssignee,
             last_assignee_name: null,
@@ -964,8 +964,8 @@ class TreeActions {
             importance: host.importance,
             tomatoes: 0,
             frozen: false,
-            frozen_until: occIso,
-            frozen_since: sinceIso,
+            frozen_until: leewayUntil,
+            frozen_since: occIso,
             depends_on: [],
             human_assignee: null,
             last_assignee_name: null,

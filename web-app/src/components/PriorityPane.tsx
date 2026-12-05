@@ -250,21 +250,22 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           <div className="priority-policy-section">
             <div className="priority-policy-heading">Included</div>
             <p className="priority-policy-text">
-              Active tree issues only. Periodic and start-dated items appear if they start within
-              the <strong>Horizon</strong> set in the top menubar (
+              All open, unfrozen tree issues (excluding template children). The{" "}
+              <strong>Horizon</strong> in the top menubar (
               {PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ??
                 state.priorityHorizon}
-              ). Shift the <strong>Threshold</strong> slider to filter by minimum priority score.
-              Excludes done/rejected, archived, hidden private, deferred/frozen (❄), blocked
+              ) scales Leeway bars and upcoming leeway badges. Shift the <strong>Threshold</strong>{" "}
+              slider to filter by minimum priority score. Excludes done/rejected, archived, hidden
+              private, deferred/frozen (❄), blocked
               {kanbanCount > 0 ? `, and ${kanbanCount} on Kanban` : ", and items on Kanban"}.
             </p>
           </div>
           <div className="priority-policy-section">
             <div className="priority-policy-heading">Score Formulas (τ = Δt / P)</div>
             <p className="priority-policy-text">
-              Each card shows <code>f(Δt, I)=score</code> where <code>Δt</code> is days until the
-              item&apos;s start date (negative = past start), <code>P</code> is its period or deferral
-              span, and <code>I</code> is effective importance (0–10). Unscheduled items score{" "}
+              Each card shows <code>f(Δt, I)=score</code> where <code>Δt</code> is days of leeway
+              remaining (negative = past leeway), <code>P</code> is its period or leeway span, and{" "}
+              <code>I</code> is effective importance (0–10). Items with no leeway score{" "}
               <code>I</code>.
             </p>
             <ul className="priority-policy-formulas">
@@ -290,10 +291,10 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 today subtract <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> from <code>I</code>.
               </li>
               <li>
-                <strong>Status / readiness</strong>: Review needed → QA needed → In progress → Ready → Start now → Upcoming in horizon → Draft.
+                <strong>Status / readiness</strong>: Review needed → QA needed → In progress → Ready → No leeway left → Leeway within horizon → Draft.
               </li>
               <li>
-                <strong>Earliest start date</strong>, then <strong>Unblocks count</strong>, then{" "}
+                <strong>Earliest leeway cutoff</strong>, then <strong>Unblocks count</strong>, then{" "}
                 <strong>Tree order</strong>.
               </li>
             </ol>
@@ -472,17 +473,17 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                         {dueNow && (
                           <span
                             className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
-                            title={`Start date ${item.frozenUntil}`}
+                            title={`Leeway ended ${item.frozenUntil}`}
                           >
-                            {fromPeriodicHost ? "↻ " : ""}Start {item.frozenUntil}
+                            {fromPeriodicHost ? "↻ " : ""}Leeway {item.frozenUntil}
                           </span>
                         )}
                         {dueUpcoming && (
                           <span
                             className="priority-badge upcoming"
-                            title={`Start date ${item.frozenUntil}`}
+                            title={`Leeway until ${item.frozenUntil}`}
                           >
-                            {fromPeriodicHost ? "↻ " : ""}Starts {item.frozenUntil}
+                            {fromPeriodicHost ? "↻ " : ""}Until {item.frozenUntil}
                           </span>
                         )}
                         {dependantCount > 0 && (

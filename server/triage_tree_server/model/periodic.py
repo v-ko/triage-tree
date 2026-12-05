@@ -17,6 +17,7 @@ class PeriodicScheduleDates:
 
     current: str  # Latest scheduled occurrence <= today
     next: str  # Earliest scheduled occurrence > today
+    following: str  # Earliest scheduled occurrence > next (leeway end for `next`)
     current_since: str  # Occurrence immediately before `current`
     next_since: str  # Occurrence immediately before `next` (== current)
 
@@ -134,6 +135,7 @@ def compute_periodic_schedule(
         k = diff_days // count
         cur_date = anchor_date + timedelta(days=k * count)
         nxt_date = anchor_date + timedelta(days=(k + 1) * count)
+        fol_date = anchor_date + timedelta(days=(k + 2) * count)
     elif unit == "w":
         days = parse_period_days(period_days_raw) or [anchor_date.isoweekday()]
         anchor_monday = anchor_date - timedelta(days=anchor_date.isoweekday() - 1)
@@ -141,30 +143,36 @@ def compute_periodic_schedule(
         weeks_diff = (today_monday - anchor_monday).days // 7
         b0 = weeks_diff // count
         cands: list[date] = []
-        for b in (b0 - 1, b0, b0 + 1):
+        for b in (b0 - 1, b0, b0 + 1, b0 + 2):
             bucket_monday = anchor_monday + timedelta(days=b * count * 7)
             for wd in days:
                 cands.append(bucket_monday + timedelta(days=wd - 1))
         cands.sort()
         cur_date = max(d for d in cands if d <= today_date)
-        nxt_date = min(d for d in cands if d > today_date)
+        future = [d for d in cands if d > today_date]
+        nxt_date = future[0]
+        fol_date = future[1]
     else:
         step = count if unit == "m" else count * 12
         months_diff = (today_date.year - anchor_date.year) * 12 + (
             today_date.month - anchor_date.month
         )
         k0 = months_diff // step
-        cands = [_add_months(anchor_date, k * step) for k in (k0 - 1, k0, k0 + 1, k0 + 2)]
+        cands = [_add_months(anchor_date, k * step) for k in (k0 - 1, k0, k0 + 1, k0 + 2, k0 + 3)]
         cands.sort()
         cur_date = max(d for d in cands if d <= today_date)
-        nxt_date = min(d for d in cands if d > today_date)
+        future = [d for d in cands if d > today_date]
+        nxt_date = future[0]
+        fol_date = future[1]
 
     cur_iso = cur_date.isoformat()
     nxt_iso = nxt_date.isoformat()
+    fol_iso = fol_date.isoformat()
     cur_since = previous_periodic_due_date(f"{count}{unit}", cur_iso, period_days_raw)
     return PeriodicScheduleDates(
         current=cur_iso,
         next=nxt_iso,
+        following=fol_iso,
         current_since=cur_since,
         next_since=cur_iso,
     )
@@ -182,10 +190,12 @@ def compute_periodic_current_due(
     archived_at: str | None = None,
     today: str | None = None,
 ) -> tuple[str, str] | None:
-    """Return `(current_occ_iso, since_iso)` eligible for auto-spawn on `today`, or `None`.
+    """Return `(current_occ_iso, leeway_until_iso)` eligible for auto-spawn on `today`, or `None`.
 
-    Only returns a due occurrence when `current_occ >= anchor_date` so future anchors
-    (or occurrences from before a newly created host existed) are not auto-spawned.
+    The spawned occurrence begins on `current_occ_iso` and has leeway until the next
+    occurrence (`leeway_until_iso = sched.next`). Only returns a due occurrence when
+    `current_occ >= anchor_date` so future anchors (or occurrences from before a newly
+    created host existed) are not auto-spawned.
     """
     if not is_periodic or archived_at or done or frozen:
         return None
@@ -204,4 +214,4 @@ def compute_periodic_current_due(
         return None
     if sched.current < anchor_date.isoformat():
         return None
-    return (sched.current, sched.current_since)
+    return (sched.current, sched.next)

@@ -342,6 +342,8 @@ export interface PeriodicScheduleDates {
   current: string;
   /** Earliest scheduled occurrence > today. */
   next: string;
+  /** Earliest scheduled occurrence > next (leeway cutoff for `next`). */
+  following: string;
   /** Occurrence immediately preceding `current`. */
   currentSince: string;
   /** Occurrence immediately preceding `next` (== `current`). */
@@ -349,7 +351,7 @@ export interface PeriodicScheduleDates {
 }
 
 /**
- * Purely compute `(current <= today, next > today)` for a periodic schedule
+ * Purely compute `(current <= today, next > today, following > next)` for a periodic schedule
  * from `(period, periodDays, anchor)` without any mutable cursor.
  */
 export function computePeriodicSchedule(
@@ -366,6 +368,7 @@ export function computePeriodicSchedule(
 
   let current = today;
   let next = addDaysIso(1, today);
+  let following = addDaysIso(2, today);
 
   if (unit === "d") {
     const diffDays = Math.round(
@@ -374,6 +377,7 @@ export function computePeriodicSchedule(
     const k = Math.floor(diffDays / count);
     current = addDaysIso(k * count, anchor);
     next = addDaysIso((k + 1) * count, anchor);
+    following = addDaysIso((k + 2) * count, anchor);
   } else if (unit === "w") {
     const parsedDays = parsePeriodDays(periodDaysRaw);
     const days = parsedDays.length > 0 ? parsedDays : [isoWeekday(anchor)];
@@ -386,7 +390,7 @@ export function computePeriodicSchedule(
     );
     const b0 = Math.floor(weeksDiff / count);
     const cands: string[] = [];
-    for (const b of [b0 - 1, b0, b0 + 1]) {
+    for (const b of [b0 - 1, b0, b0 + 1, b0 + 2]) {
       const bucketMonday = addDaysIso(b * count * 7, anchorMonday);
       for (const wd of days) {
         cands.push(addDaysIso(wd - 1, bucketMonday));
@@ -397,6 +401,7 @@ export function computePeriodicSchedule(
     const future = cands.filter((d) => d > today);
     current = past[past.length - 1] ?? today;
     next = future[0] ?? addDaysIso(7 * count, current);
+    following = future[1] ?? addDaysIso(7 * count, next);
   } else {
     const step = unit === "m" ? count : count * 12;
     const anchorDate = new Date(anchor + "T00:00:00Z");
@@ -407,7 +412,7 @@ export function computePeriodicSchedule(
     const k0 = Math.floor(monthsDiff / step);
     const spec = `${count}${unit}`;
     const cands: string[] = [];
-    for (const k of [k0 - 1, k0, k0 + 1, k0 + 2]) {
+    for (const k of [k0 - 1, k0, k0 + 1, k0 + 2, k0 + 3]) {
       cands.push(addPeriodIso(spec, anchor, k));
     }
     cands.sort();
@@ -415,12 +420,14 @@ export function computePeriodicSchedule(
     const future = cands.filter((d) => d > today);
     current = past[past.length - 1] ?? today;
     next = future[0] ?? addPeriodIso(spec, current, 1);
+    following = future[1] ?? addPeriodIso(spec, next, 1);
   }
 
   const currentSince = previousPeriodicDueDate(`${count}${unit}`, current, periodDaysRaw);
   return {
     current,
     next,
+    following,
     currentSince,
     nextSince: current,
   };
@@ -824,7 +831,7 @@ export function computePeriodPhase(
     const kindLabel =
       kind === "periodic"
         ? formatPeriodSummary(periodSpec, until, task.periodDays)
-        : "Start";
+        : "Leeway";
     const endMs = Date.parse(until + "T00:00:00Z");
     const todayMs = Date.parse(today + "T00:00:00Z");
     if (Number.isNaN(endMs) || Number.isNaN(todayMs)) {
@@ -876,10 +883,10 @@ export function computePeriodPhase(
     const baseTooltip = ripened
       ? kind === "periodic"
         ? `${kindLabel} · next spawn ${until}`
-        : `${kindLabel} reached ${until}`
+        : `${kindLabel} ended ${until}`
       : kind === "periodic"
         ? `${kindLabel} · next spawn ${until} (${daysLeft}d left)`
-        : `${kindLabel}: starts ${until} (${daysLeft}d left, ${pct}% of span)`;
+        : `${kindLabel} until ${until} (${daysLeft}d left, ${pct}% of span)`;
 
     return {
       kind,

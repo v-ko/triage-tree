@@ -69,6 +69,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   const sched = computePeriodicSchedule(effectivePeriod, periodDays, effectiveAnchor, today);
   const currentOcc = sched?.current ?? today;
   const nextOcc = sched?.next ?? today;
+  const followingOcc = sched?.following ?? nextOcc;
   const hasCurrent = currentSpawnedNodes.length > 0;
   const hasNext = nextSpawnedNodes.length > 0;
 
@@ -198,7 +199,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                   ? "Save changes first to spawn"
                   : hasCurrent
                     ? `Already spawned for ${currentOcc} (${describeExisting(currentSpawnedNodes)}) — click to delete and recreate from template`
-                    : `Spawn current occurrence (${currentOcc}) into parent`
+                    : `Spawn current occurrence (${currentOcc}, leeway until ${nextOcc}) into parent`
               }
               onClick={() => handleTrigger(currentOcc, currentSpawnedNodes, onSpawnCurrent)}
             >
@@ -213,7 +214,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                   ? "Save changes first to spawn"
                   : hasNext
                     ? `Already spawned for ${nextOcc} (${describeExisting(nextSpawnedNodes)}) — click to delete and recreate from template`
-                    : `Spawn next occurrence (${nextOcc}) into parent`
+                    : `Spawn next occurrence (${nextOcc}, leeway until ${followingOcc}) into parent`
               }
               onClick={() => handleTrigger(nextOcc, nextSpawnedNodes, onSpawnNext)}
             >

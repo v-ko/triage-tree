@@ -165,7 +165,7 @@ export const PRIORITY_FORMULAS: readonly PriorityFormulaSpec[] = [
     shortName: "Logistic (CR)",
     formulaText: "0.5·I + 0.5·(10 / (1 + e^(4·(τ − 0.5))))",
     reasoning:
-      "Operations Research Critical Ratio (τ = Δt/P) mapped through a bounded S-curve. Steepest right as the start date approaches, fades smoothly when far away, and saturates cleanly when overdue instead of exploding.",
+      "Operations Research Critical Ratio (τ = Δt/P) mapped through a bounded S-curve. Steepest right as leeway runs out, fades smoothly when far away, and saturates cleanly once past leeway instead of exploding.",
     evaluateScheduled: (I, tau) => {
       const urgency = 10 / (1 + Math.exp(4 * (tau - 0.5)));
       return clamp(0.5 * I + 0.5 * urgency, 0, 10);
@@ -178,7 +178,7 @@ export const PRIORITY_FORMULAS: readonly PriorityFormulaSpec[] = [
     shortName: "Hyperbolic",
     formulaText: "τ ≥ 0: max(I,1)·1.35/(1 + 1.5τ)  |  τ < 0: max(I,1)·(1.35 + min(0.65, 0.5|τ|))",
     reasoning:
-      "Ainslie (1975), Mazur (1987), and Piers Steel's Temporal Motivation Theory (2007). Models human hyperbolic discounting: distant tasks stay quiet, then urgency spikes sharply near the start cliff and grows per overdue span.",
+      "Ainslie (1975), Mazur (1987), and Piers Steel's Temporal Motivation Theory (2007). Models human hyperbolic discounting: distant tasks stay quiet, then urgency spikes sharply near the leeway cliff and grows per overdue span.",
     evaluateScheduled: (I, tau) => {
       const base = Math.max(I, 1);
       const mult =
@@ -193,7 +193,7 @@ export const PRIORITY_FORMULAS: readonly PriorityFormulaSpec[] = [
     shortName: "Taskwarrior",
     formulaText: "0.55·I + 0.45·clamp(7 − 5τ, 0, 10)",
     reasoning:
-      "Inspired by Taskwarrior's additive urgency model (2006+). Urgency ramps linearly across the deferral/period span P and caps past start. Transparent, predictable, and surfaces overdue unrated (I=0) tasks.",
+      "Inspired by Taskwarrior's additive urgency model (2006+). Urgency ramps linearly across the leeway/period span P and caps past leeway. Transparent, predictable, and surfaces overdue unrated (I=0) tasks.",
     evaluateScheduled: (I, tau) => {
       const urgency = clamp(7 - 5 * tau, 0, 10);
       return clamp(0.55 * I + 0.45 * urgency, 0, 10);
@@ -239,7 +239,7 @@ export function formatFormulaTooltip(spec: PriorityFormulaSpec): string {
   return [
     `${spec.letter} — ${spec.name}`,
     `Formula (τ = Δt / P): ${spec.formulaText}`,
-    `Where Δt = start date − today, P = period or deferral span, I = importance (0–10).`,
+    `Where Δt = leeway end − today, P = period or leeway span, I = importance (0–10).`,
     ``,
     spec.reasoning,
   ].join("\n");
@@ -287,17 +287,17 @@ export function computePriorityScore(
     `Formula: ${spec.formulaText}`,
   ];
   if (tau !== null && input.daysToStart !== null && input.periodDays !== null) {
-    const startDesc =
+    const leewayDesc =
       input.daysToStart === 0
-        ? "starts today (0d)"
+        ? "0d (no leeway left)"
         : input.daysToStart > 0
-          ? `starts in ${input.daysToStart}d`
-          : `${Math.abs(input.daysToStart)}d past start`;
+          ? `${input.daysToStart}d leeway left`
+          : `${Math.abs(input.daysToStart)}d past leeway`;
     lines.push(
-      `Inputs: Δt = ${startDesc}, P = ${input.periodDays}d (${input.periodSource}) → τ = Δt/P = ${tau.toFixed(2)}`
+      `Inputs: Δt = ${leewayDesc}, P = ${input.periodDays}d (${input.periodSource}) → τ = Δt/P = ${tau.toFixed(2)}`
     );
   } else {
-    lines.push("Inputs: no start date → priority equals effective importance");
+    lines.push("Inputs: no leeway → priority equals effective importance");
   }
   if (input.skipCount > 0) {
     lines.push(

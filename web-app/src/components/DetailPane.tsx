@@ -899,7 +899,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         {!draftIsPeriodic && !inPeriodicTemplate && (
           <DurationControl
             kind="due"
-            label="Start date"
+            label="Leeway"
             enabled={Boolean(activeDraft.frozenUntil)}
             until={activeDraft.frozenUntil}
             allowIndefinite={false}

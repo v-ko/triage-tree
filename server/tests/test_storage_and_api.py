@@ -757,7 +757,8 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         ]
         assert len(spawned_from_legacy) == 1
         assert spawned_from_legacy[0].importance == 6.5
-        assert spawned_from_legacy[0].metadata.get("periodic-occ") == spawned_from_legacy[0].frozen_until
+        assert spawned_from_legacy[0].metadata.get("periodic-occ") == spawned_from_legacy[0].frozen_since
+        assert spawned_from_legacy[0].frozen_until > spawned_from_legacy[0].frozen_since
 
         # 4. Purely derived template-children spawn, archive suppression, delete-to-respawn, and next cycle
         # Freeze legacy host so synthetic `today` dates below only exercise `host`
@@ -804,8 +805,8 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert [k.title for k in spawned_kids] == ["Export invoices", "Send summary"]
         assert spawned_kids[0].importance == 8.0
         assert spawned_kids[1].importance == 7.0  # inherited from host
-        assert spawned_kids[0].frozen_until == "2026-04-01"
-        assert spawned_kids[0].frozen_since == "2026-03-01"
+        assert spawned_kids[0].frozen_since == "2026-04-01"
+        assert spawned_kids[0].frozen_until == "2026-05-01"  # leeway runs until next cycle
         assert spawned_kids[1].depends_on == [spawned_kids[0].id]  # internal dep remapped!
         assert spawned_kids[0].id != tpl_a.id and spawned_kids[1].id != tpl_b.id
 

@@ -742,7 +742,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   )}
                   {frozenUntil && (
                     <span className={`buf-due-badge ${item.isFrozenRipened ? "ripened" : ""}`}>
-                      Start {frozenUntil}
+                      Leeway {frozenUntil}
                     </span>
                   )}
                 </div>

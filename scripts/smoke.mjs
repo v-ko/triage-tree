@@ -795,17 +795,17 @@ async function run() {
       "project expanded showing children"
     );
 
-    // PhaseCell pointer drag to set start date, then left-edge click to clear it
+    // PhaseCell pointer drag to set leeway, then left-edge click to clear it
     const phaseBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .row-phase-col`);
     await page.mouseClick(phaseBox.left + phaseBox.width * 0.4, phaseBox.y);
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .phase-label')?.textContent)`),
-      "start date set via PhaseCell click"
+      "leeway set via PhaseCell click"
     );
     await page.mouseClick(phaseBox.left + 1, phaseBox.y);
     await waitFor(
       () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskB}"] .phase-label')`),
-      "start date cleared via PhaseCell left-edge click"
+      "leeway cleared via PhaseCell left-edge click"
     );
 
     // Periodic template host (a hotkey) -> template child badge -> Spawn next occurrence into parent -> Undo -> restore
@@ -1241,7 +1241,7 @@ async function run() {
       "Menubar Horizon updated to 1m"
     );
 
-    // Toggle combined Priority column checkbox -> verify scalar display at rest, then hover-revealed stacked Start + Imp sliders
+    // Toggle combined Priority column checkbox -> verify scalar display at rest, then hover-revealed stacked Leeway + Imp sliders
     await page.click('.col-combine-toggle input[type="checkbox"]');
     await waitFor(
       () =>
@@ -1252,7 +1252,7 @@ async function run() {
         ),
       "Combined Priority column active showing scalar Priority score at rest"
     );
-    // Hover PriorityCell to reveal stacked Start + Imp tracks with watermarks, then drag Start track
+    // Hover PriorityCell to reveal stacked Leeway + Imp tracks with watermarks, then drag Leeway track
     const prioCellBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .row-priority-col`);
     await page.call("Input.dispatchMouseEvent", {
       type: "mouseMoved",
@@ -1263,12 +1263,12 @@ async function run() {
       () =>
         page.evaluate(
           `getComputedStyle(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-hover-stack')).opacity === '1' &&
-           document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-watermark')?.textContent === 'start' &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-watermark')?.textContent === 'leeway' &&
            document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-imp .priority-track-watermark')?.textContent === 'imp'`
         ),
-      "Hover revealed stacked Start and Imp tracks with watermarks"
+      "Hover revealed stacked Leeway and Imp tracks with watermarks"
     );
-    // Slide Start track on taskB and confirm floating target-date scrub pill appears while dragging, then clears on left-edge click
+    // Slide Leeway track on taskB and confirm floating target-date scrub pill appears while dragging, then clears on left-edge click
     const startTrackBox = await page.boxCenter(`#treePane .row[data-id="${taskB}"] .priority-track-start`);
     await page.call("Input.dispatchMouseEvent", {
       type: "mousePressed",
@@ -1282,7 +1282,7 @@ async function run() {
         page.evaluate(
           `Boolean(document.querySelector('.priority-scrub-pill .priority-scrub-date')?.textContent)`
         ),
-      "Floating target-date scrub pill shown while sliding Start track"
+      "Floating target-date scrub pill shown while sliding Leeway track"
     );
     await page.call("Input.dispatchMouseEvent", {
       type: "mouseReleased",
@@ -1298,21 +1298,21 @@ async function run() {
            Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-val')?.textContent) &&
            Boolean(document.querySelector('#treePane .row[data-id="${taskB}"] .priority-stack-score.has-value')?.textContent)`
         ),
-      "Stacked Start slider set start date and updated live Priority score"
+      "Stacked Leeway slider set leeway and updated live Priority score"
     );
-    // Click left edge of Start track to clear start date back cleanly
+    // Click left edge of Leeway track to clear leeway back cleanly
     await page.mouseClick(startTrackBox.left + 1, startTrackBox.y);
     await waitFor(
       () =>
         page.evaluate(
           `!document.querySelector('#treePane .row[data-id="${taskB}"] .priority-track-start .priority-track-val')`
         ),
-      "Stacked Start slider left edge cleared start date"
+      "Stacked Leeway slider left edge cleared leeway"
     );
     await page.click('.col-combine-toggle input[type="checkbox"]');
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('.tree-col-hdr-phase')) && Boolean(document.querySelector('.tree-col-hdr-importance'))`),
-      "Unchecking restored separate Start and Importance columns"
+      "Unchecking restored separate Leeway and Importance columns"
     );
 
     await page.click('.tree-header button[title="Toggle Priority queue"]');
