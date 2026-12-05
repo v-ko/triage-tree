@@ -232,7 +232,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             aria-label={bufferTooltip}
             onClick={() => treeActions.toggleBufferCollapsed(state, false)}
           >
-            <span className="priority-buffer-dirty-dot" aria-hidden="true" />
+            <span className="priority-list-badge-dot" aria-hidden="true" />
             <span>Buffer {bufferTotal}</span>
           </button>
         )}
@@ -240,7 +240,8 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           className="priority-list-badge priority-unrated-badge"
           title="Tree items without an importance rating that are eligible for Review"
         >
-          Unrated {unratedTotal}
+          <span className="priority-list-badge-dot" aria-hidden="true" />
+          <span>Unrated {unratedTotal}</span>
         </span>
       </div>
       <div className="buffer-list priority-list">

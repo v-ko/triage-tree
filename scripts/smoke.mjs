@@ -1184,13 +1184,24 @@ async function run() {
     await page.click('.tree-header button[title="Toggle Priority queue"]');
     await waitFor(() => page.evaluate(`!document.querySelector('.priority-pane')?.classList.contains('collapsed')`), "Priority pane opened");
 
-    // Both counts sit directly above the cards while Buffer still has entries.
+    // Both counts fill separate, matching rows above the cards while Buffer still has entries.
     assert.equal(
-      await page.evaluate(`Boolean(document.querySelector('.priority-list-badges .priority-buffer-dirty-btn')) &&
-        Boolean(document.querySelector('.priority-list-badges .priority-unrated-badge')) &&
-        document.querySelector('.priority-list-badges').nextElementSibling.matches('.priority-list')`),
+      await page.evaluate(`(() => {
+        const badges = document.querySelector('.priority-list-badges');
+        const buffer = badges.querySelector('.priority-buffer-dirty-btn');
+        const unrated = badges.querySelector('.priority-unrated-badge');
+        const bufferRect = buffer.getBoundingClientRect();
+        const unratedRect = unrated.getBoundingClientRect();
+        const { paddingLeft, paddingRight } = getComputedStyle(badges);
+        const contentWidth = badges.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+        return badges.nextElementSibling.matches('.priority-list') &&
+          bufferRect.bottom <= unratedRect.top &&
+          Math.abs(bufferRect.width - contentWidth) < 1 &&
+          Math.abs(unratedRect.width - contentWidth) < 1 &&
+          getComputedStyle(buffer).backgroundColor === getComputedStyle(unrated).backgroundColor;
+      })()`),
       true,
-      "Buffer and Unrated badges sit above the Priority list"
+      "Buffer and Unrated have matching full-width rows above the Priority list"
     );
     // taskB is Hot -> must rank #1 in Priority queue; taskC is blocked -> excluded!
     const prioTitles = await page.evaluate(

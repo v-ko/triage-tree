@@ -104,30 +104,25 @@
   padding: 6px 12px;
 }
 .priority-list-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px 12px 0;
 }
 .priority-list-badge {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-muted);
-  color: var(--text-muted);
+  border: 1px solid #ecc684;
+  background: #fff6e5;
+  color: #9a570c;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.3;
-  flex-shrink: 0;
 }
 .priority-buffer-dirty-btn {
-  border-color: #ecc684;
-  background: #fff6e5;
-  color: #9a570c;
   cursor: pointer;
   transition: background 0.1s ease, border-color 0.1s ease;
 }
@@ -135,7 +130,7 @@
   background: #ffecd0;
   border-color: #dfa953;
 }
-.priority-buffer-dirty-dot {
+.priority-list-badge-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
