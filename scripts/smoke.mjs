@@ -876,19 +876,24 @@ async function run() {
       "taskC restored from Periodic back to regular issue"
     );
 
-    // DetailPane Discard & Resource attachment (.review.md -> GR badge -> detach)
+    // DetailPane Cancel & Resource attachment (.review.md -> GR badge -> detach)
     await page.dblclick(`#treePane .row[data-id="${taskC}"] .row-main`);
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-pane'))`), "DetailPane for taskC");
     await page.click("#detailTitle");
     await page.type(" (temp edit)");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-unsaved-badge'))`), "Unsaved badge");
+    assert.equal(
+      await page.evaluate(`Boolean([...document.querySelectorAll('.detail-footer button.danger')].find((b) => b.textContent.trim() === 'Delete'))`),
+      true,
+      "Red Delete button remains visible while editing"
+    );
     await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('.detail-footer button')].find((b) => b.textContent.trim() === 'Discard');
+      const btn = [...document.querySelectorAll('.detail-footer button')].find((b) => b.textContent.trim() === 'Cancel');
       btn.click();
     })()`);
     await waitFor(
       () => page.evaluate(`!document.querySelector('.detail-unsaved-badge') && document.getElementById('detailTitle')?.value === 'Write release notes'`),
-      "DetailPane Discard restored baseline"
+      "DetailPane Cancel restored baseline"
     );
     const smokePlanPath = path.join(tmpDir, "smoke-plan.review.md");
     await fs.writeFile(smokePlanPath, "# Smoke Plan\n", "utf8");

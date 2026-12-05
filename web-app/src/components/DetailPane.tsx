@@ -203,11 +203,26 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     treeActions.closeDetail(state);
   };
 
-  const handleDiscard = () => {
+  const handleCancel = () => {
     clearImpPreview();
     setDraft(null);
     setMetaKey("");
     setMetaVal("");
+  };
+
+  const handleDelete = () => {
+    if (!item) return;
+    const label = item.title.trim() || "this item";
+    const childCount = (state.childrenByParentId.get(item.id) || []).filter(
+      (c) => !c.isArchivedSelf
+    ).length;
+    const msg =
+      childCount > 0
+        ? `Delete "${label}" and its ${childCount} child ${childCount === 1 ? "item" : "items"}?`
+        : `Delete "${label}"?`;
+    if (!window.confirm(msg)) return;
+    clearImpPreview();
+    treeActions.deleteItem(state, item.id);
   };
 
   const handleClose = () => {
@@ -1397,17 +1412,34 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       </div>
 
       <div className="detail-footer">
+        <button
+          className="detail-btn danger"
+          type="button"
+          title="Delete this item"
+          onClick={handleDelete}
+        >
+          Delete
+        </button>
+        {!isDirty && (
+          <button
+            className="detail-btn"
+            type="button"
+            onClick={() => treeActions.setArchivedState(state, item.id, !item.isArchivedSelf)}
+          >
+            {item.isArchivedSelf ? "↩ Restore" : "Archive"}
+          </button>
+        )}
+        <div className="spacer" />
         {isDirty ? (
           <>
             <button
               className="detail-btn"
               type="button"
-              title="Discard unsaved changes"
-              onClick={handleDiscard}
+              title="Cancel unsaved changes"
+              onClick={handleCancel}
             >
-              Discard
+              Cancel
             </button>
-            <div className="spacer" />
             <button
               className="detail-btn primary"
               type="button"
@@ -1418,31 +1450,14 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             </button>
           </>
         ) : (
-          <>
-            <button
-              className="detail-btn danger"
-              type="button"
-              onClick={() => treeActions.deleteItem(state, item.id)}
-            >
-              Delete
-            </button>
-            <button
-              className="detail-btn"
-              type="button"
-              onClick={() => treeActions.setArchivedState(state, item.id, !item.isArchivedSelf)}
-            >
-              {item.isArchivedSelf ? "↩ Restore" : "Archive"}
-            </button>
-            <div className="spacer" />
-            <button
-              className="detail-btn primary"
-              type="button"
-              disabled
-              title="No unsaved changes"
-            >
-              Save
-            </button>
-          </>
+          <button
+            className="detail-btn primary"
+            type="button"
+            disabled
+            title="No unsaved changes"
+          >
+            Save
+          </button>
         )}
       </div>
       <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
