@@ -1922,7 +1922,7 @@ class StorageService:
             "ready",
             "in-progress",
             "review-needed",
-            "testing-needed",
+            "qa-needed",
             "done",
             "rejected",
         )
@@ -2274,7 +2274,9 @@ class StorageService:
                     entity = Folder(**f_kwargs)
                 else:
                     status = str(raw.get("status") if "status" in raw else raw_meta.pop("status", "") or "").strip()
-                    if status not in ("", "ready", "in-progress", "review-needed", "testing-needed", "done", "rejected"):
+                    if status == "testing-needed":
+                        status = "qa-needed"
+                    if status not in ("", "ready", "in-progress", "review-needed", "qa-needed", "done", "rejected"):
                         status = ""
                     raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
                     try:

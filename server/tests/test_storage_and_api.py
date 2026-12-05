@@ -831,8 +831,8 @@ def test_set_issue_status_rest_and_mcp_workflow(tmp_path: Path) -> None:
         assert body1["frozen"] is False
         assert body1["frozen_until"] == "2026-12-30"
 
-        # 3. MCP triage_set_issue_status transitions to testing-needed, then done (clears frozen_until)
-        mcp_testing = client.post(
+        # 3. MCP triage_set_issue_status transitions to qa-needed, then done (clears frozen_until)
+        mcp_qa = client.post(
             "/mcp",
             json={
                 "jsonrpc": "2.0",
@@ -840,13 +840,13 @@ def test_set_issue_status_rest_and_mcp_workflow(tmp_path: Path) -> None:
                 "method": "tools/call",
                 "params": {
                     "name": "triage_set_issue_status",
-                    "arguments": {"item_id": issue["id"], "status": "testing-needed"},
+                    "arguments": {"item_id": issue["id"], "status": "qa-needed"},
                 },
             },
         )
-        assert mcp_testing.status_code == 200
-        assert mcp_testing.json()["result"]["isError"] is False
-        assert json.loads(mcp_testing.json()["result"]["content"][0]["text"])["status"] == "testing-needed"
+        assert mcp_qa.status_code == 200
+        assert mcp_qa.json()["result"]["isError"] is False
+        assert json.loads(mcp_qa.json()["result"]["content"][0]["text"])["status"] == "qa-needed"
 
         r_done = client.patch(f"/api/items/{issue['id']}/status", json={"status": "done"})
         assert r_done.status_code == 200

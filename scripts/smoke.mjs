@@ -629,7 +629,7 @@ async function run() {
     );
     step("4. Child creation (N), Escape cancel, inline rename, undo/redo");
 
-    // 5. Gutter multi-select, statuses (Ready / Testing needed / Review needed), tomatoes, importance + Σ10 rescale, Hot/Freeze/Private, Dependencies
+    // 5. Gutter multi-select, statuses (Ready / QA needed / Review needed), tomatoes, importance + Σ10 rescale, Hot/Freeze/Private, Dependencies
     await page.click(`#treePane .row[data-id="${taskA}"] .row-select-col`);
     await page.click(`#treePane .row[data-id="${taskC}"] .row-select-col`, { modifiers: 8 }); // Shift
     assert.equal(
@@ -646,7 +646,7 @@ async function run() {
       "Clicking already-selected gutter clears selection"
     );
 
-    // Status menu: set taskA -> Testing needed, taskB -> Ready
+    // Status menu: set taskA -> QA needed, taskB -> Ready
     const setStatusViaMenu = async (rowId, label) => {
       await page.click(`#treePane .row[data-id="${rowId}"] .status-menu-btn`);
       await waitFor(() => page.evaluate(`Boolean(document.querySelector('.status-menu'))`), "status menu");
@@ -658,10 +658,10 @@ async function run() {
         btn.click();
       })()`);
     };
-    await setStatusViaMenu(taskA, "Testing needed");
+    await setStatusViaMenu(taskA, "QA needed");
     await waitFor(
-      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .status-menu-btn')?.classList.contains('state-testing-needed')`),
-      "taskA status testing-needed"
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .status-menu-btn')?.classList.contains('state-qa-needed')`),
+      "taskA status qa-needed"
     );
     await setStatusViaMenu(taskB, "Ready");
     await waitFor(
@@ -922,11 +922,11 @@ async function run() {
         ),
       "th-smoke-1 assigned to taskA with pending dispatch button"
     );
-    // taskA is testing-needed -> default dispatch button says "Test"
+    // taskA is qa-needed -> default dispatch button says "QA"
     assert.equal(
-      await page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-main')?.textContent?.includes('Test')`),
+      await page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .agent-dispatch-main')?.textContent?.includes('QA')`),
       true,
-      "testing-needed issue suggests Test dispatch"
+      "qa-needed issue suggests QA dispatch"
     );
 
     // Click dispatch button -> sends message.dispatch to fake T3 server & clears pending dispatch

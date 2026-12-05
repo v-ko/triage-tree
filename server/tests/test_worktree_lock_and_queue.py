@@ -266,7 +266,8 @@ def test_worktree_lock_queue_readonly_notice_mismatch_and_auto_drain(tmp_path: P
         assert d1.json()["status"] == "dispatched"
         assert d1.json()["locked_notice"] is False
         assert str(plan_doc) in d1.json()["prompt"]
-        assert "testing-needed" in d1.json()["prompt"]
+        assert "qa-needed" in d1.json()["prompt"]
+        assert "commit your changes first" in d1.json()["prompt"]
         assert get_items()[i1["id"]]["status"] == "in-progress"
         assert get_slots()[primary_slot_id]["active_issue_id"] == i1["id"]
 
@@ -304,14 +305,8 @@ def test_worktree_lock_queue_readonly_notice_mismatch_and_auto_drain(tmp_path: P
         assert m_resp.status_code == 400
         assert "Worktree mismatch" in m_resp.json()["detail"]
 
-        # 6. Moving i1 to review-needed & testing-needed KEEPS the primary lock (i2 stays queued)
-        client.patch(f"/api/items/{i1['id']}/status", json={"status": "review-needed"})
-        client.patch(f"/api/items/{i1['id']}/status", json={"status": "testing-needed"})
-        assert get_slots()[primary_slot_id]["active_issue_id"] == i1["id"]
-        assert all(tid != "ag2" for tid, _ in bridge.sent_prompts)
-
-        # 7. Moving i1 to `done` releases primary lock and auto-drains i2 via the live store watcher
-        client.patch(f"/api/items/{i1['id']}/status", json={"status": "done"})
+        # 6. Moving i1 to `qa-needed` releases the primary lock and auto-drains queued i2
+        client.patch(f"/api/items/{i1['id']}/status", json={"status": "qa-needed"})
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
             if get_slots()[primary_slot_id]["active_issue_id"] == i2["id"]:
@@ -320,6 +315,22 @@ def test_worktree_lock_queue_readonly_notice_mismatch_and_auto_drain(tmp_path: P
         assert get_slots()[primary_slot_id]["active_issue_id"] == i2["id"]
         assert get_items()[i2["id"]]["status"] == "in-progress"
         assert any(tid == "ag2" for tid, _ in bridge.sent_prompts)
+
+        # 7. Non-locking `qa` dispatch runs immediately with read-only notice during i2's lock,
+        #    and moving i4 to `review-needed` also releases its worktree lock
+        d_qa = client.post(f"/api/items/{i1['id']}/dispatch", json={"kind": "qa"})
+        assert d_qa.status_code == 200
+        assert d_qa.json()["status"] == "dispatched"
+        assert d_qa.json()["locked_notice"] is True
+        assert "do not modify repository files or git state" in d_qa.json()["prompt"]
+
+        client.patch(f"/api/items/{i4['id']}/status", json={"status": "review-needed"})
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if get_slots()[feat_slot["id"]]["active_issue_id"] is None:
+                break
+            time.sleep(0.02)
+        assert get_slots()[feat_slot["id"]]["active_issue_id"] is None
 
         # 8. Queue cancel, reorder, and manual release on primary slot
         i5 = client.post(
@@ -579,12 +590,12 @@ def test_guided_review_prompt_ssot_and_status_pending_dispatch_workflow(tmp_path
         assert "triage_attach_note" not in prompt_reuse
 
         # 6. Guardrail: running agent switching to in-progress does NOT re-enable pending_dispatch,
-        #    while testing-needed enables it and done clears it
+        #    while qa-needed enables it and done clears it
         _set_agent_running(new_tid, True, False)
         client.patch(f"/api/items/{issue['id']}/status", json={"status": "in-progress"})
         assert _agent_pending(new_tid) is False
 
-        client.patch(f"/api/items/{issue['id']}/status", json={"status": "testing-needed"})
+        client.patch(f"/api/items/{issue['id']}/status", json={"status": "qa-needed"})
         assert _agent_pending(new_tid) is True
 
         client.patch(f"/api/items/{issue['id']}/status", json={"status": "done"})

@@ -46,17 +46,19 @@ log = logging.getLogger(__name__)
 VALID_DISPATCH_KINDS = (
     "implement",
     "review",
-    "test",
+    "qa",
     "assess",
     "plan",
     "continue",
     "next-step",
 )
 
+_LOCK_RELEASING_STATUSES = ("done", "rejected", "qa-needed", "review-needed")
+
 _INTRO_BY_KIND: dict[str, str] = {
     "implement": "You have been assigned to implement TriageTree issue `{id}`: **{title}**",
     "review": "You have been assigned to prepare a Guided Review for TriageTree issue `{id}`: **{title}**",
-    "test": "You have been assigned to test TriageTree issue `{id}`: **{title}**",
+    "qa": "You have been assigned to QA TriageTree issue `{id}`: **{title}**",
     "assess": "You have been assigned to assess TriageTree issue `{id}`: **{title}**",
     "plan": "You have been assigned to triage & plan TriageTree issue `{id}`: **{title}**",
     "continue": "You have been assigned to continue TriageTree issue `{id}`: **{title}**",
@@ -66,7 +68,8 @@ _INTRO_BY_KIND: dict[str, str] = {
 _DIRECTIVE_BY_KIND: dict[str, str] = {
     "implement": (
         "Please start implementing this issue. Update its status to `in-progress` "
-        "when you start and `testing-needed` when done, and commit your changes at the end."
+        "when you start. When done, commit your changes first and then update its status "
+        "to `qa-needed` (which releases the worktree lock)."
     ),
     "review": (
         "Please prepare a Guided Review for this issue: create a `*.review.md` doc "
@@ -76,7 +79,7 @@ _DIRECTIVE_BY_KIND: dict[str, str] = {
         "incrementally via suggestions, and stay attached for feedback with "
         "`guidedReview_waitForFeedback`."
     ),
-    "test": "Please test and verify the implementation for this issue and report any problems.",
+    "qa": "Please QA and verify the completed implementation for this issue and report any problems.",
     "assess": (
         "Please assess this issue, inspect the relevant context, clarify open questions, "
         "and report back before implementing."
@@ -84,7 +87,8 @@ _DIRECTIVE_BY_KIND: dict[str, str] = {
     "plan": "Please inspect the relevant context, clarify open questions, and propose a plan before implementing.",
     "continue": (
         "Please check the current progress and continue implementing the remaining work. "
-        "Commit your changes at the end of the implementation."
+        "When done, commit your changes first and then update its status (e.g. `qa-needed` "
+        "or `review-needed`), which releases the worktree lock."
     ),
     "next-step": "Please inspect the context and take or propose the next step for this issue.",
 }
@@ -96,8 +100,8 @@ def default_dispatch_kind_for_item(item: TaskItem) -> str | None:
         return None
     if item.status == "review-needed":
         return "review"
-    if item.status == "testing-needed":
-        return "test"
+    if item.status == "qa-needed":
+        return "qa"
     if item.status == "ready":
         return "implement"
     if item.status == "in-progress":
@@ -301,7 +305,7 @@ class WorktreeLockService:
         item = self._storage.store.find_one(id=issue_id)
         if not isinstance(item, TaskItem):
             return True
-        if item.status in ("done", "rejected") or item.frozen:
+        if item.status in _LOCK_RELEASING_STATUSES or item.frozen:
             return True
         if _is_effectively_archived(self._storage, item.id):
             return True
@@ -318,7 +322,7 @@ class WorktreeLockService:
         item = self._storage.store.find_one(id=entry.issue_id)
         if not isinstance(item, TaskItem):
             return True
-        if item.status in ("done", "rejected") or item.frozen:
+        if item.status in _LOCK_RELEASING_STATUSES or item.frozen:
             return True
         if _is_effectively_archived(self._storage, item.id):
             return True
@@ -414,7 +418,7 @@ class WorktreeLockService:
                 ):
                     _remove_stale_binding(store, binding.id)
 
-            # 2. Release locks whose active issue reached done/rejected/frozen/archived/moved/rebound
+            # 2. Release locks whose active issue reached done/rejected/qa-needed/review-needed/frozen/archived/moved/rebound
             slots = [
                 e for e in store.find(type=WorktreeSlot) if isinstance(e, WorktreeSlot)
             ]

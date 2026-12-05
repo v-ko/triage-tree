@@ -178,7 +178,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "triage_set_issue_status",
         "description": (
             "Directly update a TaskItem issue's workflow status (e.g. 'in-progress', "
-            "'testing-needed', 'review-needed', 'ready', 'done', 'rejected', or '' for draft)."
+            "'qa-needed', 'review-needed', 'ready', 'done', 'rejected', or '' for draft)."
         ),
         "inputSchema": {
             "type": "object",
@@ -191,7 +191,7 @@ TOOLS: list[dict[str, Any]] = [
                         "ready",
                         "in-progress",
                         "review-needed",
-                        "testing-needed",
+                        "qa-needed",
                         "done",
                         "rejected",
                     ],

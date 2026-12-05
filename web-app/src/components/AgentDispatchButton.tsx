@@ -27,10 +27,10 @@ const DISPATCH_META: Record<
     menuLabel: "Start Guided Review",
     hint: "Ask agent to create/open a Guided Review doc, link it to this issue, and attach to the GR session",
   },
-  test: {
-    shortLabel: "Test",
-    menuLabel: "Test implementation",
-    hint: "Ask agent to test and verify the completed work",
+  qa: {
+    shortLabel: "QA",
+    menuLabel: "QA implementation",
+    hint: "Ask agent to QA and verify the completed work",
   },
   assess: {
     shortLabel: "Assess",
@@ -146,7 +146,7 @@ export const AgentDispatchButton: React.FC<{
   const defaultKind = defaultDispatchKindForItem({
     isDone: item.isDone,
     isReviewNeeded: item.isReviewNeeded,
-    isTestingNeeded: item.isTestingNeeded,
+    isQaNeeded: item.isQaNeeded,
     isReady: item.isReady,
     isInProgressExplicit: item.isInProgressExplicit,
     isFrozen: item.isFrozenSelf,

@@ -10,7 +10,7 @@ import {
   ReadyIcon,
   RejectIcon,
   ReviewNeededIcon,
-  TestingNeededIcon,
+  QaNeededIcon,
 } from "./Icons";
 
 interface StatusOption {
@@ -26,7 +26,7 @@ const ISSUE_STATUS_OPTIONS: ReadonlyArray<StatusOption> = [
   { value: "ready", label: "Ready", cssKey: "ready" },
   { value: "in-progress", label: "In Progress", cssKey: "in-progress" },
   { value: "review-needed", label: "Review needed", cssKey: "review-needed" },
-  { value: "testing-needed", label: "Testing needed", cssKey: "testing-needed" },
+  { value: "qa-needed", label: "QA needed", cssKey: "qa-needed" },
   { value: "done", label: "Done", cssKey: "done", sepBefore: true },
   { value: "rejected", label: "Rejected", cssKey: "rejected", danger: true },
 ];
@@ -36,7 +36,7 @@ const STATUS_LABELS: Record<IssueStatus, string> = {
   ready: "Ready",
   "in-progress": "In Progress",
   "review-needed": "Review needed",
-  "testing-needed": "Testing needed",
+  "qa-needed": "QA needed",
   done: "Done",
   rejected: "Rejected",
 };
@@ -49,8 +49,8 @@ function renderStatusGlyph(status: IssueStatus): React.ReactNode {
       return <InProgressIcon />;
     case "review-needed":
       return <ReviewNeededIcon />;
-    case "testing-needed":
-      return <TestingNeededIcon />;
+    case "qa-needed":
+      return <QaNeededIcon />;
     case "done":
       return <DoneIcon />;
     case "rejected":

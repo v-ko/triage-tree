@@ -290,7 +290,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 today subtract <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> from <code>I</code>.
               </li>
               <li>
-                <strong>Status / readiness</strong>: Review needed → Testing needed → In progress → Ready → Start now → Upcoming in horizon → Draft.
+                <strong>Status / readiness</strong>: Review needed → QA needed → In progress → Ready → Start now → Upcoming in horizon → Draft.
               </li>
               <li>
                 <strong>Earliest start date</strong>, then <strong>Unblocks count</strong>, then{" "}
@@ -359,7 +359,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 fromPeriodicHost,
                 hot,
                 reviewNeeded,
-                testingNeeded,
+                qaNeeded,
                 inProgress,
                 ready,
                 dueNow,
@@ -462,13 +462,13 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                       </div>
                     )}
 
-                    {(hot || reviewNeeded || testingNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
+                    {(hot || reviewNeeded || qaNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
                       <div className="priority-card-meta">
                         {hot && <span className="priority-badge hot">🔥 Hot</span>}
                         {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
-                        {!reviewNeeded && testingNeeded && <span className="priority-badge status-testing-needed">Testing needed</span>}
-                        {!reviewNeeded && !testingNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
-                        {!reviewNeeded && !testingNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
+                        {!reviewNeeded && qaNeeded && <span className="priority-badge status-qa-needed">QA needed</span>}
+                        {!reviewNeeded && !qaNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
+                        {!reviewNeeded && !qaNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
                         {dueNow && (
                           <span
                             className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}

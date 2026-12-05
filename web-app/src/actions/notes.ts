@@ -36,7 +36,7 @@ export type T3TargetState =
 export type AgentDispatchKind =
   | "implement"
   | "review"
-  | "test"
+  | "qa"
   | "assess"
   | "plan"
   | "continue"
@@ -45,7 +45,7 @@ export type AgentDispatchKind =
 export function defaultDispatchKindForItem(opts: {
   isDone: boolean;
   isReviewNeeded: boolean;
-  isTestingNeeded?: boolean;
+  isQaNeeded?: boolean;
   isReady: boolean;
   isInProgressExplicit: boolean;
   isFrozen: boolean;
@@ -53,7 +53,7 @@ export function defaultDispatchKindForItem(opts: {
 }): AgentDispatchKind | null {
   if (opts.isDone) return null;
   if (opts.isReviewNeeded) return "review";
-  if (opts.isTestingNeeded) return "test";
+  if (opts.isQaNeeded) return "qa";
   if (opts.isReady) return "implement";
   if (opts.isInProgressExplicit) return "continue";
   if (opts.isFrozen || opts.isRejected) return "plan";
@@ -351,7 +351,7 @@ class NoteActions {
         defaultDispatchKindForItem({
           isDone: targetNode.status === "done",
           isReviewNeeded: targetNode.status === "review-needed",
-          isTestingNeeded: targetNode.status === "testing-needed",
+          isQaNeeded: targetNode.status === "qa-needed",
           isReady: targetNode.status === "ready",
           isInProgressExplicit: targetNode.status === "in-progress",
           isFrozen: targetNode.frozen,

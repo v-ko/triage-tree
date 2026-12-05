@@ -11,8 +11,8 @@ from sivkit.libs.model import Entity, entity_type
 
 from triage_tree_server.model.tree_node import _now_iso
 
-LOCK_RESPECTING_ACTIONS: tuple[str, ...] = ("implement", "continue", "test")
-NON_LOCKING_ACTIONS: tuple[str, ...] = ("assess", "plan", "review", "next-step")
+LOCK_RESPECTING_ACTIONS: tuple[str, ...] = ("implement", "continue")
+NON_LOCKING_ACTIONS: tuple[str, ...] = ("assess", "plan", "review", "qa", "next-step")
 
 
 def project_workspace_id(project_id: str) -> str:
@@ -72,7 +72,7 @@ class QueuedAction(Entity):
     """One queued next-action waiting on a locked `WorktreeSlot` (`parent_id = <worktree_slot_id>`)."""
 
     issue_id: str = ""
-    action_kind: str = "implement"  # implement | continue | test
+    action_kind: str = "implement"  # implement | continue
     agent_id: str | None = None
     rank: float = 1.0
     queued_at: str = attrs.Factory(_now_iso)

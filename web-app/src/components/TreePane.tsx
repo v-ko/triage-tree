@@ -255,7 +255,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       r.item.nodeKind === "issue" &&
       (r.item.isReady ||
         r.item.isReviewNeeded ||
-        r.item.isTestingNeeded ||
+        r.item.isQaNeeded ||
         state.isNodeInProgress(r.item)) &&
       !r.item.isDone &&
       !r.item.isRejected &&

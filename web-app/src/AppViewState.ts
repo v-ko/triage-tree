@@ -98,7 +98,7 @@ export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewSt
 export interface PriorityQueueSortable {
   hot: boolean;
   reviewNeeded: boolean;
-  testingNeeded: boolean;
+  qaNeeded: boolean;
   inProgress: boolean;
   ready: boolean;
   dueNow: boolean;
@@ -142,7 +142,7 @@ export interface PriorityInsertPreview {
 
 function priorityEntryStatusTier(e: PriorityQueueSortable): number {
   if (e.reviewNeeded) return 6;
-  if (e.testingNeeded) return 5;
+  if (e.qaNeeded) return 5;
   if (e.inProgress) return 4;
   if (e.ready) return 3;
   if (e.dueNow) return 2;
@@ -293,7 +293,7 @@ export class FolderViewState extends ProjectedViewState {
   get isReviewNeeded(): boolean {
     return false;
   }
-  get isTestingNeeded(): boolean {
+  get isQaNeeded(): boolean {
     return false;
   }
   get isFrozenSelf(): boolean {
@@ -456,8 +456,8 @@ export class TaskItemViewState extends ProjectedViewState {
   get isReviewNeeded(): boolean {
     return this.status === "review-needed";
   }
-  get isTestingNeeded(): boolean {
-    return this.status === "testing-needed";
+  get isQaNeeded(): boolean {
+    return this.status === "qa-needed";
   }
   get isPrivateSelf(): boolean {
     return Boolean(this._data.private);
@@ -617,7 +617,7 @@ export class NoteViewState extends ProjectedViewState {
   get isReviewNeeded(): boolean {
     return false;
   }
-  get isTestingNeeded(): boolean {
+  get isQaNeeded(): boolean {
     return false;
   }
   get isFrozenSelf(): boolean {
@@ -1895,7 +1895,7 @@ export class AppViewState {
               fromPeriodicHost,
               hot: node.isHotSelf,
               reviewNeeded: node.isReviewNeeded,
-              testingNeeded: node.isTestingNeeded,
+              qaNeeded: node.isQaNeeded,
               inProgress: node.isInProgressExplicit,
               ready: node.isReady,
               dueNow,
@@ -1984,7 +1984,7 @@ export class AppViewState {
       hypothetical = {
         hot: node.isHotSelf,
         reviewNeeded: node.isReviewNeeded,
-        testingNeeded: node.isTestingNeeded,
+        qaNeeded: node.isQaNeeded,
         inProgress: node.isInProgressExplicit,
         ready: node.isReady,
         dueNow,

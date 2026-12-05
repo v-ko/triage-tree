@@ -503,13 +503,13 @@
   background: #e7dbfb;
   border-color: #b592eb;
 }
-.status-menu-btn.state-testing-needed {
+.status-menu-btn.state-qa-needed {
   color: #a21caf;
   background: #fae8ff;
   border-color: #e8b4f8;
 }
-.status-menu-btn.state-testing-needed:hover,
-.status-menu-btn.state-testing-needed.menu-open {
+.status-menu-btn.state-qa-needed:hover,
+.status-menu-btn.state-qa-needed.menu-open {
   background: #f5d0fe;
   border-color: #d88ef0;
 }
@@ -611,7 +611,7 @@
 .status-menu-icon.state-ready { color: #1f7a49; }
 .status-menu-icon.state-in-progress { color: #c77412; }
 .status-menu-icon.state-review-needed { color: #6236a8; }
-.status-menu-icon.state-testing-needed { color: #a21caf; }
+.status-menu-icon.state-qa-needed { color: #a21caf; }
 .status-menu-icon.state-done { color: #1f7a49; }
 .status-menu-icon.state-rejected { color: #c23b3b; }
 .status-menu-label {
@@ -1675,7 +1675,7 @@ button.agent-pill-state:disabled {
   background: #edf4fd;
   color: #1a5496;
 }
-.agent-dispatch-split.kind-test {
+.agent-dispatch-split.kind-qa {
   border-color: #e8b4f8;
   background: #fae8ff;
   color: #a21caf;

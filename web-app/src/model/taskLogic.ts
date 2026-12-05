@@ -9,7 +9,7 @@ export type IssueStatus =
   | "ready"
   | "in-progress"
   | "review-needed"
-  | "testing-needed"
+  | "qa-needed"
   | "done"
   | "rejected";
 export type ItemKind = "issue" | "folder" | "note";
@@ -374,7 +374,7 @@ export interface DerivedNodeState {
   ready: boolean;
   inProgress: boolean;
   reviewNeeded: boolean;
-  testingNeeded: boolean;
+  qaNeeded: boolean;
   periodic: boolean;
   frozen: boolean;
   /** Project with >=1 child, zero pending items, and not all frozen. */
@@ -415,7 +415,7 @@ export function computeDerivedNodeStates(
         ready: false,
         inProgress: false,
         reviewNeeded: false,
-        testingNeeded: false,
+        qaNeeded: false,
         periodic: false,
         frozen: false,
         settled: false,
@@ -428,13 +428,13 @@ export function computeDerivedNodeStates(
     const ownClosed = ownDone || ownRejected;
     const ownInProgress = !ownClosed && node.status === "in-progress";
     const ownReviewNeeded = !ownClosed && !ownInProgress && node.status === "review-needed";
-    const ownTestingNeeded =
-      !ownClosed && !ownInProgress && !ownReviewNeeded && node.status === "testing-needed";
+    const ownQaNeeded =
+      !ownClosed && !ownInProgress && !ownReviewNeeded && node.status === "qa-needed";
     const ownReady =
       !ownClosed &&
       !ownInProgress &&
       !ownReviewNeeded &&
-      !ownTestingNeeded &&
+      !ownQaNeeded &&
       node.status === "ready";
     const ownPeriodic = !ownClosed && isPeriodicTask(node);
     const ownFrozen = !ownClosed && isFrozenTask(node);
@@ -445,7 +445,7 @@ export function computeDerivedNodeStates(
       ready: ownReady,
       inProgress: ownInProgress,
       reviewNeeded: ownReviewNeeded,
-      testingNeeded: ownTestingNeeded,
+      qaNeeded: ownQaNeeded,
       periodic: ownPeriodic,
       frozen: ownFrozen,
       settled: false,
@@ -462,7 +462,7 @@ export function computeDerivedNodeStates(
             kr.state.ready ||
             kr.state.inProgress ||
             kr.state.reviewNeeded ||
-            kr.state.testingNeeded ||
+            kr.state.qaNeeded ||
             kr.state.frozen ||
             kr.state.settled
         );
@@ -474,7 +474,7 @@ export function computeDerivedNodeStates(
             !kr.state.ready &&
             !kr.state.inProgress &&
             !kr.state.reviewNeeded &&
-            !kr.state.testingNeeded &&
+            !kr.state.qaNeeded &&
             !kr.state.settled
         );
 
@@ -503,7 +503,7 @@ export function computeDerivedNodeStates(
             ready: false,
             inProgress: false,
             reviewNeeded: false,
-            testingNeeded: false,
+            qaNeeded: false,
             periodic: false,
             frozen: true,
             settled: false,
@@ -517,7 +517,7 @@ export function computeDerivedNodeStates(
             ready: false,
             inProgress: false,
             reviewNeeded: false,
-            testingNeeded: false,
+            qaNeeded: false,
             periodic: false,
             frozen: false,
             settled,

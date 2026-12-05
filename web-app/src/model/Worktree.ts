@@ -1,10 +1,10 @@
 import { Entity, EntityData, entityType } from "sivkit/model/Entity";
 import { createId } from "sivkit/util/base";
 
-export type LockRespectingActionKind = "implement" | "continue" | "test";
+export type LockRespectingActionKind = "implement" | "continue";
 
 export function isLockRespectingAction(kind: string): kind is LockRespectingActionKind {
-  return kind === "implement" || kind === "continue" || kind === "test";
+  return kind === "implement" || kind === "continue";
 }
 
 export function projectWorkspaceId(projectId: string): string {

@@ -91,7 +91,7 @@ export const ReviewNeededIcon: React.FC = () => (
   </svg>
 );
 
-export const TestingNeededIcon: React.FC = () => (
+export const QaNeededIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
     fill="none"

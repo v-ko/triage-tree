@@ -673,6 +673,41 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
+    # 7. Rename status `testing-needed` -> `qa-needed` on TaskItems and drop stale `test` QueuedActions
+    migrated_qa_items = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'TaskItem'"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if isinstance(old, dict) and old.get("status") == "testing-needed":
+            old["status"] = "qa-needed"
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            migrated_qa_items += 1
+    removed_test_queue = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'QueuedAction'"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if isinstance(old, dict) and old.get("action_kind") == "test":
+            conn.execute("DELETE FROM entities WHERE id = ?", (ent_id,))
+            removed_test_queue += 1
+    if migrated_qa_items or removed_test_queue:
+        log.info(
+            "Migrated %d TaskItems (testing-needed -> qa-needed) and removed %d legacy test QueuedActions in %s",
+            migrated_qa_items,
+            removed_test_queue,
+            db_path,
+        )
+
     _backfill_missing_default_fields(conn, db_path)
 
 
