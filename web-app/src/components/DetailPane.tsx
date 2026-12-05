@@ -805,6 +805,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
         {draftIsPeriodic && (
           <PeriodicControl
+            key={item.id}
             period={activeDraft.period}
             periodDays={activeDraft.periodDays}
             nextDue={activeDraft.nextDue}

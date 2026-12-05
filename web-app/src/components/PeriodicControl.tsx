@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef } from "react";
 import {
   formatPeriodDays,
   formatPeriodSummary,
@@ -32,6 +32,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   onSpawnPrevious,
   onSpawnNext,
 }) => {
+  const manualDateRef = useRef(false);
   const anchor = nextDue && /^\d{4}-\d{2}-\d{2}$/.test(nextDue) ? nextDue : todayIso();
   const effectivePeriod = parsePeriodSpec(period) ? period : "1w";
   const parsed = parsePeriodSpec(effectivePeriod)!;
@@ -53,7 +54,11 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
       nextUnit === "w"
         ? formatPeriodDays(selectedDays.length > 0 ? selectedDays : [isoWeekday(anchor)])
         : "";
-    onCommit(nextSpec, nextDue || nextPeriodicDueDate(nextSpec, "", todayIso(), nextDays), nextDays);
+    const resolvedDue =
+      manualDateRef.current && nextDue
+        ? nextDue
+        : nextPeriodicDueDate(nextSpec, "", todayIso(), nextDays);
+    onCommit(nextSpec, resolvedDue, nextDays);
   };
 
   const toggleWeekday = (iso: number) => {
@@ -136,6 +141,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                 onChange={(e) => {
                   const v = e.target.value;
                   if (!v) return;
+                  manualDateRef.current = true;
                   const updatedDays =
                     unit === "w" && parsePeriodDays(periodDays).length <= 1
                       ? String(isoWeekday(v))
