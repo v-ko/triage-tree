@@ -12,6 +12,7 @@ from typing import Any
 import attrs
 from sivkit.libs.action import action
 from sivkit.libs.model import dump_to_dict, get_entity_id
+from sivkit.storage.blob_store import BlobStore
 from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
@@ -100,6 +101,7 @@ class StorageService:
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = data_dir
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.blob_store = BlobStore(data_dir / "blobs")
         self.store = InMemoryStore()
         self.persistence = SqlitePersistence(data_dir / "triage_tree.db", self.store)
         self.ws_sync_endpoint = StarletteSyncEndpoint(self.store, role="authority")
@@ -314,6 +316,7 @@ class StorageService:
                         frozen_since=None,
                         depends_on=[id_map.get(d, d) for d in tpl.depends_on],
                         t3_project_id=tpl.t3_project_id,
+                        background=dict(tpl.background) if tpl.is_project and isinstance(tpl.background, dict) else None,
                         private=tpl.private or host.private,
                         archived_at=None,
                         metadata=meta,
@@ -704,6 +707,7 @@ class StorageService:
         frozen_since: str | None = None,
         depends_on: list[str] | None = None,
         t3_project_id: str | None = None,
+        background: dict[str, Any] | None = None,
         private: bool = False,
         archived_at: str | None = None,
         metadata: dict[str, Any] | None = None,
@@ -713,11 +717,12 @@ class StorageService:
         self._validate_tree_parent(parent_id)
         norm_period = normalize_period_spec(period) or None
         periodic_flag = bool(is_periodic or norm_period)
+        project_flag = False if periodic_flag else is_project
         kwargs: dict[str, Any] = {
             "parent_id": parent_id,
             "title": title,
             "description": description,
-            "is_project": False if periodic_flag else is_project,
+            "is_project": project_flag,
             "is_periodic": periodic_flag,
             "period": norm_period or ("1w" if periodic_flag else None),
             "period_days": period_days if periodic_flag else None,
@@ -729,6 +734,7 @@ class StorageService:
             "frozen_since": frozen_since,
             "depends_on": list(depends_on or []),
             "t3_project_id": t3_project_id,
+            "background": dict(background) if project_flag and isinstance(background, dict) else None,
             "private": private,
             "archived_at": archived_at,
             "rank": self.next_rank(parent_id, prepend=prepend),

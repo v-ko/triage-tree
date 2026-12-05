@@ -11,13 +11,27 @@ import {
   todayIso,
   type IssueStatus,
 } from "../model/TaskItem";
+import {
+  areFolderBackgroundsEqual,
+  type FolderBackground,
+} from "../model/Folder";
+import {
+  buildRowBgImageStyle,
+  buildRowBgScrimStyle,
+  resolveEffectiveTone,
+} from "../model/folderBackground";
 import { extractDroppedResourceUris, parseFileUri, splitNoteTitleAndBody } from "../model/Note";
+import {
+  measureTreeRowAspect,
+  prepareBannerImageForUpload,
+} from "../services/backgroundImagePrep";
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
 import { CheckMarkIcon, CopyIcon, FlameIcon, SnowflakeIcon } from "./Icons";
 import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { PeriodicControl } from "./PeriodicControl";
+import { ProjectBackgroundModal } from "./ProjectBackgroundModal";
 
 function draftFromItem(item: TreeNodeViewState): DetailDraft {
   const isFolder = item.nodeKind === "folder";
@@ -41,6 +55,7 @@ function draftFromItem(item: TreeNodeViewState): DetailDraft {
     periodDays: item.periodDays,
     periodAnchor: item.periodAnchor,
     t3ProjectId: item.t3ProjectId,
+    background: item.background ? { ...item.background } : null,
     isPrivate: item.isPrivateSelf,
     metadata: { ...item.metadata },
   };
@@ -72,6 +87,7 @@ function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
     a.periodDays === b.periodDays &&
     a.periodAnchor === b.periodAnchor &&
     a.t3ProjectId === b.t3ProjectId &&
+    areFolderBackgroundsEqual(a.background, b.background) &&
     a.isPrivate === b.isPrivate &&
     isMetaEqual(a.metadata, b.metadata)
   );
@@ -92,8 +108,21 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [showNewWt, setShowNewWt] = useState(false);
   const [newWtBranch, setNewWtBranch] = useState("");
   const [wtError, setWtError] = useState<string | null>(null);
+  const [bgUploading, setBgUploading] = useState(false);
+  const [bgError, setBgError] = useState<string | null>(null);
+  const [bgDropActive, setBgDropActive] = useState(false);
+  const [bgModal, setBgModal] = useState<{
+    key: number;
+    initial: FolderBackground;
+    rowAspect: number;
+  } | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgModalOpenRef = useRef<boolean>(false);
+  const bgUploadSeqRef = useRef<number>(0);
+  const draftKindRef = useRef<EditableItemKind | null>(null);
+  const bgUploadHandlerRef = useRef<(file: Blob) => Promise<void>>(async () => {});
 
   const paneRef = useRef<HTMLElement | null>(null);
   const draftItemIdRef = useRef<string | null>(null);
@@ -164,6 +193,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       setShowNewWt(false);
       setNewWtBranch("");
       setWtError(null);
+      bgUploadSeqRef.current += 1;
+      setBgUploading(false);
+      setBgError(null);
+      setBgDropActive(false);
+      setBgModal(null);
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
@@ -183,6 +217,9 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   const handleSave = () => {
     clearImpPreview();
+    bgUploadSeqRef.current += 1;
+    setBgUploading(false);
+    setBgModal(null);
     if (!item || !activeDraft) return;
     if (isDirty) {
       let nextDraft = activeDraft;
@@ -205,6 +242,9 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
 
   const handleCancel = () => {
     clearImpPreview();
+    bgUploadSeqRef.current += 1;
+    setBgUploading(false);
+    setBgModal(null);
     setDraft(null);
     setMetaKey("");
     setMetaVal("");
@@ -226,6 +266,9 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   };
 
   const handleClose = () => {
+    bgUploadSeqRef.current += 1;
+    setBgUploading(false);
+    setBgModal(null);
     setDraft(null);
     setMetaKey("");
     setMetaVal("");
@@ -235,6 +278,32 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   saveRef.current = handleSave;
   closeRef.current = handleClose;
   isDirtyRef.current = isDirty;
+  bgModalOpenRef.current = Boolean(bgModal);
+  draftKindRef.current = activeDraft?.kind ?? null;
+
+  // Allow pasting an image from clipboard while editing a Project in DetailPane
+  const isProjectDraftOpen = Boolean(item && activeDraft?.kind === "project");
+  useEffect(() => {
+    if (!isProjectDraftOpen) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (bgModalOpenRef.current) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const clipItem of Array.from(items)) {
+        if (clipItem.kind === "file" && clipItem.type.startsWith("image/")) {
+          const file = clipItem.getAsFile();
+          if (file) {
+            e.preventDefault();
+            e.stopPropagation();
+            void bgUploadHandlerRef.current(file);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [isProjectDraftOpen]);
 
   useEffect(() => {
     return () => {
@@ -248,6 +317,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   useEffect(() => {
     if (!item) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (bgModalOpenRef.current) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         e.stopPropagation();
@@ -294,6 +364,46 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const isStoredFolder = item.nodeKind === "folder";
   const isStoredIssue = item.nodeKind === "issue";
   const inPeriodicTemplate = state.isInsidePeriodicTemplate(item.id);
+
+  const handleUploadProjectBackground = async (file: Blob) => {
+    if (bgUploading) return;
+    const targetItemId = item.id;
+    const seq = ++bgUploadSeqRef.current;
+    const rowAspect = measureTreeRowAspect(item.id);
+    setBgUploading(true);
+    setBgError(null);
+    try {
+      const prepared = await prepareBannerImageForUpload(file, rowAspect);
+      const uploaded = await triage.blobs.uploadImage(prepared.uploadBlob);
+      if (
+        bgUploadSeqRef.current !== seq ||
+        draftItemIdRef.current !== targetItemId ||
+        draftKindRef.current !== "project"
+      ) {
+        return;
+      }
+      const nextBg: FolderBackground = {
+        blob: uploaded.blob_path,
+        pos_x: 50,
+        pos_y: 50,
+        zoom: 1,
+        dim: null,
+        tone: "auto",
+        auto_dim: prepared.auto_dim,
+        auto_tone: prepared.auto_tone,
+      };
+      setBgModal({ key: seq, initial: nextBg, rowAspect });
+    } catch (err) {
+      if (bgUploadSeqRef.current === seq && draftItemIdRef.current === targetItemId) {
+        setBgError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (bgUploadSeqRef.current === seq && draftItemIdRef.current === targetItemId) {
+        setBgUploading(false);
+      }
+    }
+  };
+  bgUploadHandlerRef.current = handleUploadProjectBackground;
 
   const extraMeta = Object.entries(activeDraft.metadata);
 
@@ -1290,7 +1400,12 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 key={k}
                 type="button"
                 className={`ctx-chip ${activeDraft.kind === k ? "chosen" : ""}`}
-                onClick={() =>
+                onClick={() => {
+                  if (k !== "project") {
+                    bgUploadSeqRef.current += 1;
+                    setBgUploading(false);
+                    setBgModal(null);
+                  }
                   updateDraft((cur) => ({
                     ...cur,
                     kind: k,
@@ -1306,8 +1421,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                         : k === "issue"
                           ? { status: cur.status || (cur.done ? "done" : "") }
                           : {}),
-                  }))
-                }
+                  }));
+                }}
               >
                 {label}
               </button>
@@ -1408,6 +1523,135 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               {wtError && <div className="item-ctx-error">{wtError}</div>}
             </div>
           )}
+          {draftIsProject && (
+            <div
+              className={`detail-bg-section ${bgDropActive ? "drop-active" : ""}`}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("Files")) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = "copy";
+                  if (!bgDropActive) setBgDropActive(true);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setBgDropActive(false);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setBgDropActive(false);
+                const files = Array.from(e.dataTransfer.files || []);
+                const imageFile = files.find((f) => f.type.startsWith("image/")) ?? files[0];
+                if (imageFile) {
+                  void handleUploadProjectBackground(imageFile);
+                }
+              }}
+            >
+              <div className="detail-bg-head">
+                <span className="detail-t3-project-label">Row Background</span>
+                <div className="detail-bg-actions">
+                  <input
+                    ref={bgFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) void handleUploadProjectBackground(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="detail-chip"
+                    disabled={bgUploading}
+                    onClick={() => bgFileInputRef.current?.click()}
+                  >
+                    {bgUploading
+                      ? "Uploading…"
+                      : activeDraft.background
+                        ? "Replace…"
+                        : "Browse…"}
+                  </button>
+                  {activeDraft.background && (
+                    <>
+                      <button
+                        type="button"
+                        className="detail-chip"
+                        disabled={bgUploading}
+                        onClick={() => {
+                          const key = ++bgUploadSeqRef.current;
+                          setBgModal({
+                            key,
+                            initial: { ...activeDraft.background! },
+                            rowAspect: measureTreeRowAspect(item.id),
+                          });
+                        }}
+                      >
+                        Adjust…
+                      </button>
+                      <button
+                        type="button"
+                        className="detail-chip"
+                        disabled={bgUploading}
+                        onClick={() =>
+                          updateDraft((cur) => ({ ...cur, background: null }))
+                        }
+                      >
+                        Remove
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {activeDraft.background ? (
+                <div
+                  className={`detail-bg-thumb row is-folder is-project has-bg bg-tone-${resolveEffectiveTone(activeDraft.background)}`}
+                  title="Click to adjust crop, dimming, or tone"
+                  onClick={() => {
+                    const key = ++bgUploadSeqRef.current;
+                    setBgModal({
+                      key,
+                      initial: { ...activeDraft.background! },
+                      rowAspect: measureTreeRowAspect(item.id),
+                    });
+                  }}
+                >
+                  <div className="row-bg-layer" aria-hidden="true">
+                    <div
+                      className="row-bg-image"
+                      style={buildRowBgImageStyle(
+                        activeDraft.background,
+                        triage.blobs.getUrl(activeDraft.background.blob)
+                      )}
+                    />
+                    <div
+                      className="row-bg-scrim"
+                      style={buildRowBgScrimStyle(activeDraft.background)}
+                    />
+                  </div>
+                  <div className="row-main" style={{ paddingLeft: 10, cursor: "pointer" }}>
+                    <div className="normal-title-line">
+                      <span className="row-title-cluster">
+                        <span className="chevron">▾</span>
+                        <span className="row-title">
+                          {activeDraft.title.trim() || "Project"}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="detail-bg-empty-hint">
+                  Drop an image here, press Ctrl+V to paste, or click Browse…
+                </div>
+              )}
+              {bgError && <div className="item-ctx-error">{bgError}</div>}
+            </div>
+          )}
         </div>
 
         <div className="detail-flags-row">
@@ -1483,6 +1727,20 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         )}
       </div>
       <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
+      {bgModal && (
+        <ProjectBackgroundModal
+          key={bgModal.key}
+          projectTitle={activeDraft.title.trim() || item.title}
+          imageUrl={triage.blobs.getUrl(bgModal.initial.blob)}
+          initial={bgModal.initial}
+          rowAspect={bgModal.rowAspect}
+          onApply={(nextBg) => {
+            updateDraft((cur) => ({ ...cur, background: nextBg }));
+            setBgModal(null);
+          }}
+          onCancel={() => setBgModal(null)}
+        />
+      )}
     </aside>
   );
 });

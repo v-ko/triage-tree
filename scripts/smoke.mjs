@@ -1869,6 +1869,124 @@ async function run() {
     await page.press("Escape");
     step("12b. Worktree badge, lock, SVG arc overlay, Queue Implement & auto-drain popover");
 
+    // 12c. Project row background: upload via DetailPane, framing modal Apply, Save, reload persistence & Remove
+    await page.evaluate(`(() => {
+      const row = document.querySelector('#treePane .row[data-id="${wtProj.id}"] .row-main');
+      if (!row) throw new Error('wtProj row not found');
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.detail-pane .detail-bg-section input[type="file"]'))`
+        ),
+      "DetailPane Row Background section visible for Project"
+    );
+    await page.evaluate(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 80;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#182438';
+      ctx.fillRect(0, 0, 160, 80);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(20, 20, 120, 40);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      const file = new File([blob], 'banner.png', { type: 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const input = document.querySelector('.detail-pane .detail-bg-section input[type="file"]');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.bg-framing-modal .bg-live-row-preview-wrap .row.has-bg'))`
+        ),
+      "ProjectBackgroundModal opened with live full-row preview"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.bg-framing-modal button')].find(
+        (b) => b.textContent.trim() === 'Apply'
+      );
+      if (!btn) throw new Error('Apply button not found');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.bg-framing-modal') &&
+           Boolean(document.querySelector('.detail-pane .detail-bg-thumb.has-bg'))`
+        ),
+      "Framing modal closed and DetailPane shows live background thumbnail"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .detail-footer button')].find(
+        (b) => b.textContent.trim().startsWith('Save')
+      );
+      if (!btn || btn.disabled) throw new Error('Save button not enabled');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `(() => {
+            const row = document.querySelector('#treePane .row[data-id="${wtProj.id}"].has-bg.bg-tone-dark');
+            const bgImg = row?.querySelector('.row-bg-image');
+            return Boolean(
+              row &&
+              row.getBoundingClientRect().height >= 44 &&
+              bgImg &&
+              bgImg.style.backgroundImage.includes('/api/blobs/')
+            );
+          })()`
+        ),
+      "Project row renders full-bleed background banner at >=44px with dark tone"
+    );
+
+    // Reload page and confirm background persists from SivKit/SQLite + BlobStore
+    await page.evaluate(`location.reload()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${wtProj.id}"].has-bg .row-bg-image'))`
+        ),
+      "Project row background persisted across page reload"
+    );
+
+    // Re-open DetailPane, Remove background, Save -> .has-bg cleared
+    await page.evaluate(`(() => {
+      const row = document.querySelector('#treePane .row[data-id="${wtProj.id}"] .row-main');
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.detail-pane .detail-bg-thumb'))`),
+      "DetailPane reopened with Remove button"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .detail-bg-section button')].find(
+        (b) => b.textContent.trim() === 'Remove'
+      );
+      if (!btn) throw new Error('Remove button not found');
+      btn.click();
+    })()`);
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .detail-footer button')].find(
+        (b) => b.textContent.trim().startsWith('Save')
+      );
+      if (!btn || btn.disabled) throw new Error('Save button not enabled after Remove');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${wtProj.id}"]:not(.has-bg)'))`
+        ),
+      "Project row background removed cleanly"
+    );
+    step("12c. Project row background upload, framing modal, full-row render, reload persistence & remove");
+
     // 13. Zero console errors / uncaught page exceptions gate
     assert.deepEqual(page.pageErrors, [], `Uncaught page errors: ${page.pageErrors.join("\n")}`);
     assert.deepEqual(page.consoleErrors, [], `Console errors: ${page.consoleErrors.join("\n")}`);

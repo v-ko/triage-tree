@@ -6,7 +6,7 @@ import { AppViewState, type ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
 import { T3Thread } from "../model/Agent";
-import { Folder } from "../model/Folder";
+import { Folder, type FolderBackground, normalizeFolderBackground } from "../model/Folder";
 import {
   joinNoteTitleAndBody,
   normalizeResourceUri,
@@ -84,6 +84,7 @@ export interface DetailDraft {
   periodDays: string;
   periodAnchor: string;
   t3ProjectId: string;
+  background: FolderBackground | null;
   isPrivate: boolean;
   metadata: Record<string, string>;
 }
@@ -918,6 +919,7 @@ class TreeActions {
             frozenSince: null,
             dependsOn: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             t3ProjectId: tpl.t3ProjectId,
+            background: tpl.isProject && tpl.background ? { ...tpl.background } : null,
             isPrivate: tpl.isPrivate || host.isPrivate,
             metadata: { ...tpl.metadata, "periodic-host": host.id, "periodic-occ": occIso },
           });
@@ -1415,6 +1417,7 @@ class TreeActions {
         frozenSince: isPeriodicFlag ? null : nextDueSince,
         dependsOn: existingDeps,
         t3ProjectId: isProjectFlag ? draft.t3ProjectId.trim() || null : null,
+        background: isProjectFlag ? normalizeFolderBackground(draft.background) : null,
         isPrivate: draft.isPrivate,
         archivedAt: existing.archivedAt,
         metadata: cleanMeta,

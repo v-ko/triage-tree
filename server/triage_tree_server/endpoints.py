@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sivkit.libs.model import dump_to_dict
+from sivkit.storage.blob_store import UnsafePath
 
 from triage_tree_server.chat_window import (
     ChatWindowLaunchError,
@@ -54,6 +55,27 @@ log = logging.getLogger(__name__)
 _LOCAL_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost|\[::1\]|testserver)(?::\d+)?$", re.IGNORECASE)
 _LOCAL_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$", re.IGNORECASE)
 _LOOPBACK_CLIENT_HOSTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient"}
+_MAX_IMAGE_BLOB_BYTES = 15 * 1024 * 1024
+_IMAGE_EXT_MIME: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _sniff_image_format(data: bytes) -> tuple[str, str] | None:
+    """Return canonical (extension, mime_type) from image magic bytes, or None."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return (".png", "image/png")
+    if data.startswith(b"\xff\xd8\xff"):
+        return (".jpg", "image/jpeg")
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return (".gif", "image/gif")
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return (".webp", "image/webp")
+    return None
 
 
 def _is_allowed_local_headers(headers: Any) -> bool:
@@ -96,6 +118,7 @@ class CreateFolderRequest(BaseModel):
     frozen_until: str | None = None
     depends_on: list[str] = Field(default_factory=list)
     t3_project_id: str | None = None
+    background: dict[str, Any] | None = None
     private: bool = False
     metadata: dict[str, Any] = Field(default_factory=dict)
     prepend: bool = False
@@ -351,6 +374,7 @@ def build_router(
                 frozen_until=req.frozen_until,
                 depends_on=req.depends_on,
                 t3_project_id=req.t3_project_id,
+                background=req.background,
                 private=req.private,
                 metadata=req.metadata,
                 prepend=req.prepend,
@@ -1150,6 +1174,70 @@ def build_router(
             "path": chosen,
             "uri": to_canonical_file_uri(chosen),
         }
+
+    @router.post("/api/blobs", dependencies=[Depends(_require_local_http)])
+    async def upload_blob(request: Request) -> dict[str, Any]:
+        raw_len = request.headers.get("content-length")
+        if raw_len is not None:
+            try:
+                if int(raw_len) > _MAX_IMAGE_BLOB_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Image exceeds maximum size of {_MAX_IMAGE_BLOB_BYTES // (1024 * 1024)} MB.",
+                    )
+            except ValueError:
+                pass
+
+        chunks = bytearray()
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            if len(chunks) + len(chunk) > _MAX_IMAGE_BLOB_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Image exceeds maximum size of {_MAX_IMAGE_BLOB_BYTES // (1024 * 1024)} MB.",
+                )
+            chunks.extend(chunk)
+        data = bytes(chunks)
+        if not data:
+            raise HTTPException(status_code=400, detail="Empty upload body.")
+
+        detected = _sniff_image_format(data)
+        if detected is None:
+            raise HTTPException(
+                status_code=415,
+                detail="Unsupported image format. Expected PNG, JPEG, WebP, or GIF.",
+            )
+        ext, mime_type = detected
+        rel_path = storage.blob_store.add(data, extension=ext)
+        return {
+            "blob_path": rel_path,
+            "mime_type": mime_type,
+            "size": len(data),
+        }
+
+    @router.get("/api/blobs/{prefix}/{filename}", dependencies=[Depends(_require_local_http)])
+    async def get_blob(prefix: str, filename: str) -> FileResponse:
+        if not prefix or not filename or "/" in prefix or "\\" in prefix or "/" in filename or "\\" in filename:
+            raise HTTPException(status_code=400, detail="Invalid blob path.")
+        ext = Path(filename).suffix.lower()
+        media_type = _IMAGE_EXT_MIME.get(ext)
+        if media_type is None:
+            raise HTTPException(status_code=404, detail="Blob not found.")
+        try:
+            abs_path = storage.blob_store.get_path(f"{prefix}/{filename}")
+        except UnsafePath:
+            raise HTTPException(status_code=400, detail="Invalid blob path.")
+        if abs_path is None:
+            raise HTTPException(status_code=404, detail="Blob not found.")
+        return FileResponse(
+            abs_path,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @router.websocket("/ws/t3/chat/{thread_id}")
     async def t3_chat_ws(websocket: WebSocket, thread_id: str) -> None:

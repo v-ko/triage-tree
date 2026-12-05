@@ -3576,3 +3576,354 @@ button.agent-pill-state:disabled {
   text-transform: uppercase;
   flex-shrink: 0;
 }
+
+/* --- Project Full-Row Background, Auto-Dimming & Legibility Cloud ---------- */
+
+.row-title-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  position: relative;
+}
+.row-title-cluster.is-editing {
+  flex: 1 1 auto;
+}
+
+.row.has-bg {
+  min-height: 44px;
+  background: transparent;
+  isolation: isolate;
+}
+.row.has-bg:hover,
+.row.has-bg.selected,
+.row.has-bg.is-done:not(.selected):not(.review-current),
+.row.has-bg.is-done:not(.selected):not(.review-current):hover,
+.row.has-bg.is-settled:not(.selected):not(.review-current),
+.row.has-bg.is-settled:not(.selected):not(.review-current):hover,
+.row.has-bg.is-dep-blocker:not(.selected):not(.review-current),
+.row.has-bg.is-dep-next:not(.selected):not(.review-current),
+.row.has-bg.is-linking-source,
+.row.has-bg.drop-into,
+.row.has-bg.review-current,
+.row.has-bg.review-current:hover {
+  background: transparent;
+}
+
+.row-bg-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.row-bg-image {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-repeat: no-repeat;
+  will-change: transform;
+  transition: filter 0.16s ease;
+}
+.row-bg-scrim {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.14s ease, background-color 0.14s ease;
+}
+.row.has-bg > .row-select-col,
+.row.has-bg > .row-main,
+.row.has-bg > .row-tomatoes-col,
+.row.has-bg > .row-priority-col,
+.row.has-bg > .row-phase-col,
+.row.has-bg > .row-importance-col {
+  position: relative;
+  z-index: 1;
+}
+
+/* State accent overlay above the full-row background (uses ::before so .drop-fork::after stays intact) */
+.row.has-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  transition: box-shadow 0.1s ease, background-color 0.1s ease;
+}
+.row.has-bg.selected::before {
+  background: rgba(79, 131, 204, 0.16);
+  box-shadow: inset 3px 0 0 var(--drop), inset 0 0 0 1px rgba(79, 131, 204, 0.45);
+}
+.row.has-bg.review-current::before {
+  background: rgba(79, 131, 204, 0.12);
+  box-shadow: inset 0 1px 0 #8fb7e8, inset 0 -1px 0 #8fb7e8;
+}
+.row.has-bg.is-dep-blocker:not(.selected):not(.review-current)::before {
+  box-shadow: inset 3px 0 0 #e47c7c;
+}
+.row.has-bg.is-dep-next:not(.selected):not(.review-current)::before {
+  box-shadow: inset 3px 0 0 #5ab888;
+}
+.row.has-bg.is-linking-source::before {
+  box-shadow: inset 0 0 0 1.5px var(--drop);
+}
+.row.has-bg.drop-before::before {
+  box-shadow: inset 0 2px 0 var(--drop);
+}
+.row.has-bg.drop-after::before {
+  box-shadow: inset 0 -2px 0 var(--drop);
+}
+.row.has-bg.drop-into::before {
+  background: rgba(79, 131, 204, 0.22);
+  box-shadow: inset 0 0 0 1.5px var(--drop);
+}
+.row.has-bg.drop-assign::before {
+  background: rgba(74, 144, 226, 0.22);
+  box-shadow: inset 0 0 0 2px #4a90e2;
+}
+.row.has-bg.drop-fork::before {
+  background: rgba(124, 77, 255, 0.22);
+  box-shadow: inset 0 0 0 2px #7c4dff;
+}
+
+/* Frozen / Done / Blocked projects recede smoothly */
+.row.has-bg.is-frozen .row-bg-image,
+.row.has-bg.is-done .row-bg-image,
+.row.has-bg.is-blocked .row-bg-image {
+  filter: saturate(0.22);
+}
+.row.has-bg.is-frozen .row-bg-layer::after,
+.row.has-bg.is-done .row-bg-layer::after,
+.row.has-bg.is-blocked .row-bg-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(244, 247, 251, 0.42);
+}
+.row.has-bg.bg-tone-dark.is-frozen .row-bg-layer::after,
+.row.has-bg.bg-tone-dark.is-done .row-bg-layer::after,
+.row.has-bg.bg-tone-dark.is-blocked .row-bg-layer::after {
+  background: rgba(14, 19, 28, 0.42);
+}
+.row.has-bg:hover .row-bg-layer::after {
+  opacity: 0.65;
+}
+
+/* Left selection gutter: translucent over the full-row banner */
+.row.has-bg .row-select-col {
+  background: rgba(255, 255, 255, 0.42);
+  border-right-color: rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.row.has-bg.bg-tone-dark .row-select-col {
+  background: rgba(10, 14, 22, 0.28);
+  border-right-color: rgba(255, 255, 255, 0.16);
+}
+.row.has-bg:hover .row-select-col {
+  background: rgba(255, 255, 255, 0.62);
+  color: #475569;
+}
+.row.has-bg.bg-tone-dark:hover .row-select-col {
+  background: rgba(12, 16, 24, 0.48);
+  color: rgba(248, 250, 252, 0.85);
+}
+.row.has-bg.selected .row-select-col {
+  background: rgba(200, 216, 240, 0.88);
+  border-right-color: rgba(79, 131, 204, 0.45);
+  color: #1e3a66;
+}
+
+/* Soft feathered "cloud" halo behind the title + chevron cluster */
+.row.has-bg .row-title-cluster {
+  z-index: 1;
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+.row.has-bg .row-title-cluster::before {
+  content: "";
+  position: absolute;
+  inset: -6px -18px -6px -12px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: -1;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  mask-image: radial-gradient(ellipse 96% 90% at 50% 50%, #000 50%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 96% 90% at 50% 50%, #000 50%, transparent 100%);
+}
+.row.has-bg.bg-tone-light .row-title-cluster::before {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(255, 255, 255, 0.56) 56%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+.row.has-bg.bg-tone-dark .row-title-cluster::before {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(10, 14, 22, 0.62) 0%,
+    rgba(10, 14, 22, 0.38) 56%,
+    rgba(10, 14, 22, 0) 100%
+  );
+}
+
+.row.has-bg.bg-tone-light .row-title {
+  color: #161b22;
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.92), 0 0 10px rgba(255, 255, 255, 0.65);
+}
+.row.has-bg.bg-tone-light .chevron {
+  color: #334155;
+}
+.row.has-bg.bg-tone-light .chevron:hover {
+  background: rgba(15, 23, 42, 0.1);
+  color: #0f172a;
+}
+.row.has-bg.bg-tone-light .note-hint {
+  color: #475569;
+}
+
+.row.has-bg.bg-tone-dark .row-title {
+  color: #f8fafc;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72), 0 0 10px rgba(0, 0, 0, 0.42);
+}
+.row.has-bg.bg-tone-dark .row-title.is-editable:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.row.has-bg.bg-tone-dark .chevron {
+  color: rgba(248, 250, 252, 0.84);
+}
+.row.has-bg.bg-tone-dark .chevron:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+.row.has-bg.bg-tone-dark .note-hint {
+  color: rgba(241, 245, 249, 0.78);
+}
+.row.has-bg.bg-tone-dark.is-frozen .row-title,
+.row.has-bg.bg-tone-dark.is-blocked .row-title {
+  color: rgba(226, 232, 240, 0.66);
+}
+.row.has-bg.bg-tone-dark.is-frozen:hover .row-title,
+.row.has-bg.bg-tone-dark.is-frozen.selected .row-title,
+.row.has-bg.bg-tone-dark.is-blocked:hover .row-title,
+.row.has-bg.bg-tone-dark.is-blocked.selected .row-title {
+  color: #f8fafc;
+}
+.row.has-bg.bg-tone-dark.review-current .row-title {
+  color: #ffffff;
+}
+.row.has-bg.bg-tone-dark .review-notes {
+  color: rgba(241, 245, 249, 0.9);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* Soft frosted cloud for hover row controls & properties icon */
+.row.has-bg .row-status-controls {
+  border-radius: 8px;
+  padding: 1px 2px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.row.has-bg:hover .row-status-controls,
+.row.has-bg.selected .row-status-controls,
+.row.has-bg.review-current .row-status-controls {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.row.has-bg.bg-tone-light:hover .row-status-controls,
+.row.has-bg.bg-tone-light.selected .row-status-controls,
+.row.has-bg.bg-tone-light.review-current .row-status-controls {
+  background: rgba(255, 255, 255, 0.76);
+  box-shadow: 0 1px 6px rgba(255, 255, 255, 0.55);
+}
+.row.has-bg.bg-tone-dark:hover .row-status-controls,
+.row.has-bg.bg-tone-dark.selected .row-status-controls,
+.row.has-bg.bg-tone-dark.review-current .row-status-controls {
+  background: rgba(15, 23, 42, 0.58);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.32);
+}
+.row.has-bg.bg-tone-dark .status-menu-btn.state-folder-open {
+  color: rgba(241, 245, 249, 0.85);
+}
+.row.has-bg.bg-tone-dark .status-menu-btn.state-folder-open:hover,
+.row.has-bg.bg-tone-dark .status-menu-btn.state-folder-open.menu-open {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+.row.has-bg.bg-tone-dark .dep-toggle {
+  color: #fca5a5;
+}
+.row.has-bg.bg-tone-dark .freeze-toggle {
+  color: #93c5fd;
+}
+.row.has-bg.bg-tone-dark .hot-toggle {
+  color: #fdba74;
+}
+
+.row.has-bg .row-props-hint {
+  border-radius: 6px;
+}
+.row.has-bg.bg-tone-dark .row-props-hint {
+  color: rgba(241, 245, 249, 0.85);
+}
+.row.has-bg.bg-tone-light:hover .row-props-hint,
+.row.has-bg.bg-tone-light.selected .row-props-hint {
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.row.has-bg.bg-tone-dark:hover .row-props-hint,
+.row.has-bg.bg-tone-dark.selected .row-props-hint {
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+
+/* Elevated pill treatment for worktree badges & lobby agent chips */
+.row.has-bg .project-wt-badge,
+.row.has-bg .agent-pill {
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+/* Right-side columns: translucent over banner at rest, frosted on hover */
+.row.has-bg .row-tomatoes-col,
+.row.has-bg .row-priority-col,
+.row.has-bg .row-phase-col,
+.row.has-bg .row-importance-col {
+  border-left-color: rgba(15, 23, 42, 0.12);
+}
+.row.has-bg.bg-tone-dark .row-tomatoes-col,
+.row.has-bg.bg-tone-dark .row-priority-col,
+.row.has-bg.bg-tone-dark .row-phase-col,
+.row.has-bg.bg-tone-dark .row-importance-col {
+  border-left-color: rgba(255, 255, 255, 0.18);
+}
+
+.row.has-bg .row-priority-col.has-value .priority-scalar-view,
+.row.has-bg .row-phase-col.has-phase,
+.row.has-bg .row-importance-col.has-value {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.row.has-bg.bg-tone-dark .row-priority-col.has-value .priority-scalar-view,
+.row.has-bg.bg-tone-dark .row-phase-col.has-phase,
+.row.has-bg.bg-tone-dark .row-importance-col.has-value {
+  background: rgba(14, 20, 32, 0.58);
+}
+.row.has-bg.bg-tone-dark .row-priority-col .priority-scalar-fill {
+  opacity: 0.78;
+}
+.row.has-bg.bg-tone-dark .row-priority-col .priority-scalar-label,
+.row.has-bg.bg-tone-dark .row-phase-col .phase-label,
+.row.has-bg.bg-tone-dark .row-importance-col .imp-label {
+  color: #f8fafc;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.row.has-bg .priority-hover-stack {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}

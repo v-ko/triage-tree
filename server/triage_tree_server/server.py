@@ -42,7 +42,12 @@ _CORS_ORIGINS = [
 class NoCacheMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        if not (
+            request.method == "GET"
+            and request.url.path.startswith("/api/blobs/")
+            and response.status_code == 200
+        ):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         return response
 
 

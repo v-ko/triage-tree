@@ -28,7 +28,12 @@ import {
   splitNoteTitleAndBody,
   T3ThreadRef,
 } from "./model/Note";
-import { Folder, FolderData } from "./model/Folder";
+import {
+  Folder,
+  FolderBackground,
+  FolderData,
+  normalizeFolderBackground,
+} from "./model/Folder";
 import {
   inspectSuggestionDelta,
   parseDeltaData,
@@ -248,6 +253,9 @@ export class FolderViewState extends ProjectedViewState {
   get t3ProjectId(): string {
     return this._data.t3_project_id || "";
   }
+  get background(): FolderBackground | null {
+    return this.isProject ? normalizeFolderBackground(this._data.background) : null;
+  }
   get rank(): number {
     return this._data.rank;
   }
@@ -418,6 +426,9 @@ export class TaskItemViewState extends ProjectedViewState {
   }
   get t3ProjectId(): string {
     return "";
+  }
+  get background(): FolderBackground | null {
+    return null;
   }
   get isFrozenSelf(): boolean {
     return isFrozenTask({ frozen: this._data.frozen, frozenUntil: this._data.frozen_until });
@@ -612,6 +623,9 @@ export class NoteViewState extends ProjectedViewState {
   }
   get t3ProjectId(): string {
     return "";
+  }
+  get background(): FolderBackground | null {
+    return null;
   }
   get isDone(): boolean {
     return false;

@@ -12,6 +12,7 @@ import {
   formatActionLabel,
   pushUndoEntry,
 } from "./model/undoHistory";
+import { BlobService } from "./services/BlobService";
 import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
 import { T3Service } from "./services/T3Service";
@@ -23,6 +24,7 @@ const log = getLogger("TriageFacade");
 class TriageFacade {
   t3 = new T3Service();
   docs = new DocsService();
+  blobs = new BlobService();
   worktrees = new WorktreeService();
   storage = new TriageStorage(
     storeWsUrl(),

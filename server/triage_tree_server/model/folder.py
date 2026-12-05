@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import attrs
 from sivkit.libs.model import entity_type
 
@@ -26,6 +28,7 @@ class Folder(TreeNode):
     frozen_since: str | None = None
     depends_on: list[str] = attrs.Factory(list)
     t3_project_id: str | None = None
+    background: dict[str, Any] | None = None
     private: bool = False
     archived_at: str | None = None
     metadata: dict[str, str] = attrs.Factory(dict)

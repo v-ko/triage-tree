@@ -5,6 +5,11 @@ import { DropPosition, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
 import { extractDroppedResourceUris } from "../model/Note";
+import {
+  buildRowBgImageStyle,
+  buildRowBgScrimStyle,
+  resolveEffectiveTone,
+} from "../model/folderBackground";
 import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
@@ -166,6 +171,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const primaryAgent: AgentViewState | null = !isFolder ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
     const isProjectFolder = item.nodeKind === "folder" && item.isProject;
+    const projectBg = isProjectFolder ? item.background : null;
+    const projectBgTone = projectBg ? resolveEffectiveTone(projectBg) : null;
     const isPeriodicFolder = item.nodeKind === "folder" && item.isPeriodicSelf;
     const inPeriodicTemplate = row.inPeriodicTemplate;
     const projectWorktrees = isProjectFolder ? state.getWorktreeSlotsForProject(item.id) : [];
@@ -296,6 +303,9 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           item.isDone ? "is-done" : "",
           item.isRejected ? "is-rejected" : "",
           isFolder ? "is-folder" : "",
+          isProjectFolder ? "is-project" : "",
+          projectBg ? "has-bg" : "",
+          projectBgTone ? `bg-tone-${projectBgTone}` : "",
           isPeriodicFolder ? "is-periodic-host" : "",
           inPeriodicTemplate ? "in-periodic-template" : "",
           isNote ? "is-tree-note" : "",
@@ -477,6 +487,16 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           setDropState(null);
         }}
       >
+        {projectBg && (
+          <div className="row-bg-layer" aria-hidden="true">
+            <div
+              className="row-bg-image"
+              style={buildRowBgImageStyle(projectBg, triage.blobs.getUrl(projectBg.blob))}
+            />
+            <div className="row-bg-scrim" style={buildRowBgScrimStyle(projectBg)} />
+          </div>
+        )}
+
         {/* Left Excel-like selection gutter */}
         <div
           className="row-select-col"
@@ -567,73 +587,75 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           }}
         >
           <div className={isReviewCurrent ? "review-title-line" : "normal-title-line"}>
-            <span
-              className={`chevron ${hasChildren ? "" : "leaf"}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                treeActions.toggleCollapsed(state, item.id);
-              }}
-            >
-              {isCollapsed ? "▸" : "▾"}
-            </span>
-
-            {isPeriodicFolder && (
+            <span className={`row-title-cluster ${isEditing ? "is-editing" : ""}`}>
               <span
-                className="periodic-host-badge"
-                title={`Periodic template (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`}
-              >
-                <PeriodicIcon />
-                {item.periodSpec && <span>{item.periodSpec}</span>}
-              </span>
-            )}
-
-            {isEditing ? (
-              <InlineTitleInput
-                key={item.id}
-                initialValue={item.title}
-                placeholder={
-                  isPeriodicFolder
-                    ? "Periodic host title…"
-                    : isFolder
-                      ? "Folder title…"
-                      : isNote
-                        ? "Note or item…"
-                        : "Item title…"
-                }
-                onFinish={(val, cancelled) => {
-                  treeActions.finishInlineEdit(state, item.id, val, cancelled);
-                  paneRef.current?.focus();
-                }}
-              />
-            ) : (
-              <span
-                className={`row-title ${canInlineEditTitle ? "is-editable" : ""}`}
+                className={`chevron ${hasChildren ? "" : "leaf"}`}
                 onClick={(e) => {
-                  if (linking || e.shiftKey || e.ctrlKey || e.metaKey) return;
-                  if (e.detail === 1 && canInlineEditTitle) {
-                    e.stopPropagation();
-                    treeActions.startInlineEdit(state, item.id);
-                  }
+                  e.stopPropagation();
+                  treeActions.toggleCollapsed(state, item.id);
                 }}
               >
-                {item.title}
+                {isCollapsed ? "▸" : "▾"}
               </span>
-            )}
 
-            {inPeriodicTemplate && (
-              <span
-                className="periodic-template-badge"
-                title="Template item — copied into parent when its Periodic host spawns"
-              >
-                Template
-              </span>
-            )}
+              {isPeriodicFolder && (
+                <span
+                  className="periodic-host-badge"
+                  title={`Periodic template (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`}
+                >
+                  <PeriodicIcon />
+                  {item.periodSpec && <span>{item.periodSpec}</span>}
+                </span>
+              )}
 
-            {!isReviewCurrent && item.description.trim() && (
-              <span className="note-hint" title={item.description}>
-                ≡
-              </span>
-            )}
+              {isEditing ? (
+                <InlineTitleInput
+                  key={item.id}
+                  initialValue={item.title}
+                  placeholder={
+                    isPeriodicFolder
+                      ? "Periodic host title…"
+                      : isFolder
+                        ? "Folder title…"
+                        : isNote
+                          ? "Note or item…"
+                          : "Item title…"
+                  }
+                  onFinish={(val, cancelled) => {
+                    treeActions.finishInlineEdit(state, item.id, val, cancelled);
+                    paneRef.current?.focus();
+                  }}
+                />
+              ) : (
+                <span
+                  className={`row-title ${canInlineEditTitle ? "is-editable" : ""}`}
+                  onClick={(e) => {
+                    if (linking || e.shiftKey || e.ctrlKey || e.metaKey) return;
+                    if (e.detail === 1 && canInlineEditTitle) {
+                      e.stopPropagation();
+                      treeActions.startInlineEdit(state, item.id);
+                    }
+                  }}
+                >
+                  {item.title}
+                </span>
+              )}
+
+              {inPeriodicTemplate && (
+                <span
+                  className="periodic-template-badge"
+                  title="Template item — copied into parent when its Periodic host spawns"
+                >
+                  Template
+                </span>
+              )}
+
+              {!isReviewCurrent && item.description.trim() && (
+                <span className="note-hint" title={item.description}>
+                  ≡
+                </span>
+              )}
+            </span>
 
             <div className="row-status-controls">
               {!isPeriodicFolder && <StatusMenuButton state={state} row={row} />}

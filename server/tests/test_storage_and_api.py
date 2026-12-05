@@ -886,4 +886,89 @@ def test_set_issue_status_rest_and_mcp_workflow(tmp_path: Path) -> None:
         assert client.patch("/api/items/nonexistent/status", json={"status": "done"}).status_code == 404
 
 
+def test_blob_upload_serve_and_project_background_persistence(tmp_path: Path) -> None:
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+        b"\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app) as client:
+        # 1. Reject empty body, unsupported format, and non-loopback Origin
+        assert client.post("/api/blobs", content=b"").status_code == 400
+        assert (
+            client.post(
+                "/api/blobs",
+                content=b"<html>not an image</html>",
+                headers={"Content-Type": "text/html"},
+            ).status_code
+            == 415
+        )
+        assert (
+            client.post(
+                "/api/blobs",
+                content=png_bytes,
+                headers={"Content-Type": "image/png", "Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+
+        # 2. Upload valid PNG, verify deduplication and immutable serving
+        up1 = client.post("/api/blobs", content=png_bytes, headers={"Content-Type": "image/png"})
+        assert up1.status_code == 200
+        info = up1.json()
+        blob_path = info["blob_path"]
+        assert blob_path.endswith(".png")
+        assert info["mime_type"] == "image/png"
+        assert info["size"] == len(png_bytes)
+
+        up2 = client.post("/api/blobs", content=png_bytes, headers={"Content-Type": "image/png"})
+        assert up2.status_code == 200
+        assert up2.json()["blob_path"] == blob_path
+
+        fetched = client.get(f"/api/blobs/{blob_path}")
+        assert fetched.status_code == 200
+        assert fetched.content == png_bytes
+        assert fetched.headers["content-type"] == "image/png"
+        assert "immutable" in fetched.headers["cache-control"]
+        assert fetched.headers["x-content-type-options"] == "nosniff"
+
+        # 3. Missing or invalid blob paths fail cleanly
+        assert client.get("/api/blobs/00/0000000000000000.png").status_code == 404
+        assert client.get("/api/blobs/00/not-an-image.txt").status_code == 404
+
+        # 4. Project folder persists background; plain folder strips it
+        bg_payload = {
+            "blob": blob_path,
+            "pos_x": 50,
+            "pos_y": 35,
+            "zoom": 1.4,
+            "dim": None,
+            "tone": "auto",
+            "auto_dim": 0.32,
+            "auto_tone": "dark",
+        }
+        proj = client.post(
+            "/api/folders",
+            json={"title": "Banner Project", "is_project": True, "background": bg_payload},
+        ).json()
+        assert proj["background"] == bg_payload
+
+        plain = client.post(
+            "/api/folders",
+            json={"title": "Plain Folder", "is_project": False, "background": bg_payload},
+        ).json()
+        assert plain["background"] is None
+
+    # 5. Restart app against same SQLite DB and verify Project background + blob survive
+    app2 = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app2) as client2:
+        folders = {f["id"]: f for f in client2.get("/api/folders").json()}
+        assert folders[proj["id"]]["background"] == bg_payload
+        assert folders[plain["id"]]["background"] is None
+        assert client2.get(f"/api/blobs/{blob_path}").content == png_bytes
+
+
+
 
