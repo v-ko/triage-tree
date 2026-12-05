@@ -100,6 +100,32 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const saveRef = useRef<() => void>(() => {});
   const closeRef = useRef<() => void>(() => {});
   const isDirtyRef = useRef<boolean>(false);
+  const ownsImpPreviewRef = useRef<boolean>(false);
+  const impDragCleanupRef = useRef<(() => void) | null>(null);
+
+  const clearImpPreview = () => {
+    if (impDragCleanupRef.current) {
+      impDragCleanupRef.current();
+      impDragCleanupRef.current = null;
+    }
+    if (ownsImpPreviewRef.current) {
+      ownsImpPreviewRef.current = false;
+      treeActions.setImportancePreview(state, null);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (impDragCleanupRef.current) {
+        impDragCleanupRef.current();
+        impDragCleanupRef.current = null;
+      }
+      if (ownsImpPreviewRef.current) {
+        ownsImpPreviewRef.current = false;
+        treeActions.setImportancePreview(state, null);
+      }
+    };
+  }, [state]);
 
   const item = state.detailItem;
   const baseline = item ? draftFromItem(item) : null;
@@ -122,6 +148,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   useEffect(() => {
     const nextId = item?.id ?? null;
     if (draftItemIdRef.current !== nextId) {
+      clearImpPreview();
       draftItemIdRef.current = nextId;
       setDraft(null);
       setMetaKey("");
@@ -154,6 +181,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   );
 
   const handleSave = () => {
+    clearImpPreview();
     if (!item || !activeDraft) return;
     if (isDirty) {
       let nextDraft = activeDraft;
@@ -175,6 +203,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   };
 
   const handleDiscard = () => {
+    clearImpPreview();
     setDraft(null);
     setMetaKey("");
     setMetaVal("");
@@ -712,14 +741,35 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             max={10}
             step={0.1}
             value={activeDraft.importance}
+            onPointerDown={() => {
+              ownsImpPreviewRef.current = true;
+              treeActions.setImportancePreview(state, {
+                itemId: item.id,
+                importance: activeDraft.importance,
+              });
+              if (impDragCleanupRef.current) impDragCleanupRef.current();
+              const finish = () => clearImpPreview();
+              window.addEventListener("pointerup", finish);
+              window.addEventListener("pointercancel", finish);
+              impDragCleanupRef.current = () => {
+                window.removeEventListener("pointerup", finish);
+                window.removeEventListener("pointercancel", finish);
+              };
+            }}
             onChange={(e) => {
               const val = Number(e.target.value);
+              ownsImpPreviewRef.current = true;
+              treeActions.setImportancePreview(state, {
+                itemId: item.id,
+                importance: val,
+              });
               updateDraft((cur) => ({
                 ...cur,
                 importance: val,
                 kind: cur.kind === "note" && val > 0 ? "issue" : cur.kind,
               }));
             }}
+            onBlur={() => clearImpPreview()}
           />
           <span className="detail-importance-val">
             {activeDraft.importance > 0 ? activeDraft.importance.toFixed(1) : "—"}

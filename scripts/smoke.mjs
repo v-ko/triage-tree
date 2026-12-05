@@ -1210,6 +1210,92 @@ async function run() {
     assert.equal(prioTitles[0], "Refine priority queue", "Hot item ranks #1 in Priority queue");
     assert.ok(!prioTitles.includes("Write release notes"), "Blocked item is excluded from Priority queue");
 
+    // Dragging an item's importance slider shows a horizontal insert line in Priority queue,
+    // temporarily scrolls the list to reveal/follow it, and restores scrollTop on release.
+    const origTaskAImp = await page.evaluate(
+      `parseFloat(document.querySelector('#treePane .row[data-id="${taskA}"] .imp-label')?.textContent || '8')`
+    );
+    const savedScroll = await page.evaluate(`(() => {
+      const list = document.querySelector('.priority-list');
+      list.style.maxHeight = '90px';
+      list.style.flex = '0 0 90px';
+      list.scrollTop = 12;
+      return list.scrollTop;
+    })()`);
+    assert.ok(savedScroll > 0, "Priority list should be scrollable for temporary-scroll check");
+    const taskAImpBox = await page.boxCenter(`#treePane .row[data-id="${taskA}"] .row-importance-col`);
+    // Press near left edge (~0.5) so taskA previews at the bottom of the Priority queue
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: taskAImpBox.left + taskAImpBox.width * 0.05,
+      y: taskAImpBox.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const list = document.querySelector('.priority-list');
+          const line = list?.querySelector('.priority-insert-line');
+          if (!line) return false;
+          const cards = list.querySelectorAll('.priority-card');
+          const slot = Number(line.getAttribute('data-insert-index'));
+          const lr = list.getBoundingClientRect();
+          const ir = line.getBoundingClientRect();
+          return slot === cards.length &&
+            list.scrollTop > ${savedScroll} &&
+            ir.top >= lr.top && ir.top <= lr.bottom &&
+            Boolean(list.querySelector('.priority-card.is-preview-source'));
+        })()`),
+      "Dragging importance low shows bottom insert line and temporarily scrolls Priority queue to reveal it"
+    );
+    // Drag right to restore high importance (~origTaskAImp) -> insert line moves up to slot 1 (below Hot taskB)
+    const highX = taskAImpBox.left + taskAImpBox.width * Math.min(0.95, Math.max(0.75, origTaskAImp / 10));
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: highX,
+      y: taskAImpBox.y,
+      button: "left",
+      buttons: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const list = document.querySelector('.priority-list');
+          const line = list?.querySelector('.priority-insert-line');
+          if (!line) return false;
+          const slot = Number(line.getAttribute('data-insert-index'));
+          const lr = list.getBoundingClientRect();
+          const ir = line.getBoundingClientRect();
+          return slot === 1 && ir.top >= lr.top && ir.top <= lr.bottom;
+        })()`),
+      "Dragging importance high moves insert line to slot 1 and follows scroll"
+    );
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: highX,
+      y: taskAImpBox.y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const list = document.querySelector('.priority-list');
+          return !list?.querySelector('.priority-insert-line') &&
+            Math.abs(list.scrollTop - ${savedScroll}) <= 1;
+        })()`),
+      "Releasing importance clears insert line and restores prior Priority queue scrollTop"
+    );
+    await page.evaluate(`(() => {
+      const list = document.querySelector('.priority-list');
+      list.style.maxHeight = '';
+      list.style.flex = '';
+      list.scrollTop = 0;
+    })()`);
+
     // Test Threshold slider filtering + Reset to All
     const prioCountAll = await page.evaluate(`document.querySelectorAll('.priority-card').length`);
     assert.ok(prioCountAll >= 2);

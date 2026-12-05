@@ -82,6 +82,73 @@
   gap: 8px;
 }
 
+.priority-list {
+  position: relative;
+  padding-top: 12px;
+}
+.priority-insert-line {
+  position: relative;
+  height: 0;
+  margin: -4px 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  z-index: 5;
+  overflow: visible;
+}
+.priority-insert-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e07b16;
+  box-shadow: 0 0 0 2px var(--bg-subtle);
+  flex-shrink: 0;
+  margin-left: -2px;
+}
+.priority-insert-bar {
+  flex: 1;
+  height: 2px;
+  background: #e07b16;
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+.priority-insert-pill {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e07b16;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(154, 87, 12, 0.28);
+  white-space: nowrap;
+}
+.priority-insert-line.is-below-threshold .priority-insert-dot,
+.priority-insert-line.is-below-threshold .priority-insert-bar {
+  background: var(--text-faded);
+}
+.priority-insert-line.is-below-threshold .priority-insert-pill {
+  background: var(--text-muted);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+.priority-insert-line.is-reference .priority-insert-bar {
+  background: transparent;
+  border-top: 2px dashed #e07b16;
+  height: 0;
+  box-shadow: none;
+}
+.priority-insert-line.is-reference .priority-insert-pill {
+  background: #fff6e5;
+  color: #9a570c;
+  border: 1px solid #e07b16;
+}
+.priority-card.is-preview-source {
+  opacity: 0.52;
+  border-style: dashed;
+  border-color: #dfa953;
+}
 .priority-empty {
   padding: 24px 12px;
   text-align: center;

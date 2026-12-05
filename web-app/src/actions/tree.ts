@@ -1,7 +1,7 @@
 import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
-import { AppViewState } from "../AppViewState";
+import { AppViewState, type ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
 import { T3Thread } from "../model/Agent";
@@ -1791,6 +1791,18 @@ class TreeActions {
   @action
   setHoveredDepId(state: AppViewState, id: string | null): void {
     state.hoveredDepId = id;
+  }
+
+  @action
+  setImportancePreview(state: AppViewState, preview: ImportancePreviewState | null): void {
+    const cur = state.importancePreview;
+    if (preview === null) {
+      if (cur !== null) state.importancePreview = null;
+      return;
+    }
+    const clamped = clampImportance(preview.importance);
+    if (cur && cur.itemId === preview.itemId && cur.importance === clamped) return;
+    state.importancePreview = { itemId: preview.itemId, importance: clamped };
   }
 
   @action

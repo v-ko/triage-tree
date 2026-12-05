@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState, VisibleTreeRow } from "../AppViewState";
@@ -138,8 +138,18 @@ export const ImportanceCell: React.FC<{
   disabled?: boolean;
 }> = observer(({ state, itemId, importance, disabled = false }) => {
   const [dragValue, setDragValue] = useState<number | null>(null);
+  const ownsPreviewRef = useRef(false);
   const displayVal = dragValue !== null ? dragValue : importance;
   const fillPct = Math.max(0, Math.min(100, (displayVal / 10) * 100));
+
+  useEffect(() => {
+    return () => {
+      if (ownsPreviewRef.current) {
+        ownsPreviewRef.current = false;
+        treeActions.setImportancePreview(state, null);
+      }
+    };
+  }, [state]);
 
   if (disabled) {
     return <div className="row-importance-col" />;
@@ -161,20 +171,31 @@ export const ImportanceCell: React.FC<{
         e.stopPropagation();
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        setDragValue(pixelToImportance(e.currentTarget, e.clientX));
+        const val = pixelToImportance(e.currentTarget, e.clientX);
+        ownsPreviewRef.current = true;
+        setDragValue(val);
+        treeActions.setImportancePreview(state, { itemId, importance: val });
       }}
       onPointerMove={(e) => {
         if (dragValue === null) return;
-        setDragValue(pixelToImportance(e.currentTarget, e.clientX));
+        const val = pixelToImportance(e.currentTarget, e.clientX);
+        setDragValue(val);
+        treeActions.setImportancePreview(state, { itemId, importance: val });
       }}
       onPointerUp={(e) => {
         if (dragValue === null) return;
         const val = pixelToImportance(e.currentTarget, e.clientX);
+        ownsPreviewRef.current = false;
         setDragValue(null);
+        treeActions.setImportancePreview(state, null);
         treeActions.setImportance(state, itemId, val);
       }}
       onPointerCancel={() => {
-        if (dragValue !== null) setDragValue(null);
+        if (dragValue !== null) {
+          ownsPreviewRef.current = false;
+          setDragValue(null);
+          treeActions.setImportancePreview(state, null);
+        }
       }}
     >
       {displayVal > 0 && (
@@ -228,6 +249,16 @@ export const PriorityCell: React.FC<{
     topY: number;
   } | null>(null);
   const [impDrag, setImpDrag] = useState<number | null>(null);
+  const ownsImpPreviewRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (ownsImpPreviewRef.current) {
+        ownsImpPreviewRef.current = false;
+        treeActions.setImportancePreview(state, null);
+      }
+    };
+  }, [state]);
 
   const { item } = row;
   const closed = item.isDone || item.isRejected;
@@ -418,20 +449,31 @@ export const PriorityCell: React.FC<{
             e.stopPropagation();
             e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
-            setImpDrag(pixelToImportance(e.currentTarget, e.clientX));
+            const val = pixelToImportance(e.currentTarget, e.clientX);
+            ownsImpPreviewRef.current = true;
+            setImpDrag(val);
+            treeActions.setImportancePreview(state, { itemId: item.id, importance: val });
           }}
           onPointerMove={(e) => {
             if (impDrag === null) return;
-            setImpDrag(pixelToImportance(e.currentTarget, e.clientX));
+            const val = pixelToImportance(e.currentTarget, e.clientX);
+            setImpDrag(val);
+            treeActions.setImportancePreview(state, { itemId: item.id, importance: val });
           }}
           onPointerUp={(e) => {
             if (impDrag === null) return;
             const val = pixelToImportance(e.currentTarget, e.clientX);
+            ownsImpPreviewRef.current = false;
             setImpDrag(null);
+            treeActions.setImportancePreview(state, null);
             treeActions.setImportance(state, item.id, val);
           }}
           onPointerCancel={() => {
-            if (impDrag !== null) setImpDrag(null);
+            if (impDrag !== null) {
+              ownsImpPreviewRef.current = false;
+              setImpDrag(null);
+              treeActions.setImportancePreview(state, null);
+            }
           }}
         >
           {displayImp > 0 && (
