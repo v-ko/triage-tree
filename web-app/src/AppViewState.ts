@@ -1186,6 +1186,7 @@ export class AppViewState {
       derivedNodeStates: computed,
       dependantsById: computed,
       visibleTreeRows: computed,
+      reviewableItemIds: computed,
       priorityQueueAllItems: computed,
       priorityQueueItems: computed,
       activePrioritySkipCount: computed,
@@ -1673,6 +1674,7 @@ export class AppViewState {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
     const dependants = this.dependantsById;
+    const reviewableIds = this.reviewableItemIds;
     const rows: VisibleTreeRow[] = [];
     const visited = new Set<string>();
 
@@ -1700,30 +1702,6 @@ export class AppViewState {
         const attachedNotes = this.attachmentNotesByParentId.get(item.id) || [];
         const hasChildren = visibleKids.length > 0 || attachedNotes.length > 0;
         const isCollapsed = this.collapsedIds.has(item.id);
-        const hasAssignee =
-          item.nodeKind === "issue" &&
-          (Boolean(item.humanAssignee) || this.getAgentsForNode(item.id).length > 0);
-        const reviewable =
-          !effSettled &&
-          isReviewableNode(
-            {
-              id: item.id,
-              nodeKind: item.nodeKind,
-              status: item.status,
-              frozen: item.isFrozenSelf,
-              frozenUntil: item.frozenUntil || null,
-              frozenSince: item.frozenSince || null,
-              period: item.periodSpec || null,
-              periodDays: item.periodDays || null,
-              nextDue: item.nextDue || null,
-              lastDone: item.lastDone || null,
-              archivedAt: item.archivedAt || null,
-              hasAssignee,
-              metadata: item.metadata,
-            },
-            effFrozen,
-            isBlocked
-          );
         rows.push({
           item,
           depth,
@@ -1737,7 +1715,7 @@ export class AppViewState {
           dependantCount,
           hasChildren,
           isCollapsed,
-          reviewable,
+          reviewable: reviewableIds.has(item.id),
         });
         if (visibleKids.length > 0 && !isCollapsed) {
           walk(item.id, depth + 1, ancFrozen || item.isFrozenSelf, effPrivate);
@@ -2121,6 +2099,26 @@ export class AppViewState {
       emitSubtree(r.item, 0, r.chain, r.effPrivate);
     }
     return rows;
+  }
+
+  get reviewableItemIds(): ReadonlySet<string> {
+    const childrenByParent = this.childrenByParentId;
+    const ids = new Set<string>();
+    const visited = new Set<string>();
+    const walk = (parentId: string) => {
+      for (const item of childrenByParent.get(parentId) || []) {
+        if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
+          continue;
+        }
+        visited.add(item.id);
+        // A date on an unfrozen item schedules its start. A timed freeze also defers its children.
+        const hasTimedFreeze = item.isFrozenSelf && Boolean(item.frozenUntil);
+        if (isReviewableNode(item, hasTimedFreeze)) ids.add(item.id);
+        if (!hasTimedFreeze) walk(item.id);
+      }
+    };
+    walk(TREE_ROOT_ID);
+    return ids;
   }
 
   get reviewableRows(): VisibleTreeRow[] {

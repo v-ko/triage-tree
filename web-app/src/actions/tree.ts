@@ -18,7 +18,6 @@ import {
   BUFFER_ROOT_ID,
   clampImportance,
   clampTomatoes,
-  computeDerivedNodeStates,
   formatPeriodDays,
   isFrozenTask,
   isPeriodicDueTask,
@@ -30,7 +29,6 @@ import {
   normalizePeriodSpec,
   parsePeriodDays,
   PriorityHorizon,
-  RollupNodeInput,
   softmaxRescaleImportances,
   TaskItem,
   todayIso,
@@ -189,8 +187,6 @@ function collectStoreTreeRows(
   hidePrivate: boolean,
   collapsedIds: ReadonlySet<string>
 ): StoreRowSummary[] {
-  const inputsById = new Map<string, RollupNodeInput>();
-  const nodesById = new Map<string, AnyTreeNode>();
   const childrenByParent = new Map<string, AnyTreeNode[]>();
 
   for (const entity of store.find({})) {
@@ -201,109 +197,41 @@ function collectStoreTreeRows(
     ) {
       continue;
     }
-    nodesById.set(entity.id, entity);
+    if (entity.archivedAt || (hidePrivate && entity.isPrivate)) continue;
     let bucket = childrenByParent.get(entity.parentId);
     if (!bucket) {
       bucket = [];
       childrenByParent.set(entity.parentId, bucket);
     }
     bucket.push(entity);
-
-    if (entity instanceof Folder) {
-      inputsById.set(entity.id, {
-        id: entity.id,
-        nodeKind: "folder",
-        status: entity.done ? "done" : "",
-        frozen: entity.frozen,
-        frozenUntil: entity.frozenUntil,
-        frozenSince: entity.frozenSince,
-        period: null,
-        periodDays: null,
-        nextDue: null,
-        lastDone: null,
-        archivedAt: entity.archivedAt,
-        hasAssignee: false,
-        metadata: entity.metadata,
-      });
-    } else if (entity instanceof TaskItem) {
-      const hasAssignee =
-        Boolean(entity.humanAssignee) || store.agentsOf(entity.id).length > 0;
-      inputsById.set(entity.id, {
-        id: entity.id,
-        nodeKind: "issue",
-        status: entity.status,
-        frozen: entity.frozen,
-        frozenUntil: entity.frozenUntil,
-        frozenSince: entity.frozenSince,
-        period: entity.period,
-        periodDays: entity.periodDays,
-        nextDue: entity.nextDue,
-        lastDone: entity.lastDone,
-        archivedAt: entity.archivedAt,
-        hasAssignee,
-        metadata: entity.metadata,
-      });
-    } else {
-      const strMeta: Record<string, string> = {};
-      for (const [k, v] of Object.entries(entity.metadata)) {
-        if (v !== undefined && v !== null) strMeta[k] = String(v);
-      }
-      inputsById.set(entity.id, {
-        id: entity.id,
-        nodeKind: "note",
-        status: "",
-        frozen: false,
-        frozenUntil: null,
-        frozenSince: null,
-        period: null,
-        periodDays: null,
-        nextDue: null,
-        lastDone: null,
-        archivedAt: entity.archivedAt,
-        hasAssignee: false,
-        metadata: strMeta,
-      });
-    }
   }
 
-  const rollupChildren = new Map<string, RollupNodeInput[]>();
-  for (const [k, list] of childrenByParent.entries()) {
-    const sorted = TreeNode.sortByRank(list).filter((node) => !node.archivedAt);
-    const visible = hidePrivate ? sorted.filter((node) => !node.isPrivate) : sorted;
-    childrenByParent.set(k, visible);
-    rollupChildren.set(
-      k,
-      visible
-        .map((n) => inputsById.get(n.id))
-        .filter((x): x is RollupNodeInput => Boolean(x))
-    );
-  }
-
-  const derivedMap = computeDerivedNodeStates(inputsById, rollupChildren);
   const rows: StoreRowSummary[] = [];
   const visited = new Set<string>();
 
-  const walk = (parentId: string, ancFrozen: boolean, ancPrivate: boolean) => {
-    for (const node of childrenByParent.get(parentId) || []) {
+  const walk = (parentId: string, ancestorTimedFreeze: boolean) => {
+    for (const node of TreeNode.sortByRank(childrenByParent.get(parentId) || [])) {
       if (visited.has(node.id)) continue;
       visited.add(node.id);
-      const effPrivate = ancPrivate || node.isPrivate;
-      if (hidePrivate && effPrivate) continue;
-      const input = inputsById.get(node.id)!;
-      const derived = derivedMap.get(node.id);
-      const ownClosed = input.status === "done" || input.status === "rejected";
-      const ownFrozen = node instanceof TaskItem && isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
-      const effFrozen = !ownClosed && (ancFrozen || Boolean(derived?.frozen ?? ownFrozen));
-      const effSettled = !ownClosed && !effFrozen && Boolean(derived?.settled);
-      const reviewable =
-        !effSettled && isReviewableNode(input, effFrozen, store.isBlocked(node.id));
+      const hasTimedFreeze =
+        ancestorTimedFreeze ||
+        (!(node instanceof Note) && node.frozen && Boolean(node.frozenUntil));
+      const reviewable = isReviewableNode(
+        {
+          nodeKind: node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note",
+          status: node instanceof TaskItem ? node.status : "",
+          importance: node instanceof TaskItem ? node.importance : 0,
+          metadata: node.metadata,
+        },
+        hasTimedFreeze
+      );
       rows.push({ id: node.id, reviewable });
       if (!collapsedIds.has(node.id)) {
-        walk(node.id, ancFrozen || ownFrozen, effPrivate);
+        walk(node.id, hasTimedFreeze);
       }
     }
   };
-  walk(TREE_ROOT_ID, false, false);
+  walk(TREE_ROOT_ID, false);
   return rows;
 }
 
@@ -680,10 +608,14 @@ class TreeActions {
   }
 
   @action
-  setDueDate(_state: AppViewState, id: string, until: string): void {
+  setDueDate(state: AppViewState, id: string, until: string): void {
     const store = triage.storage.store;
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
+    const prevIdx =
+      state.reviewMode && target.frozen
+        ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
+        : null;
 
     const cleanUntil = until.trim();
     if (cleanUntil) {
@@ -700,6 +632,7 @@ class TreeActions {
       });
     }
     store.updateOne(target);
+    if (prevIdx !== null) advanceReviewAfterMutation(state, prevIdx);
   }
 
   @action
@@ -761,13 +694,18 @@ class TreeActions {
   }
 
   @action
-  setImportance(_state: AppViewState, id: string, value: number): void {
+  setImportance(state: AppViewState, id: string, value: number): void {
     const store = triage.storage.store;
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
     const clamped = clampImportance(value);
+    const prevIdx =
+      state.reviewMode && state.reviewId === id
+        ? state.visibleTreeRows.findIndex((r) => r.item.id === id)
+        : null;
     target.replace({ importance: clamped });
     store.updateOne(target);
+    if (prevIdx !== null) advanceReviewAfterMutation(state, prevIdx);
   }
 
   @action
@@ -793,13 +731,8 @@ class TreeActions {
 
   @action
   setImportanceSelected(state: AppViewState, value: number): void {
-    const clamped = clampImportance(value);
-    const store = triage.storage.store;
     for (const id of getTargetIdsForBulkAction(state, false)) {
-      const target = ensureIssueOrFolderInStore(store, id);
-      if (!target) continue;
-      target.replace({ importance: clamped });
-      store.updateOne(target);
+      this.setImportance(state, id, value);
     }
   }
 
@@ -2025,22 +1958,16 @@ class TreeActions {
     state.reviewMode = on;
     if (on) {
       const store = triage.storage.store;
-      const expand = (parentId: string, ancFrozen: boolean, ancPrivate: boolean) => {
+      const expand = (parentId: string) => {
         for (const node of store.treeChildrenOf(parentId)) {
-          if (node.archivedAt) continue;
-          const effPrivate = ancPrivate || node.isPrivate;
-          if (state.hidePrivate && effPrivate) continue;
-          const ownFrozen =
-            node instanceof TaskItem &&
-            isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
-          const effFrozen = ancFrozen || ownFrozen;
-          if (!effFrozen) {
-            state.collapsedIds.delete(node.id);
-            expand(node.id, effFrozen, effPrivate);
-          }
+          if (node.archivedAt || (state.hidePrivate && node.isPrivate)) continue;
+          if (node instanceof Note && node.url) continue;
+          if (!(node instanceof Note) && node.frozen && node.frozenUntil) continue;
+          state.collapsedIds.delete(node.id);
+          expand(node.id);
         }
       };
-      expand(TREE_ROOT_ID, false, false);
+      expand(TREE_ROOT_ID);
 
       const rows = collectStoreTreeRows(store, state.hidePrivate, state.collapsedIds);
       const selRow = state.selectedId ? rows.find((r) => r.id === state.selectedId) : null;

@@ -25,6 +25,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
   const activeFormula = getPriorityFormula(state.priorityFormula);
   const thresholdActive = state.priorityMinScore > 0;
   const bufferTotal = state.bufferTotalCount;
+  const unratedTotal = state.reviewableItemIds.size;
   const bufferTooltip = (() => {
     if (bufferTotal <= 0) return "";
     const parts: string[] = [];
@@ -70,18 +71,6 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         >
           {thresholdActive ? `${entries.length}/${allEntries.length}` : entries.length}
         </span>
-        {bufferTotal > 0 && (
-          <button
-            type="button"
-            className="priority-buffer-dirty-btn"
-            title={bufferTooltip}
-            aria-label={bufferTooltip}
-            onClick={() => treeActions.toggleBufferCollapsed(state, false)}
-          >
-            <span className="priority-buffer-dirty-dot" aria-hidden="true" />
-            <span>Buffer {bufferTotal}</span>
-          </button>
-        )}
         <div className="spacer" />
         {skipCountTotal > 0 && (
           <button
@@ -234,6 +223,26 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         </div>
       )}
 
+      <div className="priority-list-badges">
+        {bufferTotal > 0 && (
+          <button
+            type="button"
+            className="priority-list-badge priority-buffer-dirty-btn"
+            title={bufferTooltip}
+            aria-label={bufferTooltip}
+            onClick={() => treeActions.toggleBufferCollapsed(state, false)}
+          >
+            <span className="priority-buffer-dirty-dot" aria-hidden="true" />
+            <span>Buffer {bufferTotal}</span>
+          </button>
+        )}
+        <span
+          className="priority-list-badge priority-unrated-badge"
+          title="Tree items without an importance rating that are eligible for Review"
+        >
+          Unrated {unratedTotal}
+        </span>
+      </div>
       <div className="buffer-list priority-list">
         {entries.length === 0 ? (
           <div className="priority-empty">

@@ -404,6 +404,14 @@ async function run() {
   };
 
   const step = (name) => console.log(`CHECK ${name}`);
+  const apiJson = async (path, init = {}) => {
+    const r = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(init.headers || {}) },
+    });
+    if (!r.ok) throw new Error(`${path} failed: HTTP ${r.status} ${await r.text()}`);
+    return r.json();
+  };
 
   try {
     // 0. Start fake T3 server, real TriageTree server, and headless Chromium
@@ -1176,11 +1184,13 @@ async function run() {
     await page.click('.tree-header button[title="Toggle Priority queue"]');
     await waitFor(() => page.evaluate(`!document.querySelector('.priority-pane')?.classList.contains('collapsed')`), "Priority pane opened");
 
-    // Buffer still has th-smoke-2 + bufNote -> Buffer dirty badge must appear!
+    // Both counts sit directly above the cards while Buffer still has entries.
     assert.equal(
-      await page.evaluate(`Boolean(document.querySelector('.priority-buffer-dirty-btn'))`),
+      await page.evaluate(`Boolean(document.querySelector('.priority-list-badges .priority-buffer-dirty-btn')) &&
+        Boolean(document.querySelector('.priority-list-badges .priority-unrated-badge')) &&
+        document.querySelector('.priority-list-badges').nextElementSibling.matches('.priority-list')`),
       true,
-      "Priority header shows Buffer dirty badge when Buffer is non-empty"
+      "Buffer and Unrated badges sit above the Priority list"
     );
     // taskB is Hot -> must rank #1 in Priority queue; taskC is blocked -> excluded!
     const prioTitles = await page.evaluate(
@@ -1358,10 +1368,36 @@ async function run() {
     await waitFor(() => page.evaluate(`document.querySelectorAll('.tandem-card').length === 0`), "declined standalone suggestion");
     step("8. MCP suggestions, LinkOverlay SVG connectors, inline edit, accept & decline");
 
-    // 9. Review Mode, Archive Settled Modal & Archive Section Restore
+    // 9. Queue an unrated ready item and an indefinite freeze, with ineligible items between them.
+    const unratedBadge = () => page.evaluate(`document.querySelector('.priority-unrated-badge').textContent.trim()`);
+    const unratedBefore = Number((await unratedBadge()).split(" ")[1]);
+    const addReviewItem = (title, fields) => apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({ title, parent_id: projectId, ...fields }),
+    });
+    const startDate = "2099-01-01";
+    const unratedReady = await addReviewItem("Unrated ready", { status: "ready", frozen_until: startDate });
+    await addReviewItem("Rated indefinite freeze", { frozen: true, importance: 3 });
+    await addReviewItem("Unrated timed freeze", { frozen: true, frozen_until: startDate });
+    const unratedFrozen = await addReviewItem("Unrated indefinite freeze", { frozen: true });
+    await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore + 2}`, "only eligible items increased the Unrated badge");
+
+    // A collapsed branch still contributes to the count and opens when Review starts.
+    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-main`);
+    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
+    assert.equal(await unratedBadge(), `Unrated ${unratedBefore + 2}`);
     await page.click('.tree-header button[title="Toggle Review Mode (r)"]');
-    await waitFor(() => page.evaluate(`document.querySelector('#treePane')?.classList.contains('review-mode')`), "Review mode entered");
+    const currentReviewId = () => page.evaluate(`document.querySelector('#treePane .review-current')?.dataset.id`);
+    await waitFor(async () => await currentReviewId() === unratedReady.id, "Review selected the unrated ready item");
     await page.press(" ");
+    await waitFor(async () => await currentReviewId() === unratedFrozen.id, "Review skips rated and timed freezes");
+    await page.press("ArrowUp");
+    await waitFor(async () => await currentReviewId() === unratedReady.id, "Review returned to the unrated ready item");
+    await page.press("5");
+    await waitFor(async () => await currentReviewId() === unratedFrozen.id, "rating advances to the next unrated item");
+    assert.equal(await unratedBadge(), `Unrated ${unratedBefore + 1}`);
+    await page.press("5");
+    await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore}`, "rating an indefinite freeze clears it from the Unrated count");
     await page.press("Escape");
     await waitFor(() => page.evaluate(`!document.querySelector('#treePane')?.classList.contains('review-mode')`), "Review mode exited");
 
@@ -1496,14 +1532,6 @@ async function run() {
     step("12. Full server restart + browser reload SQLite & settings.json persistence");
 
     // 12b. Project Worktree Lock, Next-Action Queue UI, Popover & Arced SVG Overlay
-    const apiJson = async (path, init = {}) => {
-      const r = await fetch(`${baseUrl}${path}`, {
-        ...init,
-        headers: { "Content-Type": "application/json", ...(init.headers || {}) },
-      });
-      if (!r.ok) throw new Error(`${path} failed: HTTP ${r.status} ${await r.text()}`);
-      return r.json();
-    };
     const wtProj = await apiJson("/api/folders", {
       method: "POST",
       body: JSON.stringify({ title: "WT Lock Project", is_project: true }),

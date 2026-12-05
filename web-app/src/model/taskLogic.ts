@@ -833,26 +833,19 @@ export function computePeriodPhase(
 }
 
 export function isReviewableNode(
-  node: RollupNodeInput,
-  effFrozen: boolean,
-  isBlocked: boolean = false
+  node: {
+    nodeKind: ItemKind;
+    status: IssueStatus;
+    importance: number;
+    metadata: Record<string, unknown>;
+  },
+  hasTimedFreeze: boolean
 ): boolean {
-  if (node.nodeKind === "folder") return false;
-  if (node.nodeKind === "note") {
-    if (node.metadata?.["skip-review"] === "true") return false;
-    return !effFrozen;
-  }
-  if (isClosedStatus(node.status)) return false;
-  if (
-    node.status === "ready" ||
-    node.status === "in-progress" ||
-    node.status === "review-needed" ||
-    node.status === "testing-needed"
-  ) {
-    return false;
-  }
-  if (node.metadata?.["skip-review"] === "true") return false;
-  if (isBlocked) return false;
-  if (effFrozen) return false;
-  return true;
+  return (
+    node.nodeKind !== "folder" &&
+    !isClosedStatus(node.status) &&
+    clampImportance(node.importance) === 0 &&
+    String(node.metadata["skip-review"]) !== "true" &&
+    !hasTimedFreeze
+  );
 }
