@@ -15,11 +15,7 @@ import {
   areFolderBackgroundsEqual,
   type FolderBackground,
 } from "../model/Folder";
-import {
-  buildRowBgImageStyle,
-  buildRowBgScrimStyle,
-  resolveEffectiveTone,
-} from "../model/folderBackground";
+import { buildRowBgImageStyle } from "../model/folderBackground";
 import { extractDroppedResourceUris, parseFileUri, splitNoteTitleAndBody } from "../model/Note";
 import {
   measureTreeRowAspect,
@@ -1609,8 +1605,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               </div>
               {activeDraft.background ? (
                 <div
-                  className={`detail-bg-thumb row is-folder is-project has-bg bg-tone-${resolveEffectiveTone(activeDraft.background)}`}
-                  title="Click to adjust crop, dimming, or tone"
+                  className="detail-bg-thumb row is-folder is-project has-bg"
+                  title="Click to adjust crop or opacity"
                   onClick={() => {
                     const key = ++bgUploadSeqRef.current;
                     setBgModal({
@@ -1627,10 +1623,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                         activeDraft.background,
                         triage.blobs.getUrl(activeDraft.background.blob)
                       )}
-                    />
-                    <div
-                      className="row-bg-scrim"
-                      style={buildRowBgScrimStyle(activeDraft.background)}
                     />
                   </div>
                   <div className="row-main" style={{ paddingLeft: 10, cursor: "pointer" }}>

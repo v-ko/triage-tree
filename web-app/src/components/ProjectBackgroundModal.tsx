@@ -1,14 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { FolderBackground, FolderBackgroundTone } from "../model/Folder";
+import type { FolderBackground } from "../model/Folder";
 import {
   buildRowBgImageStyle,
-  buildRowBgScrimStyle,
   computeCropRect,
   cropOriginToPosition,
   DEFAULT_ROW_BANNER_ASPECT,
-  resolveEffectiveDim,
-  resolveEffectiveTone,
+  resolveEffectiveOpacity,
 } from "../model/folderBackground";
 import { sampleBandToneAndDim } from "../services/backgroundImagePrep";
 
@@ -200,11 +198,9 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
     applyFraming(nextX, nextY, bg.zoom);
   };
 
-  const effTone = resolveEffectiveTone(bg);
-  const effDim = resolveEffectiveDim(bg);
-  const dimPercent = Math.round(effDim * 100);
-  const isAutoDim = bg.dim === null;
-  const autoToneLabel = bg.auto_tone === "light" ? "Light" : "Dark";
+  const effOpacity = resolveEffectiveOpacity(bg);
+  const opacityPercent = Math.round(effOpacity * 100);
+  const isAutoOpacity = bg.dim === null;
 
   return createPortal(
     <div
@@ -277,15 +273,14 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
           <div>
             <span className="detail-label">Row Preview</span>
             <div className="bg-live-row-preview-wrap">
-              <div className={`row depth-0 is-folder is-project has-bg bg-tone-${effTone}`}>
+              <div className="row depth-0 is-folder is-project has-bg">
                 <div className="row-bg-layer" aria-hidden="true">
                   <div
                     className="row-bg-image"
                     style={buildRowBgImageStyle(bg, imageUrl)}
                   />
-                  <div className="row-bg-scrim" style={buildRowBgScrimStyle(bg)} />
                 </div>
-                <div className="row-select-col" style={{ color: effTone === "dark" ? "rgba(248,250,252,0.55)" : "#94a3b8" }}>
+                <div className="row-select-col" style={{ color: "var(--text-faded)" }}>
                   1
                 </div>
                 <div className="row-main" style={{ paddingLeft: 12, cursor: "default" }}>
@@ -313,7 +308,7 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
             </div>
           </div>
 
-          {/* Framing, Dimming & Tone controls */}
+          {/* Framing & Opacity controls */}
           <div className="bg-framing-controls">
             <div className="bg-control-row">
               <span className="bg-control-label">Zoom</span>
@@ -338,53 +333,32 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
             </div>
 
             <div className="bg-control-row">
-              <span className="bg-control-label">Dimming</span>
+              <span className="bg-control-label">Opacity</span>
               <input
                 type="range"
                 className="detail-importance-slider"
-                min={0}
-                max={85}
+                min={10}
+                max={100}
                 step={1}
-                value={dimPercent}
+                value={opacityPercent}
                 onChange={(e) => {
-                  const val = Math.round(Number(e.target.value)) / 100;
-                  setBg((cur) => ({ ...cur, dim: val }));
+                  const nextOpacity = Math.round(Number(e.target.value)) / 100;
+                  const nextDim = Math.round((1 - nextOpacity) * 100) / 100;
+                  setBg((cur) => ({ ...cur, dim: nextDim }));
                 }}
               />
               <span className="bg-control-val">
-                {isAutoDim ? `Auto (${dimPercent}%)` : `${dimPercent}%`}
+                {isAutoOpacity ? `Auto (${opacityPercent}%)` : `${opacityPercent}%`}
               </span>
               <button
                 type="button"
-                className={`detail-chip ${isAutoDim ? "active-blue" : ""}`}
-                disabled={isAutoDim}
-                title="Use automatic dimming computed from the cropped strip"
+                className={`detail-chip ${isAutoOpacity ? "active-blue" : ""}`}
+                disabled={isAutoOpacity}
+                title="Use automatic transparency computed from the cropped strip"
                 onClick={() => setBg((cur) => ({ ...cur, dim: null }))}
               >
                 Auto
               </button>
-            </div>
-
-            <div className="bg-control-row">
-              <span className="bg-control-label">Scrim & Text</span>
-              <div className="ctx-chips">
-                {(
-                  [
-                    ["auto", `Auto (${autoToneLabel})`],
-                    ["dark", "Dark scrim · Light text"],
-                    ["light", "Light scrim · Dark text"],
-                  ] as [FolderBackgroundTone, string][]
-                ).map(([toneVal, label]) => (
-                  <button
-                    key={toneVal}
-                    type="button"
-                    className={`ctx-chip ${bg.tone === toneVal ? "chosen" : ""}`}
-                    onClick={() => setBg((cur) => ({ ...cur, tone: toneVal }))}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
             </div>
           </div>
         </div>

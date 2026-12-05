@@ -5,11 +5,7 @@ import { DropPosition, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
 import { extractDroppedResourceUris } from "../model/Note";
-import {
-  buildRowBgImageStyle,
-  buildRowBgScrimStyle,
-  resolveEffectiveTone,
-} from "../model/folderBackground";
+import { buildRowBgImageStyle } from "../model/folderBackground";
 import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
@@ -172,7 +168,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const assigneeIsHuman = item.isAssigneeSelf;
     const isProjectFolder = item.nodeKind === "folder" && item.isProject;
     const projectBg = isProjectFolder ? item.background : null;
-    const projectBgTone = projectBg ? resolveEffectiveTone(projectBg) : null;
     const isPeriodicFolder = item.nodeKind === "folder" && item.isPeriodicSelf;
     const inPeriodicTemplate = row.inPeriodicTemplate;
     const projectWorktrees = isProjectFolder ? state.getWorktreeSlotsForProject(item.id) : [];
@@ -305,7 +300,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           isFolder ? "is-folder" : "",
           isProjectFolder ? "is-project" : "",
           projectBg ? "has-bg" : "",
-          projectBgTone ? `bg-tone-${projectBgTone}` : "",
           isPeriodicFolder ? "is-periodic-host" : "",
           inPeriodicTemplate ? "in-periodic-template" : "",
           isNote ? "is-tree-note" : "",
@@ -493,7 +487,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               className="row-bg-image"
               style={buildRowBgImageStyle(projectBg, triage.blobs.getUrl(projectBg.blob))}
             />
-            <div className="row-bg-scrim" style={buildRowBgScrimStyle(projectBg)} />
           </div>
         )}
 

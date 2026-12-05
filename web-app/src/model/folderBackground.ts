@@ -114,18 +114,14 @@ export function computeAutoToneAndDim(
   const variance = Math.max(0, lSqSum / wSum - mean * mean);
   const stdDev = Math.sqrt(variance);
 
-  const auto_tone: "light" | "dark" = mean < 0.52 ? "dark" : "light";
-  const midGrayProximity = 1 - Math.min(1, Math.abs(mean - 0.5) / 0.45);
+  // Images are blended into the theme background via transparency (opacity = 1 - dim).
+  // Darker and higher-contrast strips need more transparency so theme UI stays crisp.
+  const darkness = 1 - mean;
   const busyness = Math.min(1, stdDev / 0.28);
-  const rawDim = 0.16 + 0.24 * midGrayProximity + 0.16 * busyness;
-  const auto_dim = Math.round(Math.max(0.14, Math.min(0.58, rawDim)) * 100) / 100;
+  const rawDim = 0.22 + 0.44 * darkness + 0.14 * busyness;
+  const auto_dim = Math.round(Math.max(0.2, Math.min(0.78, rawDim)) * 100) / 100;
 
-  return { auto_tone, auto_dim };
-}
-
-export function resolveEffectiveTone(bg: FolderBackground): "light" | "dark" {
-  if (bg.tone === "light" || bg.tone === "dark") return bg.tone;
-  return bg.auto_tone === "light" ? "light" : "dark";
+  return { auto_tone: "light", auto_dim };
 }
 
 export function resolveEffectiveDim(bg: FolderBackground): number {
@@ -135,7 +131,11 @@ export function resolveEffectiveDim(bg: FolderBackground): number {
   if (typeof bg.auto_dim === "number" && Number.isFinite(bg.auto_dim)) {
     return Math.max(0, Math.min(1, bg.auto_dim));
   }
-  return 0.34;
+  return 0.5;
+}
+
+export function resolveEffectiveOpacity(bg: FolderBackground): number {
+  return Math.round(Math.max(0, Math.min(1, 1 - resolveEffectiveDim(bg))) * 1000) / 1000;
 }
 
 export function buildRowBgImageStyle(
@@ -144,6 +144,7 @@ export function buildRowBgImageStyle(
 ): {
   backgroundImage: string;
   backgroundPosition: string;
+  opacity: number;
   transform?: string;
   transformOrigin: string;
 } {
@@ -151,16 +152,8 @@ export function buildRowBgImageStyle(
   return {
     backgroundImage: `url("${escaped}")`,
     backgroundPosition: `${bg.pos_x}% ${bg.pos_y}%`,
+    opacity: resolveEffectiveOpacity(bg),
     ...(bg.zoom > 1 ? { transform: `scale(${bg.zoom})` } : {}),
     transformOrigin: `${bg.pos_x}% ${bg.pos_y}%`,
-  };
-}
-
-export function buildRowBgScrimStyle(bg: FolderBackground): { backgroundColor: string } {
-  const tone = resolveEffectiveTone(bg);
-  const dim = resolveEffectiveDim(bg);
-  return {
-    backgroundColor:
-      tone === "dark" ? `rgba(12, 16, 24, ${dim})` : `rgba(255, 255, 255, ${dim})`,
   };
 }

@@ -1932,17 +1932,20 @@ async function run() {
       () =>
         page.evaluate(
           `(() => {
-            const row = document.querySelector('#treePane .row[data-id="${wtProj.id}"].has-bg.bg-tone-dark');
+            const row = document.querySelector('#treePane .row[data-id="${wtProj.id}"].has-bg');
             const bgImg = row?.querySelector('.row-bg-image');
+            const opacity = bgImg ? Number.parseFloat(bgImg.style.opacity || '1') : 1;
             return Boolean(
               row &&
               row.getBoundingClientRect().height >= 44 &&
               bgImg &&
-              bgImg.style.backgroundImage.includes('/api/blobs/')
+              bgImg.style.backgroundImage.includes('/api/blobs/') &&
+              opacity > 0.1 &&
+              opacity < 0.9
             );
           })()`
         ),
-      "Project row renders full-bleed background banner at >=44px with dark tone"
+      "Project row renders full-bleed transparent background banner at >=44px"
     );
 
     // Reload page and confirm background persists from SivKit/SQLite + BlobStore

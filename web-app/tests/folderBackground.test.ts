@@ -42,7 +42,7 @@ test("crop rectangle stays within image bounds and round-trips pan origin", () =
   assert.equal(back.pos_y, 100);
 });
 
-test("auto tone and dimming adapt to dark, light, and high-contrast strips", () => {
+test("auto transparency gives darker and busier strips stronger fade toward theme background", () => {
   const calmDark = computeAutoToneAndDim(
     fillRgba(20, 8, () => [20, 24, 34]),
     20,
@@ -58,10 +58,14 @@ test("auto tone and dimming adapt to dark, light, and high-contrast strips", () 
     20,
     8
   );
+  const calmMid = computeAutoToneAndDim(
+    fillRgba(20, 8, () => [128, 128, 128]),
+    20,
+    8
+  );
 
-  assert.equal(calmDark.auto_tone, "dark");
-  assert.equal(calmLight.auto_tone, "light");
-  // Busy mid-tone strip requires stronger automatic dimming than calm dark/light strips
-  assert.ok(busyMid.auto_dim > calmDark.auto_dim + 0.15);
-  assert.ok(busyMid.auto_dim > calmLight.auto_dim + 0.15);
+  // Dark strips need more transparency (higher auto_dim -> lower opacity) than light strips
+  assert.ok(calmDark.auto_dim > calmLight.auto_dim + 0.25);
+  // Busy high-contrast mid-tone strips need more transparency than uniform mid-tone strips
+  assert.ok(busyMid.auto_dim > calmMid.auto_dim + 0.08);
 });
