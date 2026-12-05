@@ -356,13 +356,12 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               const {
                 item,
                 chain,
+                fromPeriodicHost,
                 hot,
                 reviewNeeded,
                 testingNeeded,
                 inProgress,
                 ready,
-                periodicDue,
-                periodicUpcoming,
                 dueNow,
                 dueUpcoming,
                 dependantCount,
@@ -391,9 +390,9 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               const startArgClass =
                 priority.daysToStart === null
                   ? "empty"
-                  : periodicDue || dueNow
+                  : dueNow
                     ? "ripened"
-                    : periodicUpcoming || item.isPeriodicSelf
+                    : fromPeriodicHost
                       ? "periodic"
                       : "due";
               const impArgClass =
@@ -463,35 +462,19 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                       </div>
                     )}
 
-                    {(hot || reviewNeeded || testingNeeded || inProgress || ready || periodicDue || periodicUpcoming || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
+                    {(hot || reviewNeeded || testingNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
                       <div className="priority-card-meta">
                         {hot && <span className="priority-badge hot">🔥 Hot</span>}
                         {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
                         {!reviewNeeded && testingNeeded && <span className="priority-badge status-testing-needed">Testing needed</span>}
                         {!reviewNeeded && !testingNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
                         {!reviewNeeded && !testingNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
-                        {periodicDue && (
-                          <span
-                            className="priority-badge due"
-                            title={item.nextDue ? `Periodic start ${item.nextDue}` : "Periodic start now"}
-                          >
-                            Start{item.nextDue ? ` ${item.nextDue}` : " now"}
-                          </span>
-                        )}
-                        {periodicUpcoming && (
-                          <span
-                            className="priority-badge upcoming"
-                            title={`Periodic cycle starts ${item.effectiveNextDue}`}
-                          >
-                            Starts {item.effectiveNextDue}
-                          </span>
-                        )}
                         {dueNow && (
                           <span
-                            className="priority-badge ripened"
+                            className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
                             title={`Start date ${item.frozenUntil}`}
                           >
-                            Start {item.frozenUntil}
+                            {fromPeriodicHost ? "↻ " : ""}Start {item.frozenUntil}
                           </span>
                         )}
                         {dueUpcoming && (
@@ -499,7 +482,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                             className="priority-badge upcoming"
                             title={`Start date ${item.frozenUntil}`}
                           >
-                            Starts {item.frozenUntil}
+                            {fromPeriodicHost ? "↻ " : ""}Starts {item.frozenUntil}
                           </span>
                         )}
                         {dependantCount > 0 && (

@@ -26,6 +26,10 @@ from triage_tree_server.model import (
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
 )
+from triage_tree_server.model.periodic import (
+    normalize_period_spec,
+    upcoming_periodic_due_date,
+)
 from triage_tree_server.t3_uri import parse_t3_thread_uri
 
 log = logging.getLogger(__name__)
@@ -592,6 +596,80 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             "Migrated %d T3 Notes -> T3Thread and %d Notes -> Note(TreeNode) in %s",
             migrated_t3_notes,
             migrated_plain_notes,
+            db_path,
+        )
+
+    # 6. Migrate periodic TaskItems -> Periodic Folders and strip retired periodic fields from TaskItems
+    migrated_periodic_hosts = 0
+    stripped_task_periodic = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'TaskItem'"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(old, dict):
+            continue
+        raw_period = normalize_period_spec(old.get("period"))
+        if raw_period:
+            raw_days = str(old.get("period_days") or "").strip() or None
+            raw_next_due = str(old.get("next_due") or "").strip() or None
+            raw_last_done = str(old.get("last_done") or "").strip() or None
+            if old.get("status") == "done":
+                raw_next_due = upcoming_periodic_due_date(
+                    raw_period, raw_next_due, raw_last_done or raw_next_due, raw_days
+                )
+            folder_dict = {
+                "id": old.get("id", ent_id),
+                "parent_id": str(old.get("parent_id") or TREE_ROOT_ID),
+                "rank": float(old.get("rank", 1.0)),
+                "created_at": str(old.get("created_at") or now_iso),
+                "title": str(old.get("title") or ""),
+                "description": str(old.get("description") or ""),
+                "is_project": False,
+                "is_periodic": True,
+                "period": raw_period,
+                "period_days": raw_days,
+                "next_due": raw_next_due,
+                "done": False,
+                "importance": max(
+                    0.0, min(10.0, round(_parse_float(old.get("importance", 0.0), 0.0), 1))
+                ),
+                "frozen": bool(old.get("frozen", False)),
+                "frozen_until": old.get("frozen_until"),
+                "frozen_since": old.get("frozen_since"),
+                "depends_on": _parse_depends_on(old.get("depends_on")),
+                "t3_project_id": None,
+                "private": bool(old.get("private", False)),
+                "archived_at": old.get("archived_at"),
+                "metadata": dict(old.get("metadata") or {})
+                if isinstance(old.get("metadata"), dict)
+                else {},
+                "type_name": "Folder",
+            }
+            conn.execute(
+                "UPDATE entities SET type_name = 'Folder', data_json = ? WHERE id = ?",
+                (json.dumps(folder_dict, ensure_ascii=False), ent_id),
+            )
+            migrated_periodic_hosts += 1
+            continue
+        removed = False
+        for retired_key in ("period", "period_days", "next_due", "last_done", "period_history"):
+            if retired_key in old:
+                old.pop(retired_key, None)
+                removed = True
+        if removed:
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            stripped_task_periodic += 1
+    if migrated_periodic_hosts or stripped_task_periodic:
+        log.info(
+            "Migrated %d periodic TaskItems -> Periodic Folders and cleaned %d TaskItems in %s",
+            migrated_periodic_hosts,
+            stripped_task_periodic,
             db_path,
         )
 

@@ -11,9 +11,11 @@ import {
 function nodeToRefInput(state: AppViewState, node: TreeNodeViewState): ItemRefInput {
   const kind: ItemRefKind =
     node.nodeKind === "folder"
-      ? node.isProject
-        ? "project"
-        : "folder"
+      ? node.isPeriodicSelf
+        ? "periodic"
+        : node.isProject
+          ? "project"
+          : "folder"
       : node.nodeKind === "note"
         ? "note"
         : "issue";

@@ -54,16 +54,16 @@ TOOLS: list[dict[str, Any]] = [
                             "note": {"type": "string", "description": "Optional short rationale for the suggestion."},
                             "tree_items": {
                                 "type": "array",
-                                "description": "Shorthand tree nodes to create: [{type_name?: 'Folder'|'TaskItem'|'Note', title, parent_id?, description?, status?, done?, importance?, frozen?, depends_on?, metadata?, id?, children?}].",
+                                "description": "Shorthand tree nodes to create: [{type_name?: 'Folder'|'Project'|'Periodic'|'TaskItem'|'Note', title, parent_id?, description?, status?, done?, importance?, frozen?, period?, period_days?, next_due?, depends_on?, metadata?, id?, children?}].",
                                 "items": {"type": "object"},
                             },
                             "tree_ops": {
                                 "type": "array",
                                 "description": (
                                     "Atomic tree/buffer ops on Folders, TaskItems, Notes, and Agents: "
-                                    "[{op: 'create', type_name?: 'Folder'|'TaskItem'|'Note', title, parent_id?, description?, status?, done?, importance?, frozen?, depends_on?, metadata?, id?, children?}, "
+                                    "[{op: 'create', type_name?: 'Folder'|'Project'|'Periodic'|'TaskItem'|'Note', title, parent_id?, description?, status?, done?, importance?, frozen?, period?, period_days?, next_due?, depends_on?, metadata?, id?, children?}, "
                                     "{op: 'add_note'|'attach_note', text?, url?, parent_id?, metadata?, style?, id?}, "
-                                    "{op: 'promote', id, target_type?: 'TaskItem'|'Folder', parent_id?, title?, description?, metadata?, new_id?}, "
+                                    "{op: 'promote', id, target_type?: 'TaskItem'|'Folder'|'Project'|'Periodic', parent_id?, title?, description?, metadata?, new_id?}, "
                                     "{op: 'move', id, parent_id, title?, text?, description?, url?, metadata?, merge_metadata?}, "
                                     "{op: 'update', id, parent_id?, title?, text?, description?, status?, done?, importance?, frozen?, depends_on?, url?, metadata?, merge_metadata?, style?}, "
                                     "{op: 'delete', id}]."

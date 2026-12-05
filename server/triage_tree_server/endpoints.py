@@ -85,6 +85,10 @@ class CreateFolderRequest(BaseModel):
     description: str = ""
     parent_id: str | None = None
     is_project: bool = False
+    is_periodic: bool = False
+    period: str | None = None
+    period_days: str | None = None
+    next_due: str | None = None
     done: bool = False
     importance: float = 0.0
     frozen: bool = False
@@ -106,7 +110,6 @@ class CreateItemRequest(BaseModel):
     tomatoes: int = 0
     frozen: bool = False
     frozen_until: str | None = None
-    period: str | None = None
     depends_on: list[str] = Field(default_factory=list)
     human_assignee: str | None = None
     last_assignee_name: str | None = None
@@ -337,6 +340,10 @@ def build_router(
                 parent_id=parent_id,
                 description=req.description,
                 is_project=req.is_project,
+                is_periodic=req.is_periodic,
+                period=req.period,
+                period_days=req.period_days,
+                next_due=req.next_due,
                 done=req.done,
                 importance=req.importance,
                 frozen=req.frozen,
@@ -419,7 +426,6 @@ def build_router(
                 tomatoes=req.tomatoes,
                 frozen=req.frozen,
                 frozen_until=req.frozen_until,
-                period=req.period,
                 depends_on=req.depends_on,
                 human_assignee=req.human_assignee,
                 last_assignee_name=req.last_assignee_name,

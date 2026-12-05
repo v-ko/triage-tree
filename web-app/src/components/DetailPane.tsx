@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AgentViewState, AppViewState, TreeNodeViewState } from "../AppViewState";
-import { type DetailDraft, treeActions } from "../actions/tree";
+import { type DetailDraft, type EditableItemKind, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
-  isPeriodicDueTask,
+  nextPeriodicDueDate,
+  todayIso,
   type IssueStatus,
-  type ItemKind,
 } from "../model/TaskItem";
 import { extractDroppedResourceUris, parseFileUri, splitNoteTitleAndBody } from "../model/Note";
 import { AgentChatPill } from "./AgentChatPill";
@@ -21,7 +21,8 @@ import { PeriodicControl } from "./PeriodicControl";
 
 function draftFromItem(item: TreeNodeViewState): DetailDraft {
   const isFolder = item.nodeKind === "folder";
-  const isProject = isFolder && item.isProject;
+  const isPeriodic = isFolder && item.isPeriodicSelf;
+  const isProject = isFolder && item.isProject && !isPeriodic;
   const isNote = item.nodeKind === "note";
   const noteUrl = isNote ? item.url : "";
   const title = isNote && noteUrl ? splitNoteTitleAndBody(item.text).title : item.title;
@@ -29,7 +30,7 @@ function draftFromItem(item: TreeNodeViewState): DetailDraft {
     title,
     description: item.description,
     url: noteUrl,
-    kind: isProject ? "project" : item.nodeKind,
+    kind: isPeriodic ? "periodic" : isProject ? "project" : item.nodeKind,
     status: item.status,
     done: item.isDone,
     importance: item.importance,
@@ -271,11 +272,16 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     });
   };
 
-  const draftIsFolder = activeDraft.kind === "folder" || activeDraft.kind === "project";
+  const draftIsPeriodic = activeDraft.kind === "periodic";
   const draftIsProject = activeDraft.kind === "project";
+  const draftIsFolder = activeDraft.kind === "folder" || draftIsProject || draftIsPeriodic;
   const draftIsNote = activeDraft.kind === "note";
   const isStoredFolder = item.nodeKind === "folder";
   const isStoredIssue = item.nodeKind === "issue";
+  const inPeriodicTemplate = state.isInsidePeriodicTemplate(item.id);
+  const templateChildCount = draftIsPeriodic
+    ? (state.childrenByParentId.get(item.id) || []).filter((k) => !k.isArchivedSelf).length
+    : 0;
 
   const extraMeta = Object.entries(activeDraft.metadata);
 
@@ -417,12 +423,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     }
   };
 
-  const draftPeriodicDue = isPeriodicDueTask({
-    status: activeDraft.status,
-    period: activeDraft.period || null,
-    nextDue: activeDraft.nextDue || null,
-  });
-
   const renderAgentRow = (ag: AgentViewState, showDispatch: boolean) => {
     const isLocalT3 = ag.isLocalT3(state.t3EnvironmentId);
     const webUrl = ag.webUrl(state.t3EnvironmentId);
@@ -514,7 +514,15 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     <aside ref={paneRef} className="detail-pane" aria-label="Item properties">
       <div className="detail-header">
         <span className="detail-header-title">
-          {draftIsProject ? "Project" : draftIsFolder ? "Folder" : draftIsNote ? "Note" : "Issue"}
+          {draftIsPeriodic
+            ? "Periodic"
+            : draftIsProject
+              ? "Project"
+              : draftIsFolder
+                ? "Folder"
+                : draftIsNote
+                  ? "Note"
+                  : "Issue"}
         </span>
         <button
           type="button"
@@ -550,6 +558,11 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       </div>
 
       <div className="detail-body">
+        {inPeriodicTemplate && (
+          <div className="detail-template-banner">
+            Template item — copied into parent when its Periodic host spawns.
+          </div>
+        )}
         <div>
           <label className="detail-label" htmlFor="detailTitle">
             Title
@@ -560,13 +573,15 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             type="text"
             value={activeDraft.title}
             placeholder={
-              draftIsProject
-                ? "Project title…"
-                : draftIsFolder
-                  ? "Folder title…"
-                  : draftIsNote && activeDraft.url
-                    ? "Optional title…"
-                    : "Item title…"
+              draftIsPeriodic
+                ? "Periodic host title…"
+                : draftIsProject
+                  ? "Project title…"
+                  : draftIsFolder
+                    ? "Folder title…"
+                    : draftIsNote && activeDraft.url
+                      ? "Optional title…"
+                      : "Item title…"
             }
             onChange={(e) => {
               const val = e.target.value;
@@ -776,43 +791,28 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </span>
         </div>
 
-        {!draftIsFolder && (
+        {draftIsPeriodic && (
           <PeriodicControl
             period={activeDraft.period}
             periodDays={activeDraft.periodDays}
             nextDue={activeDraft.nextDue}
-            lastDone={item.lastDone}
-            isDue={draftPeriodicDue}
-            isDone={activeDraft.status === "done"}
-            periodHistory={item.periodHistory}
+            templateChildCount={templateChildCount}
+            canSpawn={Boolean(isStoredFolder && item.isPeriodicSelf)}
             onCommit={(period, nextDue, periodDays) =>
               updateDraft((cur) => ({
                 ...cur,
-                kind: period && cur.kind === "note" ? "issue" : cur.kind,
                 period,
-                nextDue: period ? nextDue : "",
-                periodDays: period ? periodDays : "",
-                ...(period
-                  ? {
-                      frozen: false,
-                      frozenUntil: "",
-                      status: cur.status === "rejected" ? "" : cur.status,
-                    }
-                  : {}),
+                nextDue,
+                periodDays,
               }))
             }
-            onToggleDone={() =>
-              updateDraft((cur) => {
-                const nextDone = cur.status !== "done";
-                return {
-                  ...cur,
-                  kind: nextDone && cur.kind === "note" ? "issue" : cur.kind,
-                  status: nextDone ? "done" : "ready",
-                  done: nextDone,
-                  ...(nextDone ? { frozen: false, frozenUntil: "" } : {}),
-                };
-              })
-            }
+            onSpawnNext={() => {
+              if (isDirty) {
+                treeActions.saveDetailDraft(state, item.id, activeDraft);
+                setDraft(null);
+              }
+              treeActions.spawnNextPeriodicOccurrence(state, item.id);
+            }}
           />
         )}
 
@@ -859,23 +859,25 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
-        <DurationControl
-          kind="due"
-          label="Start date"
-          enabled={Boolean(activeDraft.frozenUntil)}
-          until={activeDraft.frozenUntil}
-          allowIndefinite={false}
-          onCommit={(enabled, until) =>
-            updateDraft((cur) => {
-              const nextUntil = enabled ? until.trim() : "";
-              return {
-                ...cur,
-                kind: nextUntil && cur.kind === "note" ? "issue" : cur.kind,
-                frozenUntil: nextUntil,
-              };
-            })
-          }
-        />
+        {!draftIsPeriodic && !inPeriodicTemplate && (
+          <DurationControl
+            kind="due"
+            label="Start date"
+            enabled={Boolean(activeDraft.frozenUntil)}
+            until={activeDraft.frozenUntil}
+            allowIndefinite={false}
+            onCommit={(enabled, until) =>
+              updateDraft((cur) => {
+                const nextUntil = enabled ? until.trim() : "";
+                return {
+                  ...cur,
+                  kind: nextUntil && cur.kind === "note" ? "issue" : cur.kind,
+                  frozenUntil: nextUntil,
+                };
+              })
+            }
+          />
+        )}
 
         {/* Dependencies */}
         <div className="detail-deps-card">
@@ -1244,7 +1246,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 ["issue", "Issue"],
                 ["folder", "Folder"],
                 ["project", "Project"],
-              ] as [ItemKind | "project", string][]
+                ["periodic", "Periodic"],
+              ] as [EditableItemKind, string][]
             ).map(([k, label]) => (
               <button
                 key={k}
@@ -1254,11 +1257,18 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                   updateDraft((cur) => ({
                     ...cur,
                     kind: k,
-                    ...(k === "folder" || k === "project"
-                      ? { done: cur.done || cur.status === "done" }
-                      : k === "issue"
-                        ? { status: cur.status || (cur.done ? "done" : "") }
-                        : {}),
+                    ...(k === "periodic"
+                      ? {
+                          done: false,
+                          frozenUntil: "",
+                          period: cur.period || "1w",
+                          nextDue: cur.nextDue || nextPeriodicDueDate(cur.period || "1w", "", todayIso()),
+                        }
+                      : k === "folder" || k === "project"
+                        ? { done: cur.done || cur.status === "done" }
+                        : k === "issue"
+                          ? { status: cur.status || (cur.done ? "done" : "") }
+                          : {}),
                   }))
                 }
               >

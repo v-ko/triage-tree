@@ -10,11 +10,15 @@ from triage_tree_server.model.tree_node import TreeNode
 
 @entity_type
 class Folder(TreeNode):
-    """A folder / scope node in the tree that groups child nodes, supports done/frozen/importance/deps, and hosts lobby agents."""
+    """A folder / project / periodic host node in the tree that groups child nodes, supports done/frozen/importance/deps, and hosts lobby agents."""
 
     title: str = ""
     description: str = ""
     is_project: bool = False
+    is_periodic: bool = False
+    period: str | None = None
+    period_days: str | None = None
+    next_due: str | None = None
     done: bool = False
     importance: float = 0.0
     frozen: bool = False

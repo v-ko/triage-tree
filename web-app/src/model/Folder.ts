@@ -6,6 +6,10 @@ export interface FolderData extends TreeNodeData {
   title: string;
   description: string;
   is_project: boolean;
+  is_periodic: boolean;
+  period: string | null;
+  period_days: string | null;
+  next_due: string | null;
   done: boolean;
   importance: number;
   frozen: boolean;
@@ -26,6 +30,10 @@ export class Folder extends TreeNode<FolderData> {
     rank: number;
     description?: string;
     isProject?: boolean;
+    isPeriodic?: boolean;
+    period?: string | null;
+    periodDays?: string | null;
+    nextDue?: string | null;
     done?: boolean;
     importance?: number;
     frozen?: boolean;
@@ -39,6 +47,7 @@ export class Folder extends TreeNode<FolderData> {
     metadata?: Record<string, string>;
     id?: string;
   }): Folder {
+    const periodicFlag = Boolean(opts.isPeriodic || opts.period);
     return new Folder({
       id: opts.id ?? createId(),
       parent_id: opts.parentId,
@@ -46,7 +55,11 @@ export class Folder extends TreeNode<FolderData> {
       created_at: opts.createdAt ?? new Date().toISOString(),
       title: opts.title,
       description: opts.description ?? "",
-      is_project: opts.isProject ?? false,
+      is_project: periodicFlag ? false : (opts.isProject ?? false),
+      is_periodic: periodicFlag,
+      period: periodicFlag ? (opts.period ?? "1w") : null,
+      period_days: periodicFlag ? (opts.periodDays ?? null) : null,
+      next_due: periodicFlag ? (opts.nextDue ?? null) : null,
       done: opts.done ?? false,
       importance: opts.importance ?? 0,
       frozen: opts.frozen ?? Boolean(opts.frozenUntil),
@@ -68,6 +81,18 @@ export class Folder extends TreeNode<FolderData> {
   }
   get isProject(): boolean {
     return Boolean(this._data.is_project);
+  }
+  get isPeriodic(): boolean {
+    return Boolean(this._data.is_periodic);
+  }
+  get period(): string | null {
+    return this._data.period ?? null;
+  }
+  get periodDays(): string | null {
+    return this._data.period_days ?? null;
+  }
+  get nextDue(): string | null {
+    return this._data.next_due ?? null;
   }
   get done(): boolean {
     return Boolean(this._data.done);

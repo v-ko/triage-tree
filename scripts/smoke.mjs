@@ -754,31 +754,73 @@ async function run() {
       "start date cleared via PhaseCell left-edge click"
     );
 
-    // Periodic task toggle (a hotkey) -> mark Done -> right-click Reset done state -> clear periodic
+    // Periodic template host (a hotkey) -> template child badge -> Spawn next occurrence into parent -> Undo -> restore
     await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
     await page.press("a");
     await waitFor(
-      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.has-phase.periodic'))`),
-      "taskC toggled periodic via 'a'"
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-periodic-host') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .periodic-host-badge')) &&
+           Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.has-phase.periodic'))`
+        ),
+      "taskC converted to Periodic template host via 'a'"
     );
-    await setStatusViaMenu(taskC, "Done");
-    await waitFor(
-      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-done')`),
-      "periodic taskC marked done"
+    // Add a template child under taskC -> must show explicit Template badge
+    await page.press("n");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane .inline-input'))`), "inline input for template child");
+    await page.type("Check changelog");
+    await page.press("Enter");
+    const tplChildId = await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const row = [...document.querySelectorAll('#treePane .row.in-periodic-template')].find((r) =>
+            r.querySelector('.row-title')?.textContent === 'Check changelog' &&
+            r.querySelector('.periodic-template-badge')?.textContent === 'Template'
+          );
+          return row?.getAttribute('data-id') || null;
+        })()`),
+      "template child rendered with explicit Template badge"
     );
+    // Right-click Periodic host -> Spawn next occurrence -> spawns sibling into parent (not marked Template)
     await page.rightClick(`#treePane .row[data-id="${taskC}"] .row-main`);
-    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.item-ctx-menu'))`), "periodic context menu");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.item-ctx-menu'))`), "periodic host context menu");
     await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('.item-ctx-menu .item-ctx-primary')].find((b) => b.textContent.includes('Reset done state'));
-      if (!btn || btn.disabled) throw new Error('Reset done state missing or disabled');
+      const btn = [...document.querySelectorAll('.item-ctx-menu .item-ctx-primary')].find((b) => b.textContent.includes('Spawn next occurrence'));
+      if (!btn || btn.disabled) throw new Error('Spawn next occurrence missing or disabled');
       btn.click();
     })()`);
     await waitFor(
-      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-done')`),
-      "periodic taskC done state reset"
+      () =>
+        page.evaluate(`(() => {
+          const spawned = [...document.querySelectorAll('#treePane .row:not(.in-periodic-template)')].find((r) =>
+            /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
+          );
+          return Boolean(spawned && spawned.querySelector('.row-phase-col.has-phase.periodic'));
+        })()`),
+      "spawned occurrence dumped into Periodic host's parent with periodic start bar"
+    );
+    // Undo the manual spawn, delete template child, and toggle periodic off so taskC returns to normal draft
+    await page.press("z", { ctrl: true }); // Ctrl+Z
+    await waitFor(
+      () =>
+        page.evaluate(
+          `![...document.querySelectorAll('#treePane .row .row-title')].some((el) => /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(el.textContent || ''))`
+        ),
+      "Ctrl+Z undid manual periodic spawn"
+    );
+    await page.click(`#treePane .row[data-id="${tplChildId}"] .row-main`);
+    await page.press("Delete");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${tplChildId}"]')`),
+      "template child deleted"
     );
     await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
-    await page.press("a"); // turn periodic off so taskC returns to normal draft
+    await page.press("a");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-periodic-host')`),
+      "taskC restored from Periodic back to regular issue"
+    );
 
     // DetailPane Discard & Resource attachment (.review.md -> GR badge -> detach)
     await page.dblclick(`#treePane .row[data-id="${taskC}"] .row-main`);

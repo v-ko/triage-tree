@@ -1,6 +1,7 @@
 import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
+import { createId } from "sivkit/util/base";
 import { AppViewState, type ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
@@ -14,25 +15,24 @@ import {
 } from "../model/Note";
 import type { PriorityFormulaId } from "../model/priorityScore";
 import {
-  addPeriodIso,
   BUFFER_ROOT_ID,
   clampImportance,
   clampTomatoes,
   formatPeriodDays,
   isFrozenTask,
-  isPeriodicDueTask,
-  isPeriodicTask,
   isReviewableNode,
   type IssueStatus,
   type ItemKind,
   nextPeriodicDueDate,
   normalizePeriodSpec,
   parsePeriodDays,
+  previousPeriodicDueDate,
   PriorityHorizon,
   softmaxRescaleImportances,
   TaskItem,
   todayIso,
   TREE_ROOT_ID,
+  upcomingPeriodicDueDate,
 } from "../model/TaskItem";
 import { TreeNode } from "../model/TreeNode";
 
@@ -69,11 +69,13 @@ function pendingDispatchChangesForStatus(
   return changes;
 }
 
+export type EditableItemKind = ItemKind | "project" | "periodic";
+
 export interface DetailDraft {
   title: string;
   description: string;
   url: string;
-  kind: ItemKind | "project";
+  kind: EditableItemKind;
   status: IssueStatus;
   done: boolean;
   importance: number;
@@ -644,53 +646,228 @@ class TreeActions {
     periodDays?: string
   ): void {
     const store = triage.storage.store;
-    const item = ensureTaskItemInStore(store, id);
-    if (!item) return;
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
-
+    const existing = store.getNode(id);
+    if (!existing) return;
     const norm = normalizePeriodSpec(period);
     if (!norm) {
-      item.replace({
-        period: null,
-        period_days: null,
-        next_due: null,
-        last_done: null,
-      });
-    } else {
-      const cleanDue = nextDue.trim();
-      const rawDays = periodDays !== undefined ? periodDays : item.periodDays;
-      const normDays = norm.endsWith("w") ? formatPeriodDays(parsePeriodDays(rawDays)) : "";
-      const resolvedDue =
-        cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
-          ? cleanDue
-          : nextPeriodicDueDate(norm, "", todayIso(), normDays);
-      item.replace({
-        period: norm,
-        period_days: normDays || null,
-        next_due: resolvedDue,
-        last_done: item.lastDone || null,
-        frozen: false,
-        frozen_until: null,
-        frozen_since: null,
-        status: item.status === "rejected" ? "" : item.status,
-      });
+      if (existing instanceof Folder && existing.isPeriodic) {
+        const hasKids = store.childrenOf(existing.id).some((k) => !k.archivedAt);
+        this.setItemKind(state, id, hasKids ? "folder" : "issue");
+      }
+      return;
     }
-    store.updateOne(item);
 
-    if (state.reviewMode) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (!(existing instanceof Folder) || !existing.isPeriodic) {
+      this.setItemKind(state, id, "periodic");
     }
+    const folder = store.getFolder(id);
+    if (!folder) return;
+    const cleanDue = nextDue.trim();
+    const rawDays = periodDays !== undefined ? periodDays : folder.periodDays;
+    const normDays = norm.endsWith("w") ? formatPeriodDays(parsePeriodDays(rawDays)) : "";
+    const resolvedDue =
+      cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
+        ? cleanDue
+        : nextPeriodicDueDate(norm, "", todayIso(), normDays);
+    folder.replace({
+      is_project: false,
+      is_periodic: true,
+      period: norm,
+      period_days: normDays || null,
+      next_due: resolvedDue,
+    });
+    store.updateOne(folder);
   }
 
   @action
-  resetPeriodicDone(state: AppViewState, id: string): void {
+  spawnNextPeriodicOccurrence(state: AppViewState, hostId: string): void {
     const store = triage.storage.store;
-    const item = store.getItem(id);
-    if (!item || !isPeriodicTask({ period: item.period })) return;
-    if (item.status !== "done") return;
-    this.setIssueStatus(state, id, "ready");
+    const host = store.getFolder(hostId);
+    if (!host || !host.isPeriodic) return;
+
+    const norm = normalizePeriodSpec(host.period) || "1w";
+    const occIso =
+      host.nextDue && /^\d{4}-\d{2}-\d{2}$/.test(host.nextDue) ? host.nextDue : todayIso();
+    const sinceIso = previousPeriodicDueDate(norm, occIso, host.periodDays);
+    const nextDueAfter = upcomingPeriodicDueDate(norm, occIso, occIso, host.periodDays);
+
+    const directChildren = store
+      .treeChildrenOf(host.id)
+      .filter((k) => !k.archivedAt);
+    const templateRoots = directChildren.filter((k) => !(k instanceof Note && Boolean(k.url)));
+    const hostAttachments = directChildren.filter(
+      (k): k is Note => k instanceof Note && Boolean(k.url)
+    );
+
+    // Allocate ranks strictly after `host` inside `host.parentId`
+    const countNeeded = Math.max(1, templateRoots.length);
+    const siblings = store
+      .treeChildrenOf(host.parentId)
+      .filter((s) => s.id !== host.id && !(s instanceof Note && Boolean(s.url)));
+    let nextSibRank: number | null = null;
+    for (const s of siblings) {
+      if (s.rank > host.rank && (nextSibRank === null || s.rank < nextSibRank)) {
+        nextSibRank = s.rank;
+      }
+    }
+    const topRanks: number[] = [];
+    if (nextSibRank !== null) {
+      const step = (nextSibRank - host.rank) / (countNeeded + 1);
+      for (let i = 0; i < countNeeded; i++) topRanks.push(host.rank + step * (i + 1));
+    } else {
+      for (let i = 0; i < countNeeded; i++) topRanks.push(host.rank + (i + 1));
+    }
+
+    const nowIso = new Date().toISOString();
+    const changes: Change[] = [];
+
+    if (templateRoots.length === 0) {
+      const baseTitle = host.title.trim() || "Untitled";
+      const spawned = TaskItem.create(host.parentId, `${baseTitle} (${occIso})`, topRanks[0], {
+        description: host.description,
+        status: "ready",
+        importance: host.importance,
+        frozen: false,
+        frozen_until: occIso,
+        frozen_since: sinceIso,
+        private: host.isPrivate,
+        created_at: nowIso,
+        metadata: { "periodic-host": host.id },
+      });
+      changes.push(Change.create(spawned));
+      for (const att of hostAttachments) {
+        const attCopy = Note.create({
+          parentId: spawned.id,
+          text: att.text,
+          url: att.url,
+          style: att.style,
+          metadata: att.metadata,
+          rank: att.rank,
+          created_at: nowIso,
+          private: att.isPrivate,
+        });
+        changes.push(Change.create(attCopy));
+      }
+    } else {
+      const templateNodes: Array<{ node: AnyTreeNode; isRoot: boolean }> = [];
+      const idMap = new Map<string, string>();
+      const visited = new Set<string>();
+
+      const collect = (node: AnyTreeNode, isRoot: boolean) => {
+        if (visited.has(node.id)) return;
+        visited.add(node.id);
+        idMap.set(node.id, createId());
+        templateNodes.push({ node, isRoot });
+        for (const kid of store.treeChildrenOf(node.id)) {
+          if (!kid.archivedAt) collect(kid, false);
+        }
+      };
+      for (const rootTpl of templateRoots) collect(rootTpl, true);
+
+      let rankIdx = 0;
+      for (const { node: tpl, isRoot } of templateNodes) {
+        const newId = idMap.get(tpl.id)!;
+        const newParent = isRoot ? host.parentId : idMap.get(tpl.parentId)!;
+        const newRank = isRoot ? topRanks[rankIdx++] : tpl.rank;
+
+        if (tpl instanceof Folder) {
+          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
+          const cloned = Folder.create({
+            id: newId,
+            parentId: newParent,
+            title,
+            rank: newRank,
+            createdAt: nowIso,
+            description: tpl.description,
+            isProject: tpl.isProject,
+            isPeriodic: false,
+            done: false,
+            importance: tpl.importance,
+            frozen: false,
+            frozenUntil: null,
+            frozenSince: null,
+            dependsOn: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
+            t3ProjectId: tpl.t3ProjectId,
+            isPrivate: tpl.isPrivate || host.isPrivate,
+            metadata: { ...tpl.metadata, "periodic-host": host.id },
+          });
+          changes.push(Change.create(cloned));
+        } else if (tpl instanceof TaskItem) {
+          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
+          const status: IssueStatus =
+            tpl.status && tpl.status !== "done" && tpl.status !== "rejected"
+              ? tpl.status
+              : "ready";
+          const imp = tpl.importance > 0 ? tpl.importance : host.importance;
+          const cloned = TaskItem.create(newParent, title, newRank, {
+            id: newId,
+            created_at: nowIso,
+            description: tpl.description,
+            status,
+            importance: imp,
+            tomatoes: 0,
+            frozen: false,
+            frozen_until: occIso,
+            frozen_since: sinceIso,
+            depends_on: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
+            human_assignee: tpl.humanAssignee,
+            last_assignee_name: null,
+            private: tpl.isPrivate || host.isPrivate,
+            metadata: { ...tpl.metadata, "periodic-host": host.id },
+          });
+          changes.push(Change.create(cloned));
+        } else if (!tpl.url) {
+          const { title: rawTitle, body } = splitNoteTitleAndBody(tpl.text);
+          const baseTitle = rawTitle.trim() || "Untitled";
+          const title = isRoot ? `${baseTitle} (${occIso})` : baseTitle;
+          const strMeta: Record<string, string> = {};
+          for (const [k, v] of Object.entries(tpl.metadata)) {
+            if (v !== undefined && v !== null) strMeta[k] = String(v);
+          }
+          strMeta["periodic-host"] = host.id;
+          const cloned = TaskItem.create(newParent, title, newRank, {
+            id: newId,
+            created_at: nowIso,
+            description: body,
+            status: "ready",
+            importance: host.importance,
+            tomatoes: 0,
+            frozen: false,
+            frozen_until: occIso,
+            frozen_since: sinceIso,
+            depends_on: [],
+            human_assignee: null,
+            last_assignee_name: null,
+            private: tpl.isPrivate || host.isPrivate,
+            metadata: strMeta,
+          });
+          changes.push(Change.create(cloned));
+        } else {
+          const cloned = Note.create({
+            id: newId,
+            parentId: newParent,
+            text: tpl.text,
+            url: tpl.url || undefined,
+            style: tpl.style,
+            metadata: tpl.metadata,
+            rank: newRank,
+            created_at: nowIso,
+            private: tpl.isPrivate || host.isPrivate,
+          });
+          changes.push(Change.create(cloned));
+        }
+      }
+    }
+
+    const updatedHost = host.copy();
+    updatedHost.replace({ next_due: nextDueAfter });
+    changes.push(host.changeFrom(updatedHost));
+
+    store.applyDelta(Delta.fromChanges(changes));
+    // Ensure host's parent is expanded so the newly spawned sibling is immediately visible
+    if (host.parentId && host.parentId !== TREE_ROOT_ID) {
+      state.collapsedIds.delete(host.parentId);
+    }
   }
 
   @action
@@ -742,12 +919,12 @@ class TreeActions {
     const rows = state.visibleTreeRows;
     const focused = rows.filter(
       (r) =>
+        !r.inPeriodicTemplate &&
         r.item.nodeKind === "issue" &&
         (r.item.isReady ||
           r.item.isReviewNeeded ||
           r.item.isTestingNeeded ||
-          state.isNodeInProgress(r.item) ||
-          r.item.isPeriodicSelf) &&
+          state.isNodeInProgress(r.item)) &&
         !r.item.isDone &&
         !r.item.isRejected &&
         r.item.importance > 0
@@ -757,6 +934,8 @@ class TreeActions {
         ? focused
         : rows.filter(
             (r) =>
+              !r.inPeriodicTemplate &&
+              !r.item.isPeriodicSelf &&
               (r.item.nodeKind === "issue" || r.item.nodeKind === "folder") &&
               !r.effFrozen &&
               !r.item.isDone &&
@@ -798,17 +977,14 @@ class TreeActions {
 
   @action
   togglePeriodicItem(state: AppViewState, id: string): void {
-    const node = triage.storage.store.getNode(id);
-    if (!node || node instanceof Folder) return;
-    if (
-      node instanceof TaskItem &&
-      isPeriodicDueTask({ status: node.status, period: node.period, nextDue: node.nextDue })
-    ) {
-      this.setIssueStatus(state, id, "done");
-    } else if (node instanceof TaskItem && isPeriodicTask({ period: node.period })) {
-      this.setPeriodicState(state, id, "", "");
+    const store = triage.storage.store;
+    const node = store.getNode(id);
+    if (!node) return;
+    if (node instanceof Folder && node.isPeriodic) {
+      const hasKids = store.childrenOf(node.id).some((k) => !k.archivedAt);
+      this.setItemKind(state, id, hasKids ? "folder" : "issue");
     } else {
-      this.setPeriodicState(state, id, "2w", addPeriodIso("2w", todayIso()));
+      this.setItemKind(state, id, "periodic");
     }
   }
 
@@ -853,7 +1029,7 @@ class TreeActions {
    * between `Folder`, `TaskItem`, and `Note` via SivKit same-ID `Change.update`.
    */
   @action
-  setItemKind(state: AppViewState, id: string, kind: ItemKind | "project"): void {
+  setItemKind(state: AppViewState, id: string, kind: EditableItemKind): void {
     const store = triage.storage.store;
     const existing = store.getNode(id);
     if (!existing) return;
@@ -861,12 +1037,34 @@ class TreeActions {
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    const wantsFolder = kind === "folder" || kind === "project";
+    const wantsFolder = kind === "folder" || kind === "project" || kind === "periodic";
     const wantsProjectFlag = kind === "project";
+    const wantsPeriodicFlag = kind === "periodic";
 
     if (wantsFolder && existing instanceof Folder) {
-      if (existing.isProject === wantsProjectFlag) return;
-      existing.replace({ is_project: wantsProjectFlag });
+      if (existing.isProject === wantsProjectFlag && existing.isPeriodic === wantsPeriodicFlag) {
+        return;
+      }
+      if (wantsPeriodicFlag) {
+        const period = normalizePeriodSpec(existing.period) || "1w";
+        const nextDue = existing.nextDue || nextPeriodicDueDate(period, "", todayIso());
+        existing.replace({
+          is_project: false,
+          is_periodic: true,
+          period,
+          period_days: existing.periodDays,
+          next_due: nextDue,
+          done: false,
+        });
+      } else {
+        existing.replace({
+          is_project: wantsProjectFlag,
+          is_periodic: false,
+          period: null,
+          period_days: null,
+          next_due: null,
+        });
+      }
       store.updateOne(existing);
       return;
     }
@@ -890,6 +1088,8 @@ class TreeActions {
 
     const changes: Change[] = [];
     if (wantsFolder) {
+      const defPeriod = wantsPeriodicFlag ? "1w" : null;
+      const defNextDue = wantsPeriodicFlag ? nextPeriodicDueDate("1w", "", todayIso()) : null;
       const folder = Folder.create({
         id: existing.id,
         parentId: existing.parentId,
@@ -898,11 +1098,15 @@ class TreeActions {
         createdAt: existing.createdAt,
         description,
         isProject: wantsProjectFlag,
-        done: existing instanceof TaskItem ? existing.status === "done" : false,
+        isPeriodic: wantsPeriodicFlag,
+        period: defPeriod,
+        periodDays: null,
+        nextDue: defNextDue,
+        done: !wantsPeriodicFlag && existing instanceof TaskItem ? existing.status === "done" : false,
         importance: existing instanceof TaskItem ? existing.importance : 0,
         frozen: existing instanceof TaskItem ? existing.frozen : false,
-        frozenUntil: existing instanceof TaskItem ? existing.frozenUntil : null,
-        frozenSince: existing instanceof TaskItem ? existing.frozenSince : null,
+        frozenUntil: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.frozenUntil : null,
+        frozenSince: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.frozenSince : null,
         dependsOn: existing instanceof TaskItem ? existing.dependsOn : [],
         isPrivate: existing.isPrivate,
         archivedAt: existing.archivedAt,
@@ -1039,9 +1243,21 @@ class TreeActions {
 
     const changes: Change[] = [];
 
-    if (draft.kind === "folder" || draft.kind === "project") {
+    if (draft.kind === "folder" || draft.kind === "project" || draft.kind === "periodic") {
       const isProjectFlag = draft.kind === "project";
-      const nextDone = Boolean(draft.done);
+      const isPeriodicFlag = draft.kind === "periodic";
+      const normPeriod = isPeriodicFlag ? normalizePeriodSpec(draft.period) || "1w" : null;
+      const normDays =
+        isPeriodicFlag && normPeriod && normPeriod.endsWith("w")
+          ? formatPeriodDays(parsePeriodDays(draft.periodDays))
+          : "";
+      const cleanDue = draft.nextDue.trim();
+      const resolvedDue = isPeriodicFlag
+        ? cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
+          ? cleanDue
+          : nextPeriodicDueDate(normPeriod || "1w", "", todayIso(), normDays)
+        : null;
+      const nextDone = isPeriodicFlag ? false : Boolean(draft.done);
       if (nextDone) delete cleanMeta.hot;
       const nextFolder = Folder.create({
         id: existing.id,
@@ -1051,13 +1267,17 @@ class TreeActions {
         createdAt: existing.createdAt,
         description: resolvedDesc,
         isProject: isProjectFlag,
+        isPeriodic: isPeriodicFlag,
+        period: normPeriod,
+        periodDays: normDays || null,
+        nextDue: resolvedDue,
         done: nextDone,
         importance: clampedImp,
         frozen: nextDone ? false : effFrozen,
-        frozenUntil: cleanUntil || null,
-        frozenSince: nextDueSince,
+        frozenUntil: isPeriodicFlag ? null : cleanUntil || null,
+        frozenSince: isPeriodicFlag ? null : nextDueSince,
         dependsOn: existingDeps,
-        t3ProjectId: draft.t3ProjectId.trim() || null,
+        t3ProjectId: isProjectFlag ? draft.t3ProjectId.trim() || null : null,
         isPrivate: draft.isPrivate,
         archivedAt: existing.archivedAt,
         metadata: cleanMeta,
@@ -1065,35 +1285,8 @@ class TreeActions {
       const ch = existing.changeFrom(nextFolder);
       if (!ch.isEmpty()) changes.push(ch);
     } else if (draft.kind === "issue") {
-      const normPeriod = normalizePeriodSpec(draft.period);
-      const isRejected = draft.status === "rejected";
-      const hasPeriod = Boolean(normPeriod) && !isRejected;
-      const normDays =
-        hasPeriod && normPeriod.endsWith("w")
-          ? formatPeriodDays(parsePeriodDays(draft.periodDays))
-          : "";
-      const cleanDue = draft.nextDue.trim();
-      const resolvedDue = hasPeriod
-        ? cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
-          ? cleanDue
-          : nextPeriodicDueDate(normPeriod, "", todayIso(), normDays)
-        : null;
-      const existingHistory = existing instanceof TaskItem ? existing.periodHistory : [];
-      const existingWasDone = existing instanceof TaskItem && existing.status === "done";
-      const existingLastDone = existing instanceof TaskItem ? existing.lastDone : null;
       const nextStatus: IssueStatus = effFrozen ? "" : draft.status;
       const nextFrozen = !nextStatus && effFrozen;
-      const resolvedLastDone = !hasPeriod
-        ? null
-        : nextStatus === "done"
-          ? existingWasDone && existingLastDone
-            ? existingLastDone
-            : todayIso()
-          : existingWasDone
-            ? (existingHistory.length > 0
-                ? existingHistory[existingHistory.length - 1].completed_at
-                : null)
-            : existingLastDone;
       if (nextStatus === "done" || nextStatus === "rejected") {
         delete cleanMeta.hot;
       }
@@ -1108,11 +1301,6 @@ class TreeActions {
         frozen: nextFrozen,
         frozen_until: cleanUntil || null,
         frozen_since: nextDueSince,
-        period: hasPeriod ? normPeriod : null,
-        period_days: hasPeriod ? normDays || null : null,
-        next_due: resolvedDue,
-        last_done: resolvedLastDone,
-        period_history: existingHistory,
         depends_on: existingDeps,
         human_assignee: existing instanceof TaskItem ? existing.humanAssignee : null,
         last_assignee_name: existing instanceof TaskItem ? existing.lastAssigneeName : null,
@@ -1222,7 +1410,6 @@ class TreeActions {
       ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
       : null;
 
-    const isPeriodic = isPeriodicTask({ period: item.period });
     const patch: Partial<TaskItem["_data"]> = {
       status,
     };
@@ -1232,21 +1419,6 @@ class TreeActions {
     if (status === "done" || status === "rejected") {
       patch.frozen_until = null;
       patch.frozen_since = null;
-    }
-    if (isPeriodic) {
-      if (status === "done" && item.status !== "done") {
-        patch.last_done = todayIso();
-      } else if (status !== "done" && item.status === "done") {
-        const prevHistory = item.periodHistory;
-        patch.last_done =
-          prevHistory.length > 0 ? prevHistory[prevHistory.length - 1].completed_at : null;
-      }
-    }
-    if (status === "rejected") {
-      patch.period = null;
-      patch.period_days = null;
-      patch.next_due = null;
-      patch.last_done = null;
     }
     const prevStatus = item.status;
     const updatedItem = item.copy();
@@ -1302,12 +1474,12 @@ class TreeActions {
     const node = triage.storage.store.getNode(id);
     if (!node) return;
     if (node instanceof Folder) {
+      if (node.isPeriodic) return;
       this.setDoneState(state, id, !node.done);
       return;
     }
     const isDone = node instanceof TaskItem && node.status === "done";
-    const isPeriodic = node instanceof TaskItem && isPeriodicTask({ period: node.period });
-    this.setIssueStatus(state, id, isDone ? (isPeriodic ? "ready" : "") : "done");
+    this.setIssueStatus(state, id, isDone ? "" : "done");
   }
 
   @action
@@ -1605,14 +1777,14 @@ class TreeActions {
       return;
     }
     if (cleanKey === "period") {
-      this.setPeriodicState(state, id, value, node instanceof TaskItem ? node.nextDue || "" : "");
+      this.setPeriodicState(state, id, value, node instanceof Folder ? node.nextDue || "" : "");
       return;
     }
     if (cleanKey === "next-due") {
       this.setPeriodicState(
         state,
         id,
-        node instanceof TaskItem ? node.period || "2w" : "2w",
+        node instanceof Folder ? node.period || "1w" : "1w",
         value
       );
       return;
@@ -1626,7 +1798,15 @@ class TreeActions {
       this.setItemKind(
         state,
         id,
-        k === "project" ? "project" : k === "folder" ? "folder" : k === "note" ? "note" : "issue"
+        k === "project"
+          ? "project"
+          : k === "periodic"
+            ? "periodic"
+            : k === "folder"
+              ? "folder"
+              : k === "note"
+                ? "note"
+                : "issue"
       );
       return;
     }

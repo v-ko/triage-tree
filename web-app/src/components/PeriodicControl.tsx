@@ -7,10 +7,8 @@ import {
   nextPeriodicDueDate,
   parsePeriodDays,
   parsePeriodSpec,
-  type PeriodHistoryEntry,
   type PeriodSpec,
   todayIso,
-  upcomingPeriodicDueDate,
   WEEKDAY_LABELS,
 } from "../model/TaskItem";
 
@@ -18,26 +16,32 @@ interface PeriodicControlProps {
   period: string;
   periodDays: string;
   nextDue: string;
-  lastDone: string;
-  isDue: boolean;
-  isDone: boolean;
-  periodHistory: readonly PeriodHistoryEntry[];
+  templateChildCount: number;
+  canSpawn: boolean;
   onCommit: (period: string, nextDue: string, periodDays: string) => void;
-  onToggleDone: () => void;
+  onSpawnNext: () => void;
 }
 
-type PresetKey = "none" | "daily" | "weekly" | "biweekly" | "monthly" | "yearly" | "custom";
+type PresetKey = "daily" | "weekly" | "biweekly" | "monthly" | "yearly" | "custom";
 
 function detectPreset(period: string, periodDays: string, anchorDate: string): PresetKey {
   const parsed = parsePeriodSpec(period);
-  if (!parsed) return "none";
+  if (!parsed) return "weekly";
   const days = parsePeriodDays(periodDays);
   const anchorWd = isoWeekday(anchorDate);
   if (parsed.unit === "d" && parsed.count === 1) return "daily";
-  if (parsed.unit === "w" && parsed.count === 1 && (days.length === 0 || (days.length === 1 && days[0] === anchorWd))) {
+  if (
+    parsed.unit === "w" &&
+    parsed.count === 1 &&
+    (days.length === 0 || (days.length === 1 && days[0] === anchorWd))
+  ) {
     return "weekly";
   }
-  if (parsed.unit === "w" && parsed.count === 2 && (days.length === 0 || (days.length === 1 && days[0] === anchorWd))) {
+  if (
+    parsed.unit === "w" &&
+    parsed.count === 2 &&
+    (days.length === 0 || (days.length === 1 && days[0] === anchorWd))
+  ) {
     return "biweekly";
   }
   if (parsed.unit === "m" && parsed.count === 1) return "monthly";
@@ -49,26 +53,24 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   period,
   periodDays,
   nextDue,
-  lastDone,
-  isDue,
-  isDone,
-  periodHistory,
+  templateChildCount,
+  canSpawn,
   onCommit,
-  onToggleDone,
+  onSpawnNext,
 }) => {
   const anchor = nextDue && /^\d{4}-\d{2}-\d{2}$/.test(nextDue) ? nextDue : todayIso();
-  const parsed = parsePeriodSpec(period);
-  const enabled = Boolean(parsed);
-  const preset = detectPreset(period, periodDays, anchor);
+  const effectivePeriod = parsePeriodSpec(period) ? period : "1w";
+  const parsed = parsePeriodSpec(effectivePeriod)!;
+  const preset = detectPreset(effectivePeriod, periodDays, anchor);
 
   const [customOpen, setCustomOpen] = useState(preset === "custom");
 
   useEffect(() => {
     setCustomOpen(preset === "custom");
-  }, [preset === "custom", enabled]);
+  }, [preset === "custom"]);
 
-  const count = parsed?.count ?? 1;
-  const unit: PeriodSpec["unit"] = parsed?.unit ?? "w";
+  const count = parsed.count;
+  const unit: PeriodSpec["unit"] = parsed.unit;
   const selectedDays =
     unit === "w"
       ? (() => {
@@ -85,22 +87,13 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
     : anchorDateObj.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
 
   const handlePresetChange = (nextKey: PresetKey) => {
-    if (nextKey === "none") {
-      setCustomOpen(false);
-      onCommit("", "", "");
-      return;
-    }
     if (nextKey === "custom") {
       setCustomOpen(true);
-      if (!enabled) {
-        const defDays = String(isoWeekday(todayIso()));
-        onCommit("1w", nextPeriodicDueDate("1w", "", todayIso(), defDays), defDays);
-      }
       return;
     }
     setCustomOpen(false);
     const today = todayIso();
-    const keepDue = enabled && nextDue ? nextDue : "";
+    const keepDue = nextDue || "";
     if (nextKey === "daily") {
       onCommit("1d", keepDue || nextPeriodicDueDate("1d", "", today), "");
     } else if (nextKey === "weekly") {
@@ -131,15 +124,19 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
     const next = has
       ? selectedDays.length > 1
         ? selectedDays.filter((d) => d !== iso)
-        : selectedDays // keep at least one day selected (Google Calendar behavior)
+        : selectedDays
       : [...selectedDays, iso];
     const normDays = formatPeriodDays(next);
     const spec = `${count}w`;
-    // Keep nextDue if it already falls on one of the selected weekdays, else advance to next matching day
     const dueMatches = nextDue && next.includes(isoWeekday(nextDue));
     const updatedDue = dueMatches ? nextDue : nextPeriodicDueDate(spec, "", todayIso(), normDays);
     onCommit(spec, updatedDue, normDays);
   };
+
+  const spawnDesc =
+    templateChildCount > 0
+      ? `Copies ${templateChildCount} template ${templateChildCount === 1 ? "item" : "items"} into parent`
+      : "Spawns 1 issue into parent";
 
   return (
     <div>
@@ -152,7 +149,6 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
             value={customOpen ? "custom" : preset}
             onChange={(e) => handlePresetChange(e.target.value as PresetKey)}
           >
-            <option value="none">Does not repeat</option>
             <option value="daily">Daily</option>
             <option value="weekly">Weekly on {anchorWeekdayFull}</option>
             <option value="biweekly">Every 2 weeks on {anchorWeekdayFull}</option>
@@ -161,10 +157,12 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
               Annually on {anchorMonthName} {anchorDayNum}
             </option>
             <option value="custom">
-              {preset === "custom" ? `Custom (${formatPeriodSummary(period, nextDue, periodDays)})` : "Custom…"}
+              {preset === "custom"
+                ? `Custom (${formatPeriodSummary(effectivePeriod, nextDue, periodDays)})`
+                : "Custom…"}
             </option>
           </select>
-          {enabled && !customOpen && (
+          {!customOpen && (
             <button
               type="button"
               className="detail-chip"
@@ -176,7 +174,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
           )}
         </div>
 
-        {enabled && customOpen && (
+        {customOpen && (
           <div className="gcal-custom-panel">
             <div className="gcal-every-row">
               <span className="gcal-field-label">Repeat every</span>
@@ -225,79 +223,49 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
           </div>
         )}
 
-        {enabled && (
-          <div className="gcal-phase-row">
-            <label className="gcal-phase-label">
-              <span className="gcal-field-label">Current cycle start</span>
-              <div className="gcal-phase-date-wrap">
-                <input
-                  className="detail-freeze-date"
-                  type="date"
-                  value={nextDue}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (!v) return;
-                    const updatedDays =
-                      unit === "w" && parsePeriodDays(periodDays).length <= 1
-                        ? String(isoWeekday(v))
-                        : periodDays;
-                    onCommit(period, v, updatedDays);
-                  }}
-                />
-                <span className="gcal-phase-human">
-                  {nextDue ? formatShortHumanDate(nextDue) : ""}
-                </span>
-              </div>
-            </label>
-
-            <button
-              type="button"
-              className={`detail-chip ${isDone || isDue ? "active-green" : ""}`}
-              aria-pressed={isDone}
-              title={
-                isDone
-                  ? "Completed for this cycle — click to mark not done"
-                  : "Mark current cycle as done"
-              }
-              onClick={onToggleDone}
-            >
-              {isDone ? "✓ Done this cycle" : "Mark done"}
-            </button>
-          </div>
-        )}
-
-        {enabled && (
-          <div className="gcal-repeat-summary">
-            <span>
-              {formatPeriodSummary(period, nextDue, periodDays)}
-              {isDone && (
-                <>
-                  {" · next "}
-                  {formatShortHumanDate(
-                    upcomingPeriodicDueDate(period, nextDue, lastDone || todayIso(), periodDays)
-                  )}
-                </>
-              )}
-            </span>
-            {lastDone && <span className="gcal-last-done">Last done {lastDone}</span>}
-          </div>
-        )}
-
-        {enabled && periodHistory.length > 0 && (
-          <details className="gcal-history">
-            <summary className="gcal-history-summary">
-              Past cycles ({periodHistory.length})
-            </summary>
-            <div className="gcal-history-list">
-              {[...periodHistory].reverse().map((entry, idx) => (
-                <div key={`${entry.due}-${idx}`} className="gcal-history-row">
-                  <span className="gcal-history-due">Start {entry.due}</span>
-                  <span className="gcal-history-done">✓ {entry.completed_at}</span>
-                </div>
-              ))}
+        <div className="gcal-phase-row">
+          <label className="gcal-phase-label">
+            <span className="gcal-field-label">Next spawn</span>
+            <div className="gcal-phase-date-wrap">
+              <input
+                className="detail-freeze-date"
+                type="date"
+                value={nextDue}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (!v) return;
+                  const updatedDays =
+                    unit === "w" && parsePeriodDays(periodDays).length <= 1
+                      ? String(isoWeekday(v))
+                      : periodDays;
+                  onCommit(effectivePeriod, v, updatedDays);
+                }}
+              />
+              <span className="gcal-phase-human">
+                {nextDue ? formatShortHumanDate(nextDue) : ""}
+              </span>
             </div>
-          </details>
-        )}
+          </label>
+
+          <button
+            type="button"
+            className="detail-chip active-green"
+            disabled={!canSpawn}
+            title={
+              canSpawn
+                ? `Spawn occurrence for ${nextDue || todayIso()} into parent now and advance schedule`
+                : "Save changes first to spawn"
+            }
+            onClick={onSpawnNext}
+          >
+            Spawn next
+          </button>
+        </div>
+
+        <div className="gcal-repeat-summary">
+          <span>{formatPeriodSummary(effectivePeriod, nextDue, periodDays)}</span>
+          <span className="gcal-last-done">{spawnDesc}</span>
+        </div>
       </div>
     </div>
   );

@@ -1139,6 +1139,15 @@
   gap: 14px;
   overflow-y: auto;
 }
+.detail-template-banner {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px dashed #9fcab2;
+  background: #eef8f2;
+  color: #1e5e40;
+  font-size: 11.5px;
+  font-weight: 500;
+}
 .detail-label {
   display: block;
   font-size: 11px;

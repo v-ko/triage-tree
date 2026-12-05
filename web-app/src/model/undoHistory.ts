@@ -30,7 +30,7 @@ const ACTION_LABELS: Record<string, string> = {
   togglePrivateItem: "Toggle private",
   togglePrivateSelected: "Toggle private",
   togglePeriodicSelected: "Toggle periodic",
-  resetPeriodicDone: "Reset periodic done",
+  spawnNextPeriodicOccurrence: "Spawn periodic occurrence",
   setDueDate: "Set start date",
   setImportance: "Set importance",
   setImportanceSelected: "Set importance",

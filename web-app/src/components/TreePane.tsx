@@ -251,18 +251,20 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
 
   const focusedImpCount = rows.filter(
     (r) =>
+      !r.inPeriodicTemplate &&
       r.item.nodeKind === "issue" &&
       (r.item.isReady ||
         r.item.isReviewNeeded ||
         r.item.isTestingNeeded ||
-        state.isNodeInProgress(r.item) ||
-        r.item.isPeriodicSelf) &&
+        state.isNodeInProgress(r.item)) &&
       !r.item.isDone &&
       !r.item.isRejected &&
       r.item.importance > 0
   ).length;
   const fallbackImpCount = rows.filter(
     (r) =>
+      !r.inPeriodicTemplate &&
+      !r.item.isPeriodicSelf &&
       (r.item.nodeKind === "issue" || r.item.nodeKind === "folder") &&
       !r.effFrozen &&
       !r.item.isDone &&

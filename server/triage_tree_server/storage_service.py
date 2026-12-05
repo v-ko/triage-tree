@@ -11,7 +11,7 @@ from typing import Any
 
 import attrs
 from sivkit.libs.action import action
-from sivkit.libs.model import dump_to_dict
+from sivkit.libs.model import dump_to_dict, get_entity_id
 from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
@@ -31,7 +31,10 @@ from triage_tree_server.model import (
     TaskItem,
     TreeNode,
 )
-from triage_tree_server.model.periodic import compute_period_rollover
+from triage_tree_server.model.periodic import (
+    compute_periodic_spawns,
+    normalize_period_spec,
+)
 from triage_tree_server.settings_file_adapter import SettingsFileAdapter
 from triage_tree_server.sqlite_persistence import SqlitePersistence
 from triage_tree_server.t3_uri import normalize_resource_uri, parse_file_uri, parse_t3_thread_uri
@@ -61,20 +64,6 @@ def _clamp_tomatoes(value: Any) -> int:
     except (TypeError, ValueError):
         return 0
     return max(0, min(999, n))
-
-
-def _clean_period_history(raw: Any) -> list[dict[str, str]]:
-    if not isinstance(raw, list):
-        return []
-    out: list[dict[str, str]] = []
-    for entry in raw:
-        if not isinstance(entry, dict):
-            continue
-        due = str(entry.get("due") or "").strip()
-        completed_at = str(entry.get("completed_at") or "").strip()
-        if due or completed_at:
-            out.append({"due": due or completed_at, "completed_at": completed_at or due})
-    return out
 
 
 def _node_display_title(node: TreeNode) -> str:
@@ -129,35 +118,282 @@ class StorageService:
         self.persistence.open()
         loaded = self.persistence.load_into_store()
         log.info("Loaded %d entities from %s", loaded, self.data_dir / "triage_tree.db")
-        rolled = self.rollover_periodic_items()
-        if rolled:
-            log.info("Rolled over %d periodic item(s) into their next cycle", rolled)
+        spawned = self.spawn_periodic_items()
+        if spawned:
+            log.info("Spawned %d periodic occurrence issue(s)", spawned)
         self.config_store.bind_to_current_thread()
         self.settings_adapter.load_into_store()
         self.config_store.add_on_changes_callback(self.settings_adapter.on_changes)
 
-    def rollover_periodic_items(self, today: str | None = None) -> int:
-        """Advance completed periodic TaskItems whose next cycle has started, logging history."""
+    def _is_periodic_host_active_in_tree(self, folder: Folder) -> bool:
+        """True iff `folder` sits under TREE_ROOT_ID with no frozen, archived, or periodic ancestor."""
+        cur_id = folder.parent_id
+        seen: set[str] = {folder.id}
+        while cur_id and cur_id not in (TREE_ROOT_ID, BUFFER_ROOT_ID) and cur_id not in seen:
+            seen.add(cur_id)
+            anc = self.store.find_one(id=cur_id)
+            if not isinstance(anc, TreeNode):
+                return False
+            if getattr(anc, "archived_at", None):
+                return False
+            if isinstance(anc, Folder) and anc.is_periodic:
+                return False
+            if isinstance(anc, (Folder, TaskItem)) and anc.frozen:
+                return False
+            cur_id = anc.parent_id
+        return cur_id == TREE_ROOT_ID
+
+    def _collect_sorted_children(self, parent_id: str) -> list[TreeNode]:
+        kids: list[TreeNode] = []
+        for cls in (Folder, TaskItem, Note):
+            for ent in self.store.find(type=cls, parent_id=parent_id):
+                if isinstance(ent, TreeNode) and not getattr(ent, "archived_at", None):
+                    kids.append(ent)
+        kids.sort(key=lambda n: (n.rank, n.id))
+        return kids
+
+    def _sibling_ranks_after(self, host: Folder, count: int) -> list[float]:
+        """Allocate `count` strictly ascending ranks immediately after `host` inside `host.parent_id`."""
+        if count <= 0:
+            return []
+        next_sib_rank: float | None = None
+        for cls in (Folder, TaskItem, Note):
+            for ent in self.store.find(type=cls, parent_id=host.parent_id):
+                if not isinstance(ent, TreeNode) or ent.id == host.id:
+                    continue
+                if isinstance(ent, Note) and ent.url:
+                    continue
+                if ent.rank > host.rank:
+                    if next_sib_rank is None or ent.rank < next_sib_rank:
+                        next_sib_rank = ent.rank
+        if next_sib_rank is not None:
+            step = (next_sib_rank - host.rank) / float(count + 1)
+            return [host.rank + step * (i + 1) for i in range(count)]
+        return [host.rank + float(i + 1) for i in range(count)]
+
+    def spawn_periodic_items(self, today: str | None = None) -> int:
+        """Spawn due occurrences for Periodic Folders into each host's parent and advance next_due."""
         changes: list[Change] = []
-        for entity in self.store.find(type=TaskItem):
-            if not isinstance(entity, TaskItem):
+        spawned_count = 0
+        now_iso = _now_iso()
+
+        for host in list(self.store.find(type=Folder)):
+            if not isinstance(host, Folder) or not host.is_periodic:
                 continue
-            updates = compute_period_rollover(
-                status=entity.status,
-                period=entity.period,
-                period_days=entity.period_days,
-                next_due=entity.next_due,
-                last_done=entity.last_done,
-                period_history=entity.period_history,
-                archived_at=entity.archived_at,
+            if not self._is_periodic_host_active_in_tree(host):
+                continue
+            res = compute_periodic_spawns(
+                is_periodic=host.is_periodic,
+                period=host.period,
+                period_days=host.period_days,
+                next_due=host.next_due,
+                frozen=host.frozen,
+                done=host.done,
+                archived_at=host.archived_at,
                 today=today,
             )
-            if not updates:
+            if not res:
                 continue
-            changes.append(Change.update(entity, attrs.evolve(entity, **updates)))
+            spawns, new_next_due = res
+
+            direct_children = self._collect_sorted_children(host.id)
+            template_roots = [
+                n for n in direct_children if not (isinstance(n, Note) and n.url)
+            ]
+            host_attachments = [
+                n for n in direct_children if isinstance(n, Note) and bool(n.url)
+            ]
+            per_spawn_roots = max(1, len(template_roots))
+            top_ranks = self._sibling_ranks_after(host, len(spawns) * per_spawn_roots)
+            rank_cursor = 0
+
+            for occ_iso, since_iso in spawns:
+                if not template_roots:
+                    # 0-child Periodic host fallback: spawn 1 TaskItem from the host itself
+                    base_title = host.title.strip() or "Untitled"
+                    spawned_task = TaskItem(
+                        parent_id=host.parent_id,
+                        title=f"{base_title} ({occ_iso})",
+                        description=host.description,
+                        status="ready",
+                        importance=host.importance,
+                        frozen=False,
+                        frozen_until=occ_iso,
+                        frozen_since=since_iso,
+                        private=host.private,
+                        rank=top_ranks[rank_cursor],
+                        metadata={"periodic-host": host.id},
+                    )
+                    rank_cursor += 1
+                    changes.append(Change.create(spawned_task))
+                    spawned_count += 1
+                    for att in host_attachments:
+                        att_copy = Note(
+                            parent_id=spawned_task.id,
+                            content=dict(att.content),
+                            style=dict(att.style),
+                            metadata=dict(att.metadata),
+                            rank=att.rank,
+                            created_at=now_iso,
+                            modified_at=now_iso,
+                            private=att.private,
+                        )
+                        changes.append(Change.create(att_copy))
+                    continue
+
+                # Deep-copy the Periodic host's template children into host.parent_id
+                template_nodes: list[tuple[TreeNode, bool]] = []
+                id_map: dict[str, str] = {}
+                visited_tpl: set[str] = set()
+
+                def collect_subtree(node: TreeNode, is_root: bool) -> None:
+                    if node.id in visited_tpl:
+                        return
+                    visited_tpl.add(node.id)
+                    id_map[node.id] = get_entity_id()
+                    template_nodes.append((node, is_root))
+                    for kid in self._collect_sorted_children(node.id):
+                        collect_subtree(kid, False)
+
+                for root_tpl in template_roots:
+                    collect_subtree(root_tpl, True)
+
+                for tpl, is_root in template_nodes:
+                    new_id = id_map[tpl.id]
+                    new_parent = host.parent_id if is_root else id_map[tpl.parent_id]
+                    new_rank = top_ranks[rank_cursor] if is_root else tpl.rank
+                    if is_root:
+                        rank_cursor += 1
+
+                    if isinstance(tpl, Folder):
+                        title = (
+                            f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
+                            if is_root
+                            else tpl.title
+                        )
+                        meta = dict(tpl.metadata)
+                        meta["periodic-host"] = host.id
+                        cloned: TreeNode = Folder(
+                            id=new_id,
+                            parent_id=new_parent,
+                            rank=new_rank,
+                            created_at=now_iso,
+                            title=title,
+                            description=tpl.description,
+                            is_project=tpl.is_project,
+                            is_periodic=False,
+                            period=None,
+                            period_days=None,
+                            next_due=None,
+                            done=False,
+                            importance=tpl.importance,
+                            frozen=False,
+                            frozen_until=None,
+                            frozen_since=None,
+                            depends_on=[id_map.get(d, d) for d in tpl.depends_on],
+                            t3_project_id=tpl.t3_project_id,
+                            private=tpl.private or host.private,
+                            archived_at=None,
+                            metadata=meta,
+                        )
+                    elif isinstance(tpl, TaskItem):
+                        title = (
+                            f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
+                            if is_root
+                            else tpl.title
+                        )
+                        meta = dict(tpl.metadata)
+                        meta["periodic-host"] = host.id
+                        status = (
+                            tpl.status
+                            if tpl.status and tpl.status not in ("done", "rejected")
+                            else "ready"
+                        )
+                        imp = tpl.importance if tpl.importance > 0 else host.importance
+                        cloned = TaskItem(
+                            id=new_id,
+                            parent_id=new_parent,
+                            rank=new_rank,
+                            created_at=now_iso,
+                            title=title,
+                            description=tpl.description,
+                            status=status,
+                            importance=imp,
+                            tomatoes=0,
+                            frozen=False,
+                            frozen_until=occ_iso,
+                            frozen_since=since_iso,
+                            depends_on=[id_map.get(d, d) for d in tpl.depends_on],
+                            human_assignee=tpl.human_assignee,
+                            last_assignee_name=None,
+                            private=tpl.private or host.private,
+                            archived_at=None,
+                            external_ref=None,
+                            metadata=meta,
+                        )
+                    else:
+                        assert isinstance(tpl, Note)
+                        if not tpl.url:
+                            raw_txt = str(tpl.content.get("text") or "")
+                            lines = raw_txt.splitlines()
+                            first = (lines[0].strip() if lines else "") or "Untitled"
+                            body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+                            title = f"{first} ({occ_iso})" if is_root else first
+                            meta = _clean_str_metadata(tpl.metadata)
+                            meta["periodic-host"] = host.id
+                            cloned = TaskItem(
+                                id=new_id,
+                                parent_id=new_parent,
+                                rank=new_rank,
+                                created_at=now_iso,
+                                title=title,
+                                description=body,
+                                status="ready",
+                                importance=host.importance,
+                                tomatoes=0,
+                                frozen=False,
+                                frozen_until=occ_iso,
+                                frozen_since=since_iso,
+                                depends_on=[],
+                                human_assignee=None,
+                                last_assignee_name=None,
+                                private=tpl.private or host.private,
+                                archived_at=None,
+                                external_ref=None,
+                                metadata=meta,
+                            )
+                        else:
+                            cloned = Note(
+                                id=new_id,
+                                parent_id=new_parent,
+                                rank=new_rank,
+                                created_at=now_iso,
+                                modified_at=now_iso,
+                                content=dict(tpl.content),
+                                style=dict(tpl.style),
+                                metadata=dict(tpl.metadata),
+                                private=tpl.private or host.private,
+                                archived_at=None,
+                            )
+                    changes.append(Change.create(cloned))
+                    if is_root:
+                        spawned_count += 1
+
+            if host.next_due != new_next_due:
+                changes.append(Change.update(host, attrs.evolve(host, next_due=new_next_due)))
+
         if changes:
             self.store.apply_delta(Delta.from_changes(changes))
-        return len(changes)
+        return spawned_count
+
+    def _spawn_periodic_items_safe(self) -> None:
+        if self._reconciling:
+            return
+        self._reconciling = True
+        try:
+            self.spawn_periodic_items()
+        finally:
+            self._reconciling = False
 
     def stop(self) -> None:
         self.config_store.remove_on_changes_callback(self.settings_adapter.on_changes)
@@ -173,6 +409,7 @@ class StorageService:
         affected_task_ids: set[str] = set()
         human_won_ids: set[str] = set()
         preferred_agent_by_task: dict[str, str] = {}
+        periodic_touched = False
         for eid, cdata in delta.asdict().items():
             if not isinstance(cdata, (list, tuple)) or len(cdata) != 3:
                 continue
@@ -186,21 +423,33 @@ class StorageService:
             elif isinstance(ent, TaskItem) and "human_assignee" in fwd and ent.human_assignee:
                 affected_task_ids.add(ent.id)
                 human_won_ids.add(ent.id)
-        if not affected_task_ids:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self._reconcile_task_assignments(
-                affected_task_ids, human_won_ids, preferred_agent_by_task
-            )
-        else:
-            loop.call_soon(
-                self._reconcile_task_assignments,
-                affected_task_ids,
-                human_won_ids,
-                preferred_agent_by_task,
-            )
+            elif isinstance(ent, Folder) and ent.is_periodic:
+                if any(
+                    k in fwd
+                    for k in ("is_periodic", "period", "period_days", "next_due", "frozen", "done", "parent_id")
+                ):
+                    periodic_touched = True
+        if affected_task_ids:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self._reconcile_task_assignments(
+                    affected_task_ids, human_won_ids, preferred_agent_by_task
+                )
+            else:
+                loop.call_soon(
+                    self._reconcile_task_assignments,
+                    affected_task_ids,
+                    human_won_ids,
+                    preferred_agent_by_task,
+                )
+        if periodic_touched:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self._spawn_periodic_items_safe()
+            else:
+                loop.call_soon(self._spawn_periodic_items_safe)
 
     def _reconcile_task_assignments(
         self,
@@ -445,6 +694,10 @@ class StorageService:
         parent_id: str = TREE_ROOT_ID,
         description: str = "",
         is_project: bool = False,
+        is_periodic: bool = False,
+        period: str | None = None,
+        period_days: str | None = None,
+        next_due: str | None = None,
         done: bool = False,
         importance: float = 0.0,
         frozen: bool = False,
@@ -459,11 +712,17 @@ class StorageService:
         folder_id: str | None = None,
     ) -> Folder:
         self._validate_tree_parent(parent_id)
+        norm_period = normalize_period_spec(period) or None
+        periodic_flag = bool(is_periodic or norm_period)
         kwargs: dict[str, Any] = {
             "parent_id": parent_id,
             "title": title,
             "description": description,
-            "is_project": is_project,
+            "is_project": False if periodic_flag else is_project,
+            "is_periodic": periodic_flag,
+            "period": norm_period or ("1w" if periodic_flag else None),
+            "period_days": period_days if periodic_flag else None,
+            "next_due": next_due if periodic_flag else None,
             "done": done,
             "importance": max(0.0, min(10.0, round(float(importance), 1))),
             "frozen": frozen or bool(frozen_until),
@@ -495,11 +754,6 @@ class StorageService:
         frozen: bool = False,
         frozen_until: str | None = None,
         frozen_since: str | None = None,
-        period: str | None = None,
-        period_days: str | None = None,
-        next_due: str | None = None,
-        last_done: str | None = None,
-        period_history: list[dict[str, Any]] | None = None,
         depends_on: list[str] | None = None,
         human_assignee: str | None = None,
         last_assignee_name: str | None = None,
@@ -521,11 +775,6 @@ class StorageService:
             "frozen": bool(frozen),
             "frozen_until": frozen_until,
             "frozen_since": frozen_since,
-            "period": period,
-            "period_days": period_days,
-            "next_due": next_due,
-            "last_done": last_done,
-            "period_history": _clean_period_history(period_history),
             "depends_on": list(depends_on) if depends_on else [],
             "human_assignee": human_assignee,
             "last_assignee_name": last_assignee_name,
@@ -679,6 +928,14 @@ class StorageService:
                     out["description"] = node.description
                 if node.is_project:
                     out["is_project"] = True
+                if node.is_periodic:
+                    out["is_periodic"] = True
+                    if node.period:
+                        out["period"] = node.period
+                    if node.period_days:
+                        out["period_days"] = node.period_days
+                    if node.next_due:
+                        out["next_due"] = node.next_due
                 if node.done:
                     out["done"] = True
                 if node.importance:
@@ -724,12 +981,8 @@ class StorageService:
                     out["frozen"] = True
                     if node.frozen_until:
                         out["frozen_until"] = node.frozen_until
-                if node.period:
-                    out["period"] = node.period
-                    if node.next_due:
-                        out["next_due"] = node.next_due
-                    if node.period_history:
-                        out["period_history"] = list(node.period_history)
+                elif node.frozen_until:
+                    out["frozen_until"] = node.frozen_until
                 if node.depends_on:
                     out["depends_on"] = list(node.depends_on)
                 if node.human_assignee:
@@ -864,7 +1117,17 @@ class StorageService:
                 meta = dict(spec.get("metadata") or {})
                 raw_type = str(spec.get("type_name") or "").strip()
                 raw_kind = str(spec.get("kind") or meta.get("kind") or "").strip().lower()
-                is_folder = raw_type in ("Folder", "Project") or raw_kind in ("folder", "project")
+                wants_periodic = (
+                    raw_type == "Periodic"
+                    or raw_kind == "periodic"
+                    or bool(spec.get("is_periodic", False))
+                    or bool(normalize_period_spec(spec.get("period")))
+                )
+                is_folder = (
+                    raw_type in ("Folder", "Project", "Periodic")
+                    or raw_kind in ("folder", "project", "periodic")
+                    or wants_periodic
+                )
                 is_note = raw_type == "Note" or raw_kind == "note"
 
                 explicit_id: str | None = None
@@ -882,11 +1145,16 @@ class StorageService:
                 entity: TreeNode
                 if is_folder:
                     meta.pop("kind", None)
+                    norm_period = normalize_period_spec(spec.get("period")) or None
                     f_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": str(spec.get("title", "")).strip() or "Untitled folder",
                         "description": str(spec.get("description") or spec.get("notes") or ""),
-                        "is_project": bool(spec.get("is_project", False)) or raw_type == "Project" or raw_kind == "project",
+                        "is_project": False if wants_periodic else (bool(spec.get("is_project", False)) or raw_type == "Project" or raw_kind == "project"),
+                        "is_periodic": wants_periodic,
+                        "period": norm_period or ("1w" if wants_periodic else None),
+                        "period_days": spec.get("period_days") if wants_periodic else None,
+                        "next_due": spec.get("next_due") if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
                         "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
@@ -937,11 +1205,6 @@ class StorageService:
                         "frozen": bool(spec.get("frozen", False)),
                         "frozen_until": spec.get("frozen_until"),
                         "frozen_since": spec.get("frozen_since"),
-                        "period": spec.get("period"),
-                        "period_days": spec.get("period_days"),
-                        "next_due": spec.get("next_due"),
-                        "last_done": spec.get("last_done"),
-                        "period_history": _clean_period_history(spec.get("period_history")),
                         "depends_on": list(spec.get("depends_on") or []),
                         "human_assignee": spec.get("human_assignee"),
                         "private": bool(spec.get("private", False)),
@@ -1059,12 +1322,18 @@ class StorageService:
                 )
 
                 target_type = str(spec.get("target_type") or spec.get("type_name") or "TaskItem").strip()
-                if target_type in ("Folder", "Project"):
+                if target_type in ("Folder", "Project", "Periodic"):
+                    wants_periodic = target_type == "Periodic" or bool(spec.get("is_periodic", False))
+                    norm_period = normalize_period_spec(spec.get("period")) or None
                     promoted_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": title,
                         "description": description,
-                        "is_project": bool(spec.get("is_project", False)) or target_type == "Project",
+                        "is_project": False if wants_periodic else (bool(spec.get("is_project", False)) or target_type == "Project"),
+                        "is_periodic": wants_periodic,
+                        "period": norm_period or ("1w" if wants_periodic else None),
+                        "period_days": spec.get("period_days") if wants_periodic else None,
+                        "next_due": spec.get("next_due") if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
                         "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
@@ -1161,6 +1430,28 @@ class StorageService:
                             updates["description"] = str(desc)
                     if "is_project" in spec and spec["is_project"] is not None:
                         updates["is_project"] = bool(spec["is_project"])
+                        if updates["is_project"]:
+                            updates["is_periodic"] = False
+                            updates["period"] = None
+                            updates["period_days"] = None
+                            updates["next_due"] = None
+                    if "is_periodic" in spec and spec["is_periodic"] is not None:
+                        updates["is_periodic"] = bool(spec["is_periodic"])
+                        if updates["is_periodic"]:
+                            updates["is_project"] = False
+                        else:
+                            updates["period"] = None
+                            updates["period_days"] = None
+                            updates["next_due"] = None
+                    if "period" in spec:
+                        updates["period"] = normalize_period_spec(spec["period"]) or None
+                        if updates["period"]:
+                            updates["is_periodic"] = True
+                            updates["is_project"] = False
+                    if "period_days" in spec:
+                        updates["period_days"] = spec["period_days"]
+                    if "next_due" in spec:
+                        updates["next_due"] = spec["next_due"]
                     if "done" in spec and spec["done"] is not None:
                         updates["done"] = bool(spec["done"])
                     elif "status" in spec and spec["status"] is not None:
@@ -1203,10 +1494,6 @@ class StorageService:
                         "status",
                         "frozen_until",
                         "frozen_since",
-                        "period",
-                        "period_days",
-                        "next_due",
-                        "last_done",
                         "human_assignee",
                         "last_assignee_name",
                         "archived_at",
@@ -1223,8 +1510,6 @@ class StorageService:
                         updates["private"] = bool(spec["private"])
                     if "depends_on" in spec and spec["depends_on"] is not None:
                         updates["depends_on"] = list(spec["depends_on"])
-                    if "period_history" in spec and spec["period_history"] is not None:
-                        updates["period_history"] = _clean_period_history(spec["period_history"])
                     if "metadata" in spec and spec["metadata"] is not None:
                         if not isinstance(spec["metadata"], dict):
                             raise ValueError("metadata must be an object")
@@ -1695,21 +1980,6 @@ class StorageService:
         if normalized in ("done", "rejected"):
             patch["frozen_until"] = None
             patch["frozen_since"] = None
-        if raw_target.period:
-            if normalized == "done" and raw_target.status != "done":
-                patch["last_done"] = datetime.now(timezone.utc).date().isoformat()
-            elif normalized != "done" and raw_target.status == "done":
-                hist = raw_target.period_history or []
-                patch["last_done"] = (
-                    str(hist[-1].get("completed_at") or "") or None
-                    if hist and isinstance(hist[-1], dict)
-                    else None
-                )
-        if normalized == "rejected":
-            patch["period"] = None
-            patch["period_days"] = None
-            patch["next_due"] = None
-            patch["last_done"] = None
 
         updated = attrs.evolve(raw_target, **patch)
         changes: list[Change] = [Change.update(raw_target, updated)]
@@ -1931,10 +2201,21 @@ class StorageService:
             for idx, raw in enumerate(items, start=1):
                 item_id = raw.get("id")
                 raw_meta = dict(raw.get("meta") or raw.get("metadata") or {})
+                raw_period = raw.get("period") or str(raw_meta.pop("period", "") or "").strip() or None
+                raw_period_days = raw.get("period_days") or str(raw_meta.pop("period-days", "") or "").strip() or None
+                raw_next_due = raw.get("next_due") or str(raw_meta.pop("next-due", "") or "").strip() or None
+                raw_meta.pop("last-done", None)
+                wants_periodic = (
+                    raw.get("type_name") == "Periodic"
+                    or str(raw_meta.get("kind") or "").lower() == "periodic"
+                    or bool(raw.get("is_periodic", False))
+                    or bool(normalize_period_spec(raw_period))
+                )
                 is_folder = (
-                    raw.get("type_name") in ("Folder", "Project")
-                    or str(raw_meta.get("kind") or "").lower() in ("folder", "project")
+                    raw.get("type_name") in ("Folder", "Project", "Periodic")
+                    or str(raw_meta.get("kind") or "").lower() in ("folder", "project", "periodic")
                     or str(raw_meta.get("container") or "").lower() == "true"
+                    or wants_periodic
                 )
                 raw_meta.pop("kind", None)
                 raw_meta.pop("container", None)
@@ -1966,11 +2247,16 @@ class StorageService:
                         depends_on = [d.strip() for d in raw_deps.split(",") if d.strip()]
                     else:
                         depends_on = []
+                    norm_period = normalize_period_spec(raw_period) or None
                     f_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": str(raw.get("title", "")),
                         "description": desc,
-                        "is_project": bool(raw.get("is_project", False)) or raw.get("type_name") == "Project",
+                        "is_project": False if wants_periodic else (bool(raw.get("is_project", False)) or raw.get("type_name") == "Project"),
+                        "is_periodic": wants_periodic,
+                        "period": norm_period or ("1w" if wants_periodic else None),
+                        "period_days": raw_period_days if wants_periodic else None,
+                        "next_due": raw_next_due if wants_periodic else None,
                         "done": done,
                         "importance": importance,
                         "frozen": frozen,
@@ -1999,10 +2285,6 @@ class StorageService:
                     frozen_since = raw.get("frozen_since") or str(raw_meta.pop("frozen-since", "") or "").strip() or None
                     raw_frozen = raw.get("frozen") if "frozen" in raw else raw_meta.pop("frozen", False)
                     frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
-                    period = raw.get("period") or str(raw_meta.pop("period", "") or "").strip() or None
-                    period_days = raw.get("period_days") or str(raw_meta.pop("period-days", "") or "").strip() or None
-                    next_due = raw.get("next_due") or str(raw_meta.pop("next-due", "") or "").strip() or None
-                    last_done = raw.get("last_done") or str(raw_meta.pop("last-done", "") or "").strip() or None
                     raw_deps = raw.get("depends_on") if "depends_on" in raw else raw_meta.pop("depends-on", None)
                     if isinstance(raw_deps, list):
                         depends_on = [str(d).strip() for d in raw_deps if str(d).strip()]
@@ -2028,11 +2310,6 @@ class StorageService:
                         "frozen": frozen,
                         "frozen_until": frozen_until,
                         "frozen_since": frozen_since,
-                        "period": period,
-                        "period_days": period_days,
-                        "next_due": next_due,
-                        "last_done": last_done,
-                        "period_history": _clean_period_history(raw.get("period_history")),
                         "depends_on": depends_on,
                         "human_assignee": human_assignee,
                         "private": private,

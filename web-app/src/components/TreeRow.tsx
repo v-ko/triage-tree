@@ -9,6 +9,7 @@ import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
   FlameIcon,
+  PeriodicIcon,
   PropertiesIcon,
   SnowflakeIcon,
 } from "./Icons";
@@ -165,6 +166,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const primaryAgent: AgentViewState | null = !isFolder ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
     const isProjectFolder = item.nodeKind === "folder" && item.isProject;
+    const isPeriodicFolder = item.nodeKind === "folder" && item.isPeriodicSelf;
+    const inPeriodicTemplate = row.inPeriodicTemplate;
     const projectWorktrees = isProjectFolder ? state.getWorktreeSlotsForProject(item.id) : [];
     const explicitIssueWorktree =
       item.nodeKind === "issue" ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
@@ -293,6 +296,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           item.isDone ? "is-done" : "",
           item.isRejected ? "is-rejected" : "",
           isFolder ? "is-folder" : "",
+          isPeriodicFolder ? "is-periodic-host" : "",
+          inPeriodicTemplate ? "in-periodic-template" : "",
           isNote ? "is-tree-note" : "",
           isFocalBlocker ? "is-dep-blocker" : "",
           isFocalNext ? "is-dep-next" : "",
@@ -572,12 +577,28 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               {isCollapsed ? "▸" : "▾"}
             </span>
 
+            {isPeriodicFolder && (
+              <span
+                className="periodic-host-badge"
+                title={`Periodic template (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`}
+              >
+                <PeriodicIcon />
+                {item.periodSpec && <span>{item.periodSpec}</span>}
+              </span>
+            )}
+
             {isEditing ? (
               <InlineTitleInput
                 key={item.id}
                 initialValue={item.title}
                 placeholder={
-                  isFolder ? "Folder title…" : isNote ? "Note or item…" : "Item title…"
+                  isPeriodicFolder
+                    ? "Periodic host title…"
+                    : isFolder
+                      ? "Folder title…"
+                      : isNote
+                        ? "Note or item…"
+                        : "Item title…"
                 }
                 onFinish={(val, cancelled) => {
                   treeActions.finishInlineEdit(state, item.id, val, cancelled);
@@ -599,6 +620,15 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               </span>
             )}
 
+            {inPeriodicTemplate && (
+              <span
+                className="periodic-template-badge"
+                title="Template item — copied into parent when its Periodic host spawns"
+              >
+                Template
+              </span>
+            )}
+
             {!isReviewCurrent && item.description.trim() && (
               <span className="note-hint" title={item.description}>
                 ≡
@@ -606,7 +636,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             )}
 
             <div className="row-status-controls">
-              <StatusMenuButton state={state} row={row} />
+              {!isPeriodicFolder && <StatusMenuButton state={state} row={row} />}
 
               <button
                 type="button"
@@ -852,7 +882,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           state={state}
           itemId={item.id}
           tomatoes={item.tomatoes}
-          disabled={isFolder}
+          disabled={isFolder || inPeriodicTemplate}
         />
         {state.combinePriorityColumn ? (
           <PriorityCell

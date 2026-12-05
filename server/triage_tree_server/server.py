@@ -92,25 +92,25 @@ def create_app(
             bridge.start()
         refresh_task = asyncio.create_task(worktrees.refresh_all_projects())
 
-        async def _periodic_rollover_loop() -> None:
+        async def _periodic_spawn_loop() -> None:
             while True:
                 await asyncio.sleep(60)
                 try:
-                    rolled = storage.rollover_periodic_items()
-                    if rolled:
-                        log.info("Rolled over %d periodic item(s) into their next cycle", rolled)
+                    spawned = storage.spawn_periodic_items()
+                    if spawned:
+                        log.info("Spawned %d periodic occurrence issue(s)", spawned)
                 except Exception:
-                    log.exception("Periodic item rollover check failed")
+                    log.exception("Periodic item spawn check failed")
 
-        rollover_task = asyncio.create_task(_periodic_rollover_loop())
+        spawn_task = asyncio.create_task(_periodic_spawn_loop())
 
         try:
             yield
         finally:
-            rollover_task.cancel()
+            spawn_task.cancel()
             refresh_task.cancel()
             with suppress(asyncio.CancelledError):
-                await rollover_task
+                await spawn_task
             with suppress(asyncio.CancelledError):
                 await refresh_task
             worktree_lock.stop()

@@ -131,51 +131,72 @@ def upcoming_periodic_due_date(
         k += 1
 
 
-def compute_period_rollover(
+def previous_periodic_due_date(
+    period: str | None,
+    current_due: str,
+    period_days_raw: str | None = None,
+) -> str:
+    """Return the cadence occurrence immediately preceding `current_due`."""
+    parsed = parse_period_spec(period)
+    cur_date = _parse_iso_date(current_due)
+    if parsed is None or cur_date is None:
+        return (cur_date - timedelta(days=1)).isoformat() if cur_date else current_due
+    count, unit = parsed
+    if unit == "w":
+        days = parse_period_days(period_days_raw)
+        if days:
+            wd = cur_date.isoweekday()
+            earlier = [d for d in days if d < wd]
+            if earlier:
+                return (cur_date - timedelta(days=wd - earlier[-1])).isoformat()
+            cur_monday = cur_date - timedelta(days=wd - 1)
+            prev_monday = cur_monday - timedelta(days=count * 7)
+            return (prev_monday + timedelta(days=days[-1] - 1)).isoformat()
+    return add_period_date(f"{count}{unit}", cur_date, -1).isoformat()
+
+
+def compute_periodic_spawns(
     *,
-    status: str,
+    is_periodic: bool,
     period: str | None,
     period_days: str | None,
     next_due: str | None,
-    last_done: str | None,
-    period_history: list[dict[str, Any]] | None,
+    frozen: bool = False,
+    done: bool = False,
     archived_at: str | None = None,
     today: str | None = None,
-) -> dict[str, Any] | None:
-    """Return field updates to roll a completed periodic item into its next cycle, or None."""
-    if archived_at:
-        return None
-    if status != "done":
+    max_spawns: int = 60,
+) -> tuple[list[tuple[str, str]], str] | None:
+    """Return ``([(occurrence_iso, since_iso), ...], new_next_due)`` for due occurrences, or None."""
+    if not is_periodic or archived_at or done or frozen:
         return None
     norm = normalize_period_spec(period)
     if not norm:
         return None
 
-    today_iso = (_parse_iso_date(today) or date.today()).isoformat()
-    completed_at = (_parse_iso_date(last_done) or _parse_iso_date(next_due) or date.fromisoformat(today_iso)).isoformat()
-    due_of_finished = (_parse_iso_date(next_due) or date.fromisoformat(completed_at)).isoformat()
-    upcoming = upcoming_periodic_due_date(
-        norm,
-        due_of_finished,
-        completed_at,
-        period_days,
-        today=today_iso,
-    )
-    if today_iso < upcoming:
+    today_date = _parse_iso_date(today) or date.today()
+    cur_date = _parse_iso_date(next_due) or today_date
+    if cur_date > today_date:
         return None
 
-    history: list[dict[str, Any]] = [
-        dict(entry) for entry in (period_history or []) if isinstance(entry, dict)
-    ]
-    entry = {"due": due_of_finished, "completed_at": completed_at}
-    if history and history[-1].get("due") == due_of_finished:
-        history[-1] = entry
-    else:
-        history.append(entry)
+    spawns: list[tuple[str, str]] = []
+    today_iso = today_date.isoformat()
+    while cur_date <= today_date and len(spawns) < max_spawns:
+        occ_iso = cur_date.isoformat()
+        since_iso = previous_periodic_due_date(norm, occ_iso, period_days)
+        spawns.append((occ_iso, since_iso))
+        next_iso = upcoming_periodic_due_date(
+            norm,
+            occ_iso,
+            occ_iso,
+            period_days,
+            today=today_iso,
+        )
+        next_date = date.fromisoformat(next_iso)
+        if next_date <= cur_date:
+            break
+        cur_date = next_date
 
-    return {
-        "status": "ready",
-        "next_due": upcoming,
-        "last_done": completed_at,
-        "period_history": history,
-    }
+    if not spawns:
+        return None
+    return (spawns, cur_date.isoformat())

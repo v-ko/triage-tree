@@ -46,8 +46,9 @@ export const PhaseCell: React.FC<{
   const [dragStep, setDragStep] = useState<number | null>(null);
   const { item } = row;
   const closed = item.isDone || item.isRejected;
-  const canDragDue = !linking && !closed && !item.isPeriodicSelf;
-  const hidePhase = item.isRejected || (item.isDone && !item.isPeriodicSelf);
+  const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
+  const canDragDue = !linking && !closed && !item.isPeriodicSelf && !row.inPeriodicTemplate;
+  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate;
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const isDragging = dragStep !== null;
@@ -64,7 +65,15 @@ export const PhaseCell: React.FC<{
           ? Math.max(4, Math.round(phase.fill * 100))
           : 0;
 
-  const displayKind = isDragging ? (dragStep > 0 ? "due" : null) : (phase?.kind ?? null);
+  const displayKind = isDragging
+    ? dragStep > 0
+      ? "due"
+      : null
+    : phase
+      ? phase.kind === "due" && fromPeriodicHost
+        ? "periodic"
+        : phase.kind
+      : null;
   const displayLabel = isDragging
     ? formatFreezeStepShort(dragStep)
     : (phase?.label ?? "");
@@ -262,8 +271,9 @@ export const PriorityCell: React.FC<{
 
   const { item } = row;
   const closed = item.isDone || item.isRejected;
-  const canDragStart = !linking && !closed && !item.isPeriodicSelf;
-  const hidePhase = item.isRejected || (item.isDone && !item.isPeriodicSelf);
+  const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
+  const canDragStart = !linking && !closed && !item.isPeriodicSelf && !row.inPeriodicTemplate;
+  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate;
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const isStartDragging = startDrag !== null;
@@ -284,7 +294,11 @@ export const PriorityCell: React.FC<{
     ? startDrag.step > 0
       ? "due"
       : null
-    : (phase?.kind ?? null);
+    : phase
+      ? phase.kind === "due" && fromPeriodicHost
+        ? "periodic"
+        : phase.kind
+      : null;
   const startLabel = isStartDragging
     ? startDrag.step > 0
       ? formatFreezeStepShort(startDrag.step)

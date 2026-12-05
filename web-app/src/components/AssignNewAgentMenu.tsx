@@ -252,9 +252,8 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
     };
 
     const disabled = busy || !state.t3Connected;
-    const menuTaskItem = state.itemsById.get(menu.itemId) ?? null;
-    const isPeriodicItem = Boolean(menuTaskItem?.isPeriodicSelf);
-    const isPeriodicDone = Boolean(menuTaskItem?.isPeriodicSelf && menuTaskItem.isDone);
+    const menuFolder = state.foldersById.get(menu.itemId) ?? null;
+    const isPeriodicHost = Boolean(menuFolder?.isPeriodicSelf);
     const copyIds = getContextMenuCopyIds(state, menu.itemId);
 
     return createPortal(
@@ -442,32 +441,26 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           </button>
         )}
 
-        {isPeriodicItem && (
+        {isPeriodicHost && (
           <>
             <div className="item-ctx-sep" />
             <button
               type="button"
               className="item-ctx-primary"
-              disabled={busy || !isPeriodicDone}
-              title={
-                isPeriodicDone
-                  ? "Clear done status for the current cycle without shifting the schedule"
-                  : "Current cycle is not marked done"
-              }
+              disabled={busy}
+              title="Spawn the next scheduled occurrence into parent now and advance schedule"
               onClick={() => {
-                treeActions.resetPeriodicDone(state, menu.itemId);
+                treeActions.spawnNextPeriodicOccurrence(state, menu.itemId);
                 onClose();
               }}
             >
-              <span className="item-ctx-icon reset">↺</span>
+              <span className="item-ctx-icon reset">↻</span>
               <span className="item-ctx-text">
-                <span className="item-ctx-title">Reset done state</span>
+                <span className="item-ctx-title">Spawn next occurrence</span>
                 <span className="item-ctx-sub">
-                  {isPeriodicDone
-                    ? menuTaskItem?.nextDue
-                      ? `Current cycle · start ${menuTaskItem.nextDue}`
-                      : "Current cycle"
-                    : "Not marked done"}
+                  {menuFolder?.nextDue
+                    ? `Next spawn ${menuFolder.nextDue}`
+                    : "Spawn into parent"}
                 </span>
               </span>
             </button>

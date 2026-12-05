@@ -117,6 +117,17 @@ export function computeReferencePeriodDays(opts: {
     return { days: null, source: "unscheduled" };
   }
 
+  // Fallback for spawned periodic items whose template host was deleted: use the stamped cadence span.
+  if (opts.isPeriodic) {
+    const since = (opts.deferredSince || "").trim();
+    if (since && /^\d{4}-\d{2}-\d{2}$/.test(since)) {
+      const span = daysBetweenIso(since, start);
+      if (span !== null && span >= 1) {
+        return { days: span, source: `period span ${span}d` };
+      }
+    }
+  }
+
   if (opts.horizonDays && opts.horizonDays > 0) {
     return {
       days: opts.horizonDays,

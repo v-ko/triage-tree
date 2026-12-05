@@ -1,4 +1,4 @@
-export type ItemRefKind = "project" | "folder" | "issue" | "note";
+export type ItemRefKind = "project" | "folder" | "periodic" | "issue" | "note";
 
 export interface ItemRefInput {
   id: string;
@@ -28,6 +28,7 @@ function cleanSingleLine(text: string): string {
 const KIND_LABELS: Record<ItemRefKind, string> = {
   project: "Project",
   folder: "Folder",
+  periodic: "Periodic",
   issue: "Issue",
   note: "Note",
 };

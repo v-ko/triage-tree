@@ -24,11 +24,6 @@ class TaskItem(TreeNode):
     frozen: bool = False
     frozen_until: str | None = None
     frozen_since: str | None = None
-    period: str | None = None
-    period_days: str | None = None
-    next_due: str | None = None
-    last_done: str | None = None
-    period_history: list[dict[str, Any]] = attrs.Factory(list)
     depends_on: list[str] = attrs.Factory(list)
     human_assignee: str | None = None
     last_assignee_name: str | None = None

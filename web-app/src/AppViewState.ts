@@ -48,7 +48,6 @@ import {
   horizonSpanDays,
   isFrozenRipenedTask,
   isFrozenTask,
-  isPeriodicDueTask,
   isPeriodicTask,
   isReviewableNode,
   isSelfAssigneeUri,
@@ -56,7 +55,6 @@ import {
   ItemKind,
   ItemMetadata,
   normalizePeriodSpec,
-  PeriodHistoryEntry,
   PeriodPhaseInfo,
   PhaseScale,
   PriorityHorizon,
@@ -65,7 +63,6 @@ import {
   TaskItemData,
   todayIso,
   TREE_ROOT_ID,
-  upcomingPeriodicDueDate,
 } from "./model/TaskItem";
 import { TreeNode } from "./model/TreeNode";
 import {
@@ -104,8 +101,6 @@ export interface PriorityQueueSortable {
   testingNeeded: boolean;
   inProgress: boolean;
   ready: boolean;
-  periodicDue: boolean;
-  periodicUpcoming: boolean;
   dueNow: boolean;
   dueUpcoming: boolean;
   dependantCount: number;
@@ -117,6 +112,7 @@ export interface PriorityQueueSortable {
 export interface PriorityQueueEntry extends PriorityQueueSortable {
   item: TaskItemViewState;
   chain: string[];
+  fromPeriodicHost: boolean;
   agents: AgentViewState[];
   skipCount: number;
   effectiveImportance: number;
@@ -149,8 +145,8 @@ function priorityEntryStatusTier(e: PriorityQueueSortable): number {
   if (e.testingNeeded) return 5;
   if (e.inProgress) return 4;
   if (e.ready) return 3;
-  if (e.periodicDue || e.dueNow) return 2;
-  if (e.periodicUpcoming || e.dueUpcoming) return 1;
+  if (e.dueNow) return 2;
+  if (e.dueUpcoming) return 1;
   return 0;
 }
 
@@ -176,6 +172,7 @@ export interface VisibleTreeRow {
   effFrozen: boolean;
   effSettled: boolean;
   effPrivate: boolean;
+  inPeriodicTemplate: boolean;
   derivedFrozenUntil?: string | null;
   derivedFrozenSince?: string;
   isBlocked: boolean;
@@ -321,28 +318,16 @@ export class FolderViewState extends ProjectedViewState {
     return this._data.metadata?.hot === "true";
   }
   get isPeriodicSelf(): boolean {
-    return false;
-  }
-  get isPeriodicDue(): boolean {
-    return false;
+    return Boolean(this._data.is_periodic) || isPeriodicTask({ period: this._data.period });
   }
   get periodSpec(): string {
-    return "";
+    return normalizePeriodSpec(this._data.period);
   }
   get periodDays(): string {
-    return "";
+    return this._data.period_days || "";
   }
   get nextDue(): string {
-    return "";
-  }
-  get effectiveNextDue(): string {
-    return "";
-  }
-  get lastDone(): string {
-    return "";
-  }
-  get periodHistory(): PeriodHistoryEntry[] {
-    return [];
+    return this._data.next_due || "";
   }
   get importance(): number {
     return clampImportance(this._data.importance ?? 0);
@@ -369,10 +354,9 @@ export class FolderViewState extends ProjectedViewState {
         frozen: Boolean(this._data.frozen),
         frozenUntil: this._data.frozen_until ?? null,
         frozenSince: this._data.frozen_since ?? null,
-        period: null,
-        periodDays: null,
-        nextDue: null,
-        lastDone: null,
+        period: this.isPeriodicSelf ? this._data.period : null,
+        periodDays: this.isPeriodicSelf ? this._data.period_days : null,
+        nextDue: this.isPeriodicSelf ? this._data.next_due : null,
         metadata: this._data.metadata,
       },
       scale,
@@ -446,40 +430,16 @@ export class TaskItemViewState extends ProjectedViewState {
     return this._data.metadata?.hot === "true";
   }
   get isPeriodicSelf(): boolean {
-    return isPeriodicTask({ period: this._data.period });
-  }
-  get isPeriodicDue(): boolean {
-    return isPeriodicDueTask({
-      status: this.status,
-      period: this._data.period,
-      nextDue: this._data.next_due,
-    });
+    return false;
   }
   get periodSpec(): string {
-    return normalizePeriodSpec(this._data.period);
+    return "";
   }
   get periodDays(): string {
-    return this._data.period_days || "";
+    return "";
   }
   get nextDue(): string {
-    return this._data.next_due || "";
-  }
-  get effectiveNextDue(): string {
-    if (this.isPeriodicSelf && this.isDone) {
-      return upcomingPeriodicDueDate(
-        this._data.period,
-        this._data.next_due,
-        this._data.last_done,
-        this._data.period_days
-      );
-    }
-    return this._data.next_due || "";
-  }
-  get lastDone(): string {
-    return this._data.last_done || "";
-  }
-  get periodHistory(): PeriodHistoryEntry[] {
-    return this._data.period_history || [];
+    return "";
   }
   get isDone(): boolean {
     return this.status === "done";
@@ -536,10 +496,9 @@ export class TaskItemViewState extends ProjectedViewState {
         frozen: this._data.frozen,
         frozenUntil: this._data.frozen_until,
         frozenSince: this._data.frozen_since,
-        period: this._data.period,
-        periodDays: this._data.period_days,
-        nextDue: this._data.next_due,
-        lastDone: this._data.last_done,
+        period: null,
+        periodDays: null,
+        nextDue: null,
         metadata: this._data.metadata,
       },
       scale,
@@ -679,9 +638,6 @@ export class NoteViewState extends ProjectedViewState {
   get isPeriodicSelf(): boolean {
     return false;
   }
-  get isPeriodicDue(): boolean {
-    return false;
-  }
   get periodSpec(): string {
     return "";
   }
@@ -690,15 +646,6 @@ export class NoteViewState extends ProjectedViewState {
   }
   get nextDue(): string {
     return "";
-  }
-  get effectiveNextDue(): string {
-    return "";
-  }
-  get lastDone(): string {
-    return "";
-  }
-  get periodHistory(): PeriodHistoryEntry[] {
-    return [];
   }
   get importance(): number {
     return 0;
@@ -1412,7 +1359,6 @@ export class AppViewState {
         period: node.periodSpec || null,
         periodDays: node.periodDays || null,
         nextDue: node.nextDue || null,
-        lastDone: node.lastDone || null,
         archivedAt: node.archivedAt || null,
         hasAssignee,
         metadata: node.metadata,
@@ -1732,7 +1678,13 @@ export class AppViewState {
     const rows: VisibleTreeRow[] = [];
     const visited = new Set<string>();
 
-    const walk = (parentId: string, depth: number, ancFrozen: boolean, ancPrivate: boolean) => {
+    const walk = (
+      parentId: string,
+      depth: number,
+      ancFrozen: boolean,
+      ancPrivate: boolean,
+      ancInPeriodic: boolean
+    ) => {
       const children = byParent.get(parentId) || [];
       for (const item of children) {
         if (visited.has(item.id)) continue;
@@ -1762,6 +1714,7 @@ export class AppViewState {
           effFrozen,
           effSettled,
           effPrivate,
+          inPeriodicTemplate: ancInPeriodic,
           derivedFrozenUntil: derived?.derivedFrozenUntil,
           derivedFrozenSince: derived?.derivedFrozenSince,
           isBlocked,
@@ -1772,13 +1725,43 @@ export class AppViewState {
           reviewable: reviewableIds.has(item.id),
         });
         if (visibleKids.length > 0 && !isCollapsed) {
-          walk(item.id, depth + 1, ancFrozen || item.isFrozenSelf, effPrivate);
+          walk(
+            item.id,
+            depth + 1,
+            ancFrozen || item.isFrozenSelf,
+            effPrivate,
+            ancInPeriodic || item.isPeriodicSelf
+          );
         }
       }
     };
 
-    walk(TREE_ROOT_ID, 0, false, false);
+    walk(TREE_ROOT_ID, 0, false, false, false);
     return rows;
+  }
+
+  /** True iff `nodeId` lives inside a Periodic template host's subtree. */
+  isInsidePeriodicTemplate(nodeId: string): boolean {
+    const start = this.getTreeNode(nodeId);
+    if (!start) return false;
+    let curId = start.parentId;
+    const seen = new Set<string>([nodeId]);
+    while (curId && curId !== TREE_ROOT_ID && curId !== BUFFER_ROOT_ID && !seen.has(curId)) {
+      seen.add(curId);
+      const anc = this.getTreeNode(curId);
+      if (!anc) break;
+      if (anc.isPeriodicSelf) return true;
+      curId = anc.parentId;
+    }
+    return false;
+  }
+
+  /** Periodic host Folder referenced by a spawned item's `periodic-host` metadata, if still live. */
+  getPeriodicHostForNode(node: TreeNodeViewState): FolderViewState | null {
+    const hostId = (node.metadata["periodic-host"] || "").trim();
+    if (!hostId) return null;
+    const host = this.foldersById.get(hostId);
+    return host && host.isPeriodicSelf ? host : null;
   }
 
   get kanbanLinkedTaskIds(): Set<string> {
@@ -1822,16 +1805,20 @@ export class AppViewState {
       override?.startDate !== undefined
         ? override.startDate
         : node.isPeriodicSelf
-          ? node.effectiveNextDue
+          ? node.nextDue
           : node.frozenUntil;
     const skipCount = this.getPrioritySkipCount(node.id);
     const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
     const effectiveImportance = Math.round((baseImportance - skipPenalty) * 10) / 10;
     const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
+    const periodicHost = node.isPeriodicSelf ? null : this.getPeriodicHostForNode(node);
+    const hasPeriodicOrigin = Boolean(
+      node.isPeriodicSelf || periodicHost || (node.metadata["periodic-host"] || "").trim()
+    );
     const refPeriod = computeReferencePeriodDays({
-      isPeriodic: node.isPeriodicSelf,
-      periodSpec: node.periodSpec,
-      periodDaysRaw: node.periodDays,
+      isPeriodic: hasPeriodicOrigin,
+      periodSpec: node.isPeriodicSelf ? node.periodSpec : (periodicHost?.periodSpec ?? null),
+      periodDaysRaw: node.isPeriodicSelf ? node.periodDays : (periodicHost?.periodDays ?? null),
       startDate: startDateStr,
       deferredSince: node.frozenSince,
       createdAt: node.createdAt,
@@ -1877,50 +1864,40 @@ export class AppViewState {
         if (visited.has(node.id)) continue;
         visited.add(node.id);
         if (node.isArchivedSelf) continue;
+        // Periodic nodes and all of their template children stay out of the Priority Queue
+        if (node.isPeriodicSelf) continue;
         const effPrivate = ancPrivate || node.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
 
         const derived = derivedMap.get(node.id);
-        const periodicDone = node.isPeriodicSelf && node.isDone;
-        const closed = node.isRejected || (node.isDone && !periodicDone);
+        const closed = node.isRejected || node.isDone;
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
 
         if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
-          const effNextDue = node.effectiveNextDue;
-          const periodicDue =
-            node.isPeriodicSelf && !periodicDone && (!effNextDue || effNextDue <= today);
-          const periodicUpcoming =
-            node.isPeriodicSelf &&
-            !periodicDue &&
-            Boolean(effNextDue && effNextDue <= horizonCutoff && (!periodicDone || effNextDue > today));
-          const periodicSleeping = node.isPeriodicSelf && !periodicDue && !periodicUpcoming;
-
-          const startDateStr = node.isPeriodicSelf ? effNextDue : node.frozenUntil;
-          const dueNow = Boolean(!node.isPeriodicSelf && startDateStr && startDateStr <= today);
-          const dueUpcoming = Boolean(
-            !node.isPeriodicSelf && startDateStr && !dueNow && startDateStr <= horizonCutoff
-          );
+          const startDateStr = node.frozenUntil;
+          const dueNow = Boolean(startDateStr && startDateStr <= today);
+          const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
 
           const openBlockers = node.dependsOnIds.filter((depId) => {
             const dep = this.getDepNode(depId);
             return Boolean(dep && !this.isEffectivelyDone(depId));
           });
-          if (!periodicSleeping && openBlockers.length === 0) {
+          if (openBlockers.length === 0) {
             const skipCount = this.getPrioritySkipCount(node.id);
             const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
             const effectiveImportance =
               Math.round((node.importance - skipPenalty) * 10) / 10;
             const priority = this.computeNodePriority(node, today);
+            const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
             entries.push({
               item: node,
               chain,
+              fromPeriodicHost,
               hot: node.isHotSelf,
               reviewNeeded: node.isReviewNeeded,
               testingNeeded: node.isTestingNeeded,
               inProgress: node.isInProgressExplicit,
               ready: node.isReady,
-              periodicDue,
-              periodicUpcoming,
               dueNow,
               dueUpcoming,
               dependantCount: (dependants.get(node.id) || []).length,
@@ -1984,37 +1961,25 @@ export class AppViewState {
       ) {
         let curId = node.parentId;
         const seen = new Set<string>();
-        let frozenAnc = false;
-        let archivedAnc = false;
+        let blockedAnc = false;
         while (curId && curId !== TREE_ROOT_ID && curId !== BUFFER_ROOT_ID && !seen.has(curId)) {
           seen.add(curId);
           const anc = this.getTreeNode(curId);
           if (!anc) break;
-          if (anc.isArchivedSelf) {
-            archivedAnc = true;
+          if (anc.isArchivedSelf || anc.isFrozenSelf || anc.isPeriodicSelf) {
+            blockedAnc = true;
             break;
           }
-          if (anc.isFrozenSelf) frozenAnc = true;
           curId = anc.parentId;
         }
-        inActiveUnfrozenTree = curId === TREE_ROOT_ID && !frozenAnc && !archivedAnc;
+        inActiveUnfrozenTree = curId === TREE_ROOT_ID && !blockedAnc;
       }
       eligibleForQueue = inActiveUnfrozenTree;
 
       const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
-      const effNextDue = node.effectiveNextDue;
-      const periodicDone = node.isPeriodicSelf && node.isDone;
-      const periodicDue =
-        node.isPeriodicSelf && !periodicDone && (!effNextDue || effNextDue <= today);
-      const periodicUpcoming =
-        node.isPeriodicSelf &&
-        !periodicDue &&
-        Boolean(effNextDue && effNextDue <= horizonCutoff && (!periodicDone || effNextDue > today));
-      const startDateStr = node.isPeriodicSelf ? effNextDue : node.frozenUntil;
-      const dueNow = Boolean(!node.isPeriodicSelf && startDateStr && startDateStr <= today);
-      const dueUpcoming = Boolean(
-        !node.isPeriodicSelf && startDateStr && !dueNow && startDateStr <= horizonCutoff
-      );
+      const startDateStr = node.isPeriodicSelf ? node.nextDue : node.frozenUntil;
+      const dueNow = Boolean(startDateStr && startDateStr <= today);
+      const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
 
       hypothetical = {
         hot: node.isHotSelf,
@@ -2022,8 +1987,6 @@ export class AppViewState {
         testingNeeded: node.isTestingNeeded,
         inProgress: node.isInProgressExplicit,
         ready: node.isReady,
-        periodicDue,
-        periodicUpcoming,
         dueNow,
         dueUpcoming,
         dependantCount: (this.dependantsById.get(node.id) || []).length,
@@ -2099,7 +2062,7 @@ export class AppViewState {
         const effPrivate = ancPrivate || kid.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
         count += 1;
-        if ((!kid.isDone && !kid.isRejected) || (kid.isPeriodicSelf && !kid.isRejected)) {
+        if ((!kid.isDone && !kid.isRejected) || kid.isPeriodicSelf) {
           hasOpen = true;
         }
         const sub = inspectSubtree(kid.id, effPrivate);
@@ -2117,8 +2080,10 @@ export class AppViewState {
         const effPrivate = ancPrivate || node.isPrivateSelf;
         if (this.hidePrivate && effPrivate) continue;
 
+        if (node.isPeriodicSelf) continue;
+
         if (
-          (node.nodeKind === "issue" && !node.isPeriodicSelf && (node.isDone || node.isRejected)) ||
+          (node.nodeKind === "issue" && (node.isDone || node.isRejected)) ||
           (node.nodeKind === "folder" && node.isDone)
         ) {
           const sub = inspectSubtree(node.id, effPrivate);
@@ -2266,6 +2231,7 @@ export class AppViewState {
           continue;
         }
         visited.add(item.id);
+        if (item.isPeriodicSelf) continue;
         // A date on an unfrozen item schedules its start. A timed freeze also defers its children.
         const hasTimedFreeze = item.isFrozenSelf && Boolean(item.frozenUntil);
         if (isReviewableNode(item, hasTimedFreeze)) ids.add(item.id);

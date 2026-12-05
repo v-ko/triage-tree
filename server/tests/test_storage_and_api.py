@@ -629,57 +629,72 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             assert settings_ent2["thread_open_target"] == "t3"
 
 
-def test_periodic_rollover_history_and_sqlite_backfill(tmp_path: Path) -> None:
+def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
     from triage_tree_server.model.periodic import (
-        compute_period_rollover,
+        compute_periodic_spawns,
+        previous_periodic_due_date,
         upcoming_periodic_due_date,
     )
 
-    # 1. Cadence anchor preservation for early, late monthly, and biweekly weekday completions
-    # Early completion waits until after current next_due's cycle ends
+    # 1. Cadence anchor preservation and previous/spawn occurrence helpers
     assert upcoming_periodic_due_date("1w", "2026-04-25", "2026-04-20") == "2026-05-02"
-    # Late monthly completion anchored on Jan 31 jumps past Mar 5 to Mar 31 (no day drift)
     assert upcoming_periodic_due_date("1m", "2026-01-31", "2026-03-05") == "2026-03-31"
-    # Biweekly Mon/Fri anchored on 2026-04-06 (Mon): completing late on 2026-04-14 (off-week Tue)
-    # lands on the next scheduled bucket's Monday (2026-04-20)
     assert upcoming_periodic_due_date("2w", "2026-04-06", "2026-04-14", "1,5") == "2026-04-20"
-    # Before rollover date, compute_period_rollover is a no-op
+    assert previous_periodic_due_date("1w", "2026-04-10", "1,5") == "2026-04-06"
+    assert previous_periodic_due_date("2w", "2026-04-20", "1,5") == "2026-04-10"
     assert (
-        compute_period_rollover(
-            status="done",
+        compute_periodic_spawns(
+            is_periodic=True,
             period="1w",
             period_days=None,
-            next_due="2026-04-25",
-            last_done="2026-04-20",
-            period_history=[],
+            next_due="2026-05-02",
             today="2026-05-01",
         )
         is None
     )
 
-    # 2. Seed SQLite with a pre-migration TaskItem row lacking `period_history`
+    # 2. Seed SQLite with a legacy periodic TaskItem row + a legacy T3Thread row
     storage = StorageService(tmp_path)
     storage.start()
-    created = storage.add_item(
-        parent_id=TREE_ROOT_ID,
-        title="Weekly review",
-        period="1w",
-        next_due="2025-04-10",
-        status="done",
-    )
+    proj = storage.add_folder(title="Ops", is_project=True)
     storage.stop()
 
     conn = sqlite3.connect(str(tmp_path / "triage_tree.db"))
-    raw = json.loads(
-        conn.execute("SELECT data_json FROM entities WHERE id = ?", (created.id,)).fetchone()[0]
-    )
-    raw.pop("period_history", None)
-    raw["last_done"] = "2025-04-09"
+    legacy_periodic_id = "legacy-periodic-1"
     conn.execute(
-        "UPDATE entities SET data_json = ? WHERE id = ?",
-        (json.dumps(raw), created.id),
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, 'TaskItem', ?)",
+        (
+            legacy_periodic_id,
+            json.dumps(
+                {
+                    "id": legacy_periodic_id,
+                    "parent_id": proj.id,
+                    "rank": 1.0,
+                    "created_at": "2025-04-01T00:00:00+00:00",
+                    "title": "Weekly review",
+                    "description": "Review metrics",
+                    "status": "done",
+                    "importance": 6.5,
+                    "tomatoes": 0,
+                    "frozen": False,
+                    "frozen_until": None,
+                    "frozen_since": None,
+                    "period": "1w",
+                    "period_days": None,
+                    "next_due": "2025-04-10",
+                    "last_done": "2025-04-09",
+                    "depends_on": [],
+                    "human_assignee": None,
+                    "last_assignee_name": None,
+                    "private": False,
+                    "archived_at": None,
+                    "external_ref": None,
+                    "metadata": {},
+                    "type_name": "TaskItem",
+                }
+            ),
+        ),
     )
-    # Also seed a pre-migration T3Thread row missing additive defaulted fields
     conn.execute(
         "INSERT INTO entities (id, type_name, data_json) VALUES (?, 'T3Thread', ?)",
         (
@@ -687,7 +702,7 @@ def test_periodic_rollover_history_and_sqlite_backfill(tmp_path: Path) -> None:
             json.dumps(
                 {
                     "id": "t3-legacy-row",
-                    "parent_id": created.id,
+                    "parent_id": proj.id,
                     "name": "Daniela",
                     "display_state": "settled",
                     "pending_dispatch": True,
@@ -714,7 +729,7 @@ def test_periodic_rollover_history_and_sqlite_backfill(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    # 3. Restart storage: legacy rows backfill missing defaults, and rollover fires on startup
+    # 3. Restart storage: legacy periodic TaskItem migrates to Periodic Folder and spawns siblings
     storage2 = StorageService(tmp_path)
     storage2.start()
     try:
@@ -724,42 +739,73 @@ def test_periodic_rollover_history_and_sqlite_backfill(tmp_path: Path) -> None:
         assert thread.context_used_tokens is None
         assert thread.context_max_tokens is None
 
-        item = storage2.store.find_one(id=created.id)
-        assert isinstance(item, TaskItem)
-        assert item.status == "ready"
-        assert item.next_due == "2025-04-17"
-        assert item.last_done == "2025-04-09"
-        assert item.period_history == [{"due": "2025-04-10", "completed_at": "2025-04-09"}]
-
-        # Repeated rollover calls while open are idempotent
-        assert storage2.rollover_periodic_items(today="2025-04-20") == 0
-
-        # Complete the new cycle on 2025-04-18 -> stays done before 2025-04-24, rolls over on 2025-04-24
-        storage2.store.apply_delta(
-            Delta.from_data(
-                {
-                    item.id: [
-                        item.id,
-                        {"status": item.status, "last_done": item.last_done},
-                        {"status": "done", "last_done": "2025-04-18"},
-                    ]
-                }
-            )
+        migrated = storage2.store.find_one(id=legacy_periodic_id)
+        assert isinstance(migrated, Folder)
+        assert migrated.is_periodic is True
+        assert migrated.period == "1w"
+        # Startup spawned overdue occurrences into proj in rank order
+        spawned_from_legacy = sorted(
+            (
+                t
+                for t in storage2.store.find(type=TaskItem, parent_id=proj.id)
+                if isinstance(t, TaskItem) and t.metadata.get("periodic-host") == legacy_periodic_id
+            ),
+            key=lambda t: t.rank,
         )
-        assert storage2.rollover_periodic_items(today="2025-04-23") == 0
-        mid = storage2.store.find_one(id=created.id)
-        assert isinstance(mid, TaskItem) and mid.status == "done" and mid.next_due == "2025-04-17"
+        assert len(spawned_from_legacy) >= 1
+        assert spawned_from_legacy[0].importance == 6.5
+        assert spawned_from_legacy[0].frozen_until == "2025-04-17"
+        assert spawned_from_legacy[0].frozen_since == "2025-04-10"
 
-        assert storage2.rollover_periodic_items(today="2025-04-24") == 1
-        rolled = storage2.store.find_one(id=created.id)
-        assert isinstance(rolled, TaskItem)
-        assert rolled.status == "ready"
-        assert rolled.next_due == "2025-04-24"
-        assert rolled.last_done == "2025-04-18"
-        assert rolled.period_history == [
-            {"due": "2025-04-10", "completed_at": "2025-04-09"},
-            {"due": "2025-04-17", "completed_at": "2025-04-18"},
+        # 4. Template-children deep-copy spawn: Folder + dependent TaskItems inside a Periodic host
+        host = storage2.add_folder(
+            title="Monthly checklist",
+            parent_id=proj.id,
+            is_periodic=True,
+            period="1m",
+            next_due="2026-04-01",
+            importance=7.0,
+        )
+        tpl_folder = storage2.add_folder(title="Monthly run", parent_id=host.id)
+        tpl_a = storage2.add_item(title="Export invoices", parent_id=tpl_folder.id, importance=8.0)
+        tpl_b = storage2.add_item(
+            title="Send summary",
+            parent_id=tpl_folder.id,
+            depends_on=[tpl_a.id],
+        )
+
+        # Before due date -> no spawn
+        assert storage2.spawn_periodic_items(today="2026-03-31") == 0
+        # On due date -> spawns deep-copied Folder into proj right after host, remapping deps & inheriting importance
+        assert storage2.spawn_periodic_items(today="2026-04-01") == 1
+        updated_host = storage2.store.find_one(id=host.id)
+        assert isinstance(updated_host, Folder) and updated_host.next_due == "2026-05-01"
+
+        spawned_folders = [
+            f
+            for f in storage2.store.find(type=Folder, parent_id=proj.id)
+            if isinstance(f, Folder) and f.metadata.get("periodic-host") == host.id
         ]
+        assert len(spawned_folders) == 1
+        sf = spawned_folders[0]
+        assert sf.title == "Monthly run (2026-04-01)"
+        assert sf.is_periodic is False
+        assert sf.rank > updated_host.rank
+
+        spawned_kids = sorted(
+            (t for t in storage2.store.find(type=TaskItem, parent_id=sf.id) if isinstance(t, TaskItem)),
+            key=lambda t: t.rank,
+        )
+        assert [k.title for k in spawned_kids] == ["Export invoices", "Send summary"]
+        assert spawned_kids[0].importance == 8.0
+        assert spawned_kids[1].importance == 7.0  # inherited from host
+        assert spawned_kids[0].frozen_until == "2026-04-01"
+        assert spawned_kids[0].frozen_since == "2026-03-01"
+        assert spawned_kids[1].depends_on == [spawned_kids[0].id]  # internal dep remapped!
+        assert spawned_kids[0].id != tpl_a.id and spawned_kids[1].id != tpl_b.id
+
+        # Repeated spawn call before May 1 is a no-op
+        assert storage2.spawn_periodic_items(today="2026-04-15") == 0
     finally:
         storage2.stop()
 

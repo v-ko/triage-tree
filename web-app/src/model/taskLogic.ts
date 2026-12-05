@@ -312,6 +312,31 @@ export function upcomingPeriodicDueDate(
   }
 }
 
+export function previousPeriodicDueDate(
+  period: string | null | undefined,
+  currentDue: string,
+  periodDaysRaw?: string | null
+): string {
+  const parsed = parsePeriodSpec(period);
+  if (!parsed || !/^\d{4}-\d{2}-\d{2}$/.test(currentDue)) {
+    return addDaysIso(-1, currentDue);
+  }
+  if (parsed.unit === "w") {
+    const days = parsePeriodDays(periodDaysRaw);
+    if (days.length > 0) {
+      const wd = isoWeekday(currentDue);
+      const earlier = days.filter((d) => d < wd);
+      if (earlier.length > 0) {
+        return addDaysIso(-(wd - earlier[earlier.length - 1]), currentDue);
+      }
+      const curMonday = addDaysIso(-(wd - 1), currentDue);
+      const prevMonday = addDaysIso(-parsed.count * 7, curMonday);
+      return addDaysIso(days[days.length - 1] - 1, prevMonday);
+    }
+  }
+  return addPeriodIso(`${parsed.count}${parsed.unit}`, currentDue, -1);
+}
+
 export interface TaskFieldsInput {
   status: IssueStatus;
   frozen: boolean;
@@ -320,7 +345,6 @@ export interface TaskFieldsInput {
   period: string | null;
   periodDays: string | null;
   nextDue: string | null;
-  lastDone: string | null;
   hasAssignee?: boolean;
   metadata?: ItemMetadata;
 }
@@ -342,14 +366,6 @@ export function isFrozenRipenedTask(
 
 export function isPeriodicTask(task: Pick<TaskFieldsInput, "period">): boolean {
   return Boolean(parsePeriodSpec(task.period));
-}
-
-export function isPeriodicDueTask(
-  task: Pick<TaskFieldsInput, "status" | "period" | "nextDue">,
-  today: string = todayIso()
-): boolean {
-  if (!isPeriodicTask(task) || isClosedStatus(task.status)) return false;
-  return Boolean(!task.nextDue || task.nextDue <= today);
 }
 
 export interface DerivedNodeState {
@@ -383,7 +399,7 @@ export interface RollupNodeInput extends TaskFieldsInput {
 export function computeDerivedNodeStates(
   nodesById: ReadonlyMap<string, RollupNodeInput>,
   childrenByParentId: ReadonlyMap<string, readonly RollupNodeInput[]>,
-  today: string = todayIso()
+  _today: string = todayIso()
 ): Map<string, DerivedNodeState> {
   const memo = new Map<string, DerivedNodeState>();
   const visiting = new Set<string>();
@@ -420,8 +436,7 @@ export function computeDerivedNodeStates(
       !ownReviewNeeded &&
       !ownTestingNeeded &&
       node.status === "ready";
-    const ownPeriodic =
-      !ownClosed && isPeriodicTask(node) && !isPeriodicDueTask(node, today);
+    const ownPeriodic = !ownClosed && isPeriodicTask(node);
     const ownFrozen = !ownClosed && isFrozenTask(node);
 
     let result: DerivedNodeState = {
@@ -436,7 +451,7 @@ export function computeDerivedNodeStates(
       settled: false,
     };
 
-    if (node.nodeKind === "folder" && !ownDone && !ownFrozen) {
+    if (node.nodeKind === "folder" && !ownDone && !ownFrozen && !ownPeriodic) {
       const kids = (childrenByParentId.get(id) || []).filter((k) => !k.archivedAt);
       if (kids.length > 0) {
         const kidResults = kids.map((k) => ({ node: k, state: evalNode(k.id) }));
@@ -702,8 +717,7 @@ export function computePeriodPhase(
   createdAt?: string,
   today: string = todayIso()
 ): PeriodPhaseInfo | null {
-  const periodicDone = task.status === "done" && isPeriodicTask(task);
-  if (isClosedStatus(task.status) && !periodicDone) return null;
+  if (isClosedStatus(task.status)) return null;
 
   const horizonOpt = PRIORITY_HORIZON_OPTIONS.find((o) => o.value === scale);
   const scaleDays =
@@ -716,8 +730,7 @@ export function computePeriodPhase(
     until: string,
     sinceIso: string | null | undefined,
     ripened: boolean,
-    periodSpec?: string,
-    donePrefix: boolean = false
+    periodSpec?: string
   ): PeriodPhaseInfo => {
     const kindLabel =
       kind === "periodic"
@@ -732,9 +745,7 @@ export function computePeriodPhase(
         overflow: false,
         ripened,
         label: until,
-        tooltip: donePrefix
-          ? `Done this cycle · ${kindLabel} (next ${until})`
-          : `${kindLabel} ${until}`,
+        tooltip: `${kindLabel} ${until}`,
       };
     }
 
@@ -774,8 +785,12 @@ export function computePeriodPhase(
     }
 
     const baseTooltip = ripened
-      ? `${kindLabel} reached ${until}`
-      : `${kindLabel}: starts ${until} (${daysLeft}d left, ${pct}% of span)`;
+      ? kind === "periodic"
+        ? `${kindLabel} · next spawn ${until}`
+        : `${kindLabel} reached ${until}`
+      : kind === "periodic"
+        ? `${kindLabel} · next spawn ${until} (${daysLeft}d left)`
+        : `${kindLabel}: starts ${until} (${daysLeft}d left, ${pct}% of span)`;
 
     return {
       kind,
@@ -783,35 +798,18 @@ export function computePeriodPhase(
       overflow,
       ripened,
       label: ripened ? "now" : formatRemainingDays(daysLeft),
-      tooltip: donePrefix ? `Done this cycle · ${baseTooltip}` : baseTooltip,
+      tooltip: baseTooltip,
     };
   };
 
   if (isPeriodicTask(task)) {
     const periodSpec = normalizePeriodSpec(task.period);
-    if (periodicDone) {
-      const upcoming = upcomingPeriodicDueDate(
-        periodSpec,
-        task.nextDue,
-        task.lastDone,
-        task.periodDays,
-        today
-      );
-      return evalTimed(
-        "periodic",
-        upcoming,
-        task.lastDone || today,
-        upcoming <= today,
-        periodSpec,
-        true
-      );
-    }
     if (task.nextDue) {
       return evalTimed(
         "periodic",
         task.nextDue,
-        task.lastDone,
-        isPeriodicDueTask(task, today),
+        null,
+        task.nextDue <= today,
         periodSpec
       );
     }
@@ -821,7 +819,7 @@ export function computePeriodPhase(
       overflow: false,
       ripened: true,
       label: "now",
-      tooltip: `Periodic (${periodSpec}) — start now`,
+      tooltip: `${formatPeriodSummary(periodSpec, "", task.periodDays)} · ready to spawn`,
     };
   }
 
