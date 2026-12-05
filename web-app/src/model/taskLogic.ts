@@ -337,6 +337,95 @@ export function previousPeriodicDueDate(
   return addPeriodIso(`${parsed.count}${parsed.unit}`, currentDue, -1);
 }
 
+export interface PeriodicScheduleDates {
+  /** Latest scheduled occurrence <= today. */
+  current: string;
+  /** Earliest scheduled occurrence > today. */
+  next: string;
+  /** Occurrence immediately preceding `current`. */
+  currentSince: string;
+  /** Occurrence immediately preceding `next` (== `current`). */
+  nextSince: string;
+}
+
+/**
+ * Purely compute `(current <= today, next > today)` for a periodic schedule
+ * from `(period, periodDays, anchor)` without any mutable cursor.
+ */
+export function computePeriodicSchedule(
+  period: string | null | undefined,
+  periodDaysRaw?: string | null,
+  anchorRaw?: string | null,
+  today: string = todayIso()
+): PeriodicScheduleDates | null {
+  const parsed = parsePeriodSpec(period);
+  if (!parsed) return null;
+  const { count, unit } = parsed;
+  const cleanAnchor = (anchorRaw || "").trim().slice(0, 10);
+  const anchor = /^\d{4}-\d{2}-\d{2}$/.test(cleanAnchor) ? cleanAnchor : today;
+
+  let current = today;
+  let next = addDaysIso(1, today);
+
+  if (unit === "d") {
+    const diffDays = Math.round(
+      (Date.parse(today + "T00:00:00Z") - Date.parse(anchor + "T00:00:00Z")) / DAY_MS
+    );
+    const k = Math.floor(diffDays / count);
+    current = addDaysIso(k * count, anchor);
+    next = addDaysIso((k + 1) * count, anchor);
+  } else if (unit === "w") {
+    const parsedDays = parsePeriodDays(periodDaysRaw);
+    const days = parsedDays.length > 0 ? parsedDays : [isoWeekday(anchor)];
+    const anchorMonday = addDaysIso(-(isoWeekday(anchor) - 1), anchor);
+    const todayMonday = addDaysIso(-(isoWeekday(today) - 1), today);
+    const weeksDiff = Math.floor(
+      Math.round(
+        (Date.parse(todayMonday + "T00:00:00Z") - Date.parse(anchorMonday + "T00:00:00Z")) / DAY_MS
+      ) / 7
+    );
+    const b0 = Math.floor(weeksDiff / count);
+    const cands: string[] = [];
+    for (const b of [b0 - 1, b0, b0 + 1]) {
+      const bucketMonday = addDaysIso(b * count * 7, anchorMonday);
+      for (const wd of days) {
+        cands.push(addDaysIso(wd - 1, bucketMonday));
+      }
+    }
+    cands.sort();
+    const past = cands.filter((d) => d <= today);
+    const future = cands.filter((d) => d > today);
+    current = past[past.length - 1] ?? today;
+    next = future[0] ?? addDaysIso(7 * count, current);
+  } else {
+    const step = unit === "m" ? count : count * 12;
+    const anchorDate = new Date(anchor + "T00:00:00Z");
+    const todayDate = new Date(today + "T00:00:00Z");
+    const monthsDiff =
+      (todayDate.getUTCFullYear() - anchorDate.getUTCFullYear()) * 12 +
+      (todayDate.getUTCMonth() - anchorDate.getUTCMonth());
+    const k0 = Math.floor(monthsDiff / step);
+    const spec = `${count}${unit}`;
+    const cands: string[] = [];
+    for (const k of [k0 - 1, k0, k0 + 1, k0 + 2]) {
+      cands.push(addPeriodIso(spec, anchor, k));
+    }
+    cands.sort();
+    const past = cands.filter((d) => d <= today);
+    const future = cands.filter((d) => d > today);
+    current = past[past.length - 1] ?? today;
+    next = future[0] ?? addPeriodIso(spec, current, 1);
+  }
+
+  const currentSince = previousPeriodicDueDate(`${count}${unit}`, current, periodDaysRaw);
+  return {
+    current,
+    next,
+    currentSince,
+    nextSince: current,
+  };
+}
+
 export interface TaskFieldsInput {
   status: IssueStatus;
   frozen: boolean;
@@ -344,7 +433,7 @@ export interface TaskFieldsInput {
   frozenSince: string | null;
   period: string | null;
   periodDays: string | null;
-  nextDue: string | null;
+  periodAnchor: string | null;
   hasAssignee?: boolean;
   metadata?: ItemMetadata;
 }
@@ -804,14 +893,10 @@ export function computePeriodPhase(
 
   if (isPeriodicTask(task)) {
     const periodSpec = normalizePeriodSpec(task.period);
-    if (task.nextDue) {
-      return evalTimed(
-        "periodic",
-        task.nextDue,
-        null,
-        task.nextDue <= today,
-        periodSpec
-      );
+    const anchor = task.periodAnchor || (createdAt ? createdAt.slice(0, 10) : today);
+    const sched = computePeriodicSchedule(periodSpec, task.periodDays, anchor, today);
+    if (sched) {
+      return evalTimed("periodic", sched.next, sched.current, false, periodSpec);
     }
     return {
       kind: "periodic",

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
+from datetime import date
 from pathlib import Path
 
 import sivkit
@@ -93,10 +94,15 @@ def create_app(
         refresh_task = asyncio.create_task(worktrees.refresh_all_projects())
 
         async def _periodic_spawn_loop() -> None:
+            last_checked_day = date.today().isoformat()
             while True:
                 await asyncio.sleep(60)
+                cur_day = date.today().isoformat()
+                if cur_day == last_checked_day:
+                    continue
+                last_checked_day = cur_day
                 try:
-                    spawned = storage.spawn_periodic_items()
+                    spawned = storage.spawn_periodic_items(today=cur_day)
                     if spawned:
                         log.info("Spawned %d periodic occurrence issue(s)", spawned)
                 except Exception:

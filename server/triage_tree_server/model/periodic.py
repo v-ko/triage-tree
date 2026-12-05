@@ -1,14 +1,24 @@
-"""Pure cadence and period-rollover helpers for periodic TaskItems."""
+"""Pure schedule math for Periodic template hosts (stateless, derived from cadence + anchor + today)."""
 
 from __future__ import annotations
 
 import calendar
 import re
+from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any
 
 _PERIOD_RE = re.compile(r"^(\d+)([dwmy])$", re.IGNORECASE)
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+@dataclass(frozen=True)
+class PeriodicScheduleDates:
+    """Derived cycle dates around `today` for a Periodic host."""
+
+    current: str  # Latest scheduled occurrence <= today
+    next: str  # Earliest scheduled occurrence > today
+    current_since: str  # Occurrence immediately before `current`
+    next_since: str  # Occurrence immediately before `next` (== current)
 
 
 def parse_period_spec(raw: str | None) -> tuple[int, str] | None:
@@ -47,10 +57,13 @@ def parse_period_days(raw: str | None) -> list[int]:
 
 
 def _parse_iso_date(raw: str | None) -> date | None:
-    if not raw or not _ISO_DATE_RE.match(raw.strip()):
+    if not raw:
+        return None
+    clean = raw.strip()[:10]
+    if not _ISO_DATE_RE.match(clean):
         return None
     try:
-        return date.fromisoformat(raw.strip())
+        return date.fromisoformat(clean)
     except ValueError:
         return None
 
@@ -78,59 +91,6 @@ def add_period_date(period: str, anchor: date, multiplier: int = 1) -> date:
     return _add_months(anchor, n * 12)
 
 
-def upcoming_periodic_due_date(
-    period: str | None,
-    current_next_due: str | None,
-    completed_on: str | None,
-    period_days_raw: str | None = None,
-    today: str | None = None,
-) -> str:
-    """Compute the start/due date of the next cycle after completing the current one.
-
-    Advances strictly past ``max(current_next_due, completed_on)`` while preserving
-    the cadence anchor (weekday set / week-stride for weekly specs, day-of-month
-    for monthly/yearly specs) so late completions do not cause schedule drift.
-    """
-    parsed = parse_period_spec(period)
-    today_date = _parse_iso_date(today) or date.today()
-    cur_date = _parse_iso_date(current_next_due)
-    done_date = _parse_iso_date(completed_on)
-
-    anchor = cur_date or done_date or today_date
-    threshold = max(d for d in (cur_date, done_date) if d is not None) if (cur_date or done_date) else today_date
-
-    if parsed is None:
-        return (threshold + timedelta(days=1)).isoformat()
-
-    count, unit = parsed
-    if unit == "w":
-        days = parse_period_days(period_days_raw)
-        if days:
-            # Step week-buckets of size `count` from the anchor's Monday so multi-week
-            # parity (e.g. every 2 weeks) stays pinned to the anchor's schedule.
-            anchor_monday = anchor - timedelta(days=anchor.isoweekday() - 1)
-            threshold_monday = threshold - timedelta(days=threshold.isoweekday() - 1)
-            weeks_diff = (threshold_monday - anchor_monday).days // 7
-            bucket = max(0, weeks_diff // count)
-            while True:
-                bucket_monday = anchor_monday + timedelta(days=bucket * count * 7)
-                for wd in days:
-                    cand = bucket_monday + timedelta(days=wd - 1)
-                    if cand > threshold:
-                        return cand.isoformat()
-                bucket += 1
-
-    # Daily, monthly, yearly, or weekly without explicit weekday filter:
-    # advance whole-period multiples from `anchor` until strictly after `threshold`.
-    spec = f"{count}{unit}"
-    k = 1
-    while True:
-        cand = add_period_date(spec, anchor, k)
-        if cand > threshold:
-            return cand.isoformat()
-        k += 1
-
-
 def previous_periodic_due_date(
     period: str | None,
     current_due: str,
@@ -155,48 +115,93 @@ def previous_periodic_due_date(
     return add_period_date(f"{count}{unit}", cur_date, -1).isoformat()
 
 
-def compute_periodic_spawns(
+def compute_periodic_schedule(
+    period: str | None,
+    period_days_raw: str | None = None,
+    anchor: str | None = None,
+    today: str | None = None,
+) -> PeriodicScheduleDates | None:
+    """Purely compute `(current <= today, next > today)` for a periodic schedule."""
+    parsed = parse_period_spec(period)
+    if parsed is None:
+        return None
+    today_date = _parse_iso_date(today) or date.today()
+    anchor_date = _parse_iso_date(anchor) or today_date
+    count, unit = parsed
+
+    if unit == "d":
+        diff_days = (today_date - anchor_date).days
+        k = diff_days // count
+        cur_date = anchor_date + timedelta(days=k * count)
+        nxt_date = anchor_date + timedelta(days=(k + 1) * count)
+    elif unit == "w":
+        days = parse_period_days(period_days_raw) or [anchor_date.isoweekday()]
+        anchor_monday = anchor_date - timedelta(days=anchor_date.isoweekday() - 1)
+        today_monday = today_date - timedelta(days=today_date.isoweekday() - 1)
+        weeks_diff = (today_monday - anchor_monday).days // 7
+        b0 = weeks_diff // count
+        cands: list[date] = []
+        for b in (b0 - 1, b0, b0 + 1):
+            bucket_monday = anchor_monday + timedelta(days=b * count * 7)
+            for wd in days:
+                cands.append(bucket_monday + timedelta(days=wd - 1))
+        cands.sort()
+        cur_date = max(d for d in cands if d <= today_date)
+        nxt_date = min(d for d in cands if d > today_date)
+    else:
+        step = count if unit == "m" else count * 12
+        months_diff = (today_date.year - anchor_date.year) * 12 + (
+            today_date.month - anchor_date.month
+        )
+        k0 = months_diff // step
+        cands = [_add_months(anchor_date, k * step) for k in (k0 - 1, k0, k0 + 1, k0 + 2)]
+        cands.sort()
+        cur_date = max(d for d in cands if d <= today_date)
+        nxt_date = min(d for d in cands if d > today_date)
+
+    cur_iso = cur_date.isoformat()
+    nxt_iso = nxt_date.isoformat()
+    cur_since = previous_periodic_due_date(f"{count}{unit}", cur_iso, period_days_raw)
+    return PeriodicScheduleDates(
+        current=cur_iso,
+        next=nxt_iso,
+        current_since=cur_since,
+        next_since=cur_iso,
+    )
+
+
+def compute_periodic_current_due(
     *,
     is_periodic: bool,
     period: str | None,
     period_days: str | None,
-    next_due: str | None,
+    period_anchor: str | None,
+    created_at: str | None = None,
     frozen: bool = False,
     done: bool = False,
     archived_at: str | None = None,
     today: str | None = None,
-    max_spawns: int = 60,
-) -> tuple[list[tuple[str, str]], str] | None:
-    """Return ``([(occurrence_iso, since_iso), ...], new_next_due)`` for due occurrences, or None."""
+) -> tuple[str, str] | None:
+    """Return `(current_occ_iso, since_iso)` eligible for auto-spawn on `today`, or `None`.
+
+    Only returns a due occurrence when `current_occ >= anchor_date` so future anchors
+    (or occurrences from before a newly created host existed) are not auto-spawned.
+    """
     if not is_periodic or archived_at or done or frozen:
         return None
     norm = normalize_period_spec(period)
     if not norm:
         return None
-
     today_date = _parse_iso_date(today) or date.today()
-    cur_date = _parse_iso_date(next_due) or today_date
-    if cur_date > today_date:
+    anchor_date = _parse_iso_date(period_anchor) or _parse_iso_date(created_at) or today_date
+    sched = compute_periodic_schedule(
+        norm,
+        period_days,
+        anchor=anchor_date.isoformat(),
+        today=today_date.isoformat(),
+    )
+    if sched is None:
         return None
-
-    spawns: list[tuple[str, str]] = []
-    today_iso = today_date.isoformat()
-    while cur_date <= today_date and len(spawns) < max_spawns:
-        occ_iso = cur_date.isoformat()
-        since_iso = previous_periodic_due_date(norm, occ_iso, period_days)
-        spawns.append((occ_iso, since_iso))
-        next_iso = upcoming_periodic_due_date(
-            norm,
-            occ_iso,
-            occ_iso,
-            period_days,
-            today=today_iso,
-        )
-        next_date = date.fromisoformat(next_iso)
-        if next_date <= cur_date:
-            break
-        cur_date = next_date
-
-    if not spawns:
+    if sched.current < anchor_date.isoformat():
         return None
-    return (spawns, cur_date.isoformat())
+    return (sched.current, sched.current_since)

@@ -88,6 +88,7 @@ class CreateFolderRequest(BaseModel):
     is_periodic: bool = False
     period: str | None = None
     period_days: str | None = None
+    period_anchor: str | None = None
     next_due: str | None = None
     done: bool = False
     importance: float = 0.0
@@ -343,7 +344,7 @@ def build_router(
                 is_periodic=req.is_periodic,
                 period=req.period,
                 period_days=req.period_days,
-                next_due=req.next_due,
+                period_anchor=req.period_anchor or req.next_due,
                 done=req.done,
                 importance=req.importance,
                 frozen=req.frozen,

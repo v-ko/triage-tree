@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,10 +27,7 @@ from triage_tree_server.model import (
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
 )
-from triage_tree_server.model.periodic import (
-    normalize_period_spec,
-    upcoming_periodic_due_date,
-)
+from triage_tree_server.model.periodic import normalize_period_spec
 from triage_tree_server.t3_uri import parse_t3_thread_uri
 
 log = logging.getLogger(__name__)
@@ -614,12 +612,11 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         raw_period = normalize_period_spec(old.get("period"))
         if raw_period:
             raw_days = str(old.get("period_days") or "").strip() or None
-            raw_next_due = str(old.get("next_due") or "").strip() or None
-            raw_last_done = str(old.get("last_done") or "").strip() or None
-            if old.get("status") == "done":
-                raw_next_due = upcoming_periodic_due_date(
-                    raw_period, raw_next_due, raw_last_done or raw_next_due, raw_days
-                )
+            raw_anchor = (
+                str(old.get("period_anchor") or old.get("next_due") or old.get("created_at") or "")
+                .strip()[:10]
+                or None
+            )
             folder_dict = {
                 "id": old.get("id", ent_id),
                 "parent_id": str(old.get("parent_id") or TREE_ROOT_ID),
@@ -631,7 +628,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
                 "is_periodic": True,
                 "period": raw_period,
                 "period_days": raw_days,
-                "next_due": raw_next_due,
+                "period_anchor": raw_anchor,
                 "done": False,
                 "importance": max(
                     0.0, min(10.0, round(_parse_float(old.get("importance", 0.0), 0.0), 1))
@@ -705,6 +702,68 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             "Migrated %d TaskItems (testing-needed -> qa-needed) and removed %d legacy test QueuedActions in %s",
             migrated_qa_items,
             removed_test_queue,
+            db_path,
+        )
+
+    # 8. Migrate Folder `next_due` -> `period_anchor` and backfill `periodic-occ` on spawned items
+    migrated_anchors = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Folder'"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(old, dict):
+            continue
+        changed = False
+        if "next_due" in old:
+            legacy_due = str(old.pop("next_due") or "").strip() or None
+            if old.get("is_periodic") and not old.get("period_anchor"):
+                created_day = str(old.get("created_at") or "").strip()[:10] or None
+                old["period_anchor"] = created_day or legacy_due
+            elif "period_anchor" not in old:
+                old["period_anchor"] = None
+            changed = True
+        if changed:
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            migrated_anchors += 1
+
+    backfilled_occ = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name IN ('TaskItem', 'Folder')"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(old, dict):
+            continue
+        meta = old.get("metadata")
+        if not isinstance(meta, dict) or not str(meta.get("periodic-host") or "").strip():
+            continue
+        if str(meta.get("periodic-occ") or "").strip():
+            continue
+        occ = str(old.get("frozen_until") or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", occ):
+            m = re.search(r"\((\d{4}-\d{2}-\d{2})\)\s*$", str(old.get("title") or ""))
+            occ = m.group(1) if m else ""
+        if occ:
+            meta["periodic-occ"] = occ
+            old["metadata"] = meta
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            backfilled_occ += 1
+    if migrated_anchors or backfilled_occ:
+        log.info(
+            "Migrated %d Folders (next_due -> period_anchor) and backfilled periodic-occ on %d spawned items in %s",
+            migrated_anchors,
+            backfilled_occ,
             db_path,
         )
 

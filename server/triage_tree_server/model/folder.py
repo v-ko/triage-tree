@@ -18,7 +18,7 @@ class Folder(TreeNode):
     is_periodic: bool = False
     period: str | None = None
     period_days: str | None = None
-    next_due: str | None = None
+    period_anchor: str | None = None
     done: bool = False
     importance: float = 0.0
     frozen: bool = False

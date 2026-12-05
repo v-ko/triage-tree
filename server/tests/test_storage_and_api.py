@@ -630,24 +630,29 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
 
 
 def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
+    import attrs
     from triage_tree_server.model.periodic import (
-        compute_periodic_spawns,
+        compute_periodic_current_due,
+        compute_periodic_schedule,
         previous_periodic_due_date,
-        upcoming_periodic_due_date,
     )
 
-    # 1. Cadence anchor preservation and previous/spawn occurrence helpers
-    assert upcoming_periodic_due_date("1w", "2026-04-25", "2026-04-20") == "2026-05-02"
-    assert upcoming_periodic_due_date("1m", "2026-01-31", "2026-03-05") == "2026-03-31"
-    assert upcoming_periodic_due_date("2w", "2026-04-06", "2026-04-14", "1,5") == "2026-04-20"
-    assert previous_periodic_due_date("1w", "2026-04-10", "1,5") == "2026-04-06"
+    # 1. Pure schedule math: 2d, weekly weekdays, monthly clamping, and anchor gating
+    s2d = compute_periodic_schedule("2d", None, anchor="2026-12-05", today="2026-12-05")
+    assert s2d is not None and s2d.current == "2026-12-05" and s2d.next == "2026-12-07"
+    s2d_mid = compute_periodic_schedule("2d", None, anchor="2026-12-05", today="2026-12-06")
+    assert s2d_mid is not None and s2d_mid.current == "2026-12-05" and s2d_mid.next == "2026-12-07"
+    sw = compute_periodic_schedule("1w", "1,2,3,4,5", anchor="2026-12-05", today="2026-12-05")
+    assert sw is not None and sw.current == "2026-12-04" and sw.next == "2026-12-07"
+    sm = compute_periodic_schedule("1m", None, anchor="2026-01-31", today="2026-03-05")
+    assert sm is not None and sm.current == "2026-02-28" and sm.next == "2026-03-31"
     assert previous_periodic_due_date("2w", "2026-04-20", "1,5") == "2026-04-10"
     assert (
-        compute_periodic_spawns(
+        compute_periodic_current_due(
             is_periodic=True,
             period="1w",
             period_days=None,
-            next_due="2026-05-02",
+            period_anchor="2026-05-02",
             today="2026-05-01",
         )
         is None
@@ -729,7 +734,8 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    # 3. Restart storage: legacy periodic TaskItem migrates to Periodic Folder and spawns siblings
+    # 3. Restart storage: legacy periodic TaskItem migrates to Periodic Folder (period_anchor)
+    #    and startup spawns ONLY the single current cycle occurrence (no historical backlog flood)
     storage2 = StorageService(tmp_path)
     storage2.start()
     try:
@@ -743,27 +749,25 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert isinstance(migrated, Folder)
         assert migrated.is_periodic is True
         assert migrated.period == "1w"
-        # Startup spawned overdue occurrences into proj in rank order
-        spawned_from_legacy = sorted(
-            (
-                t
-                for t in storage2.store.find(type=TaskItem, parent_id=proj.id)
-                if isinstance(t, TaskItem) and t.metadata.get("periodic-host") == legacy_periodic_id
-            ),
-            key=lambda t: t.rank,
-        )
-        assert len(spawned_from_legacy) >= 1
+        assert migrated.period_anchor == "2025-04-10"
+        spawned_from_legacy = [
+            t
+            for t in storage2.store.find(type=TaskItem, parent_id=proj.id)
+            if isinstance(t, TaskItem) and t.metadata.get("periodic-host") == legacy_periodic_id
+        ]
+        assert len(spawned_from_legacy) == 1
         assert spawned_from_legacy[0].importance == 6.5
-        assert spawned_from_legacy[0].frozen_until == "2025-04-17"
-        assert spawned_from_legacy[0].frozen_since == "2025-04-10"
+        assert spawned_from_legacy[0].metadata.get("periodic-occ") == spawned_from_legacy[0].frozen_until
 
-        # 4. Template-children deep-copy spawn: Folder + dependent TaskItems inside a Periodic host
+        # 4. Purely derived template-children spawn, archive suppression, delete-to-respawn, and next cycle
+        # Freeze legacy host so synthetic `today` dates below only exercise `host`
+        storage2.store.update_one(attrs.evolve(migrated, frozen=True))
         host = storage2.add_folder(
             title="Monthly checklist",
             parent_id=proj.id,
             is_periodic=True,
             period="1m",
-            next_due="2026-04-01",
+            period_anchor="2026-04-01",
             importance=7.0,
         )
         tpl_folder = storage2.add_folder(title="Monthly run", parent_id=host.id)
@@ -774,12 +778,12 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             depends_on=[tpl_a.id],
         )
 
-        # Before due date -> no spawn
+        # Before anchor date -> no auto-spawn
         assert storage2.spawn_periodic_items(today="2026-03-31") == 0
-        # On due date -> spawns deep-copied Folder into proj right after host, remapping deps & inheriting importance
+        # On anchor date -> spawns deep-copied Folder into proj right after host without mutating period_anchor
         assert storage2.spawn_periodic_items(today="2026-04-01") == 1
         updated_host = storage2.store.find_one(id=host.id)
-        assert isinstance(updated_host, Folder) and updated_host.next_due == "2026-05-01"
+        assert isinstance(updated_host, Folder) and updated_host.period_anchor == "2026-04-01"
 
         spawned_folders = [
             f
@@ -789,6 +793,7 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert len(spawned_folders) == 1
         sf = spawned_folders[0]
         assert sf.title == "Monthly run (2026-04-01)"
+        assert sf.metadata.get("periodic-occ") == "2026-04-01"
         assert sf.is_periodic is False
         assert sf.rank > updated_host.rank
 
@@ -804,8 +809,18 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert spawned_kids[1].depends_on == [spawned_kids[0].id]  # internal dep remapped!
         assert spawned_kids[0].id != tpl_a.id and spawned_kids[1].id != tpl_b.id
 
-        # Repeated spawn call before May 1 is a no-op
+        # Repeated spawn check in same cycle is a no-op, EVEN AFTER archiving the spawned Folder!
         assert storage2.spawn_periodic_items(today="2026-04-15") == 0
+        storage2.store.update_one(attrs.evolve(sf, archived_at="2026-04-10T00:00:00Z"))
+        assert storage2.spawn_periodic_items(today="2026-04-20") == 0
+
+        # Hard-deleting the spawned occurrence allows startup/spawn check to recreate it
+        for n in [*spawned_kids, sf]:
+            storage2.store.remove_one(n)
+        assert storage2.spawn_periodic_items(today="2026-04-20") == 1
+
+        # Next cycle (May 1) spawns a fresh May occurrence cleanly
+        assert storage2.spawn_periodic_items(today="2026-05-01") == 1
     finally:
         storage2.stop()
 

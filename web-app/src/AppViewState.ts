@@ -42,6 +42,7 @@ import {
   clampTomatoes,
   computeDerivedNodeStates,
   computePeriodPhase,
+  computePeriodicSchedule,
   DerivedNodeState,
   horizonCutoffIso,
   horizonLabel,
@@ -326,8 +327,15 @@ export class FolderViewState extends ProjectedViewState {
   get periodDays(): string {
     return this._data.period_days || "";
   }
+  get periodAnchor(): string {
+    return this._data.period_anchor || "";
+  }
   get nextDue(): string {
-    return this._data.next_due || "";
+    if (!this.isPeriodicSelf) return "";
+    const anchor = this._data.period_anchor || this._data.created_at.slice(0, 10);
+    return (
+      computePeriodicSchedule(this.periodSpec, this.periodDays, anchor)?.next ?? ""
+    );
   }
   get importance(): number {
     return clampImportance(this._data.importance ?? 0);
@@ -356,7 +364,7 @@ export class FolderViewState extends ProjectedViewState {
         frozenSince: this._data.frozen_since ?? null,
         period: this.isPeriodicSelf ? this._data.period : null,
         periodDays: this.isPeriodicSelf ? this._data.period_days : null,
-        nextDue: this.isPeriodicSelf ? this._data.next_due : null,
+        periodAnchor: this.isPeriodicSelf ? this._data.period_anchor : null,
         metadata: this._data.metadata,
       },
       scale,
@@ -438,6 +446,9 @@ export class TaskItemViewState extends ProjectedViewState {
   get periodDays(): string {
     return "";
   }
+  get periodAnchor(): string {
+    return "";
+  }
   get nextDue(): string {
     return "";
   }
@@ -498,7 +509,7 @@ export class TaskItemViewState extends ProjectedViewState {
         frozenSince: this._data.frozen_since,
         period: null,
         periodDays: null,
-        nextDue: null,
+        periodAnchor: null,
         metadata: this._data.metadata,
       },
       scale,
@@ -642,6 +653,9 @@ export class NoteViewState extends ProjectedViewState {
     return "";
   }
   get periodDays(): string {
+    return "";
+  }
+  get periodAnchor(): string {
     return "";
   }
   get nextDue(): string {
@@ -1358,7 +1372,7 @@ export class AppViewState {
         frozenSince: node.frozenSince || null,
         period: node.periodSpec || null,
         periodDays: node.periodDays || null,
-        nextDue: node.nextDue || null,
+        periodAnchor: node.periodAnchor || null,
         archivedAt: node.archivedAt || null,
         hasAssignee,
         metadata: node.metadata,
@@ -1762,6 +1776,28 @@ export class AppViewState {
     if (!hostId) return null;
     const host = this.foldersById.get(hostId);
     return host && host.isPeriodicSelf ? host : null;
+  }
+
+  /**
+   * Return top-level spawned nodes (TaskItems / Folders, including done, rejected, and archived)
+   * linked to `hostId` for occurrence date `occIso`.
+   */
+  getPeriodicSpawnedNodes(hostId: string, occIso: string): TreeNodeViewState[] {
+    if (!hostId || !occIso) return [];
+    const matching: TreeNodeViewState[] = [];
+    const matchIds = new Set<string>();
+    const check = (node: TreeNodeViewState) => {
+      if (node.id === hostId) return;
+      if ((node.metadata["periodic-host"] || "").trim() !== hostId) return;
+      const occ = (node.metadata["periodic-occ"] || "").trim() || node.frozenUntil;
+      if (occ !== occIso) return;
+      matching.push(node);
+      matchIds.add(node.id);
+    };
+    for (const item of this.itemsById.values()) check(item);
+    for (const folder of this.foldersById.values()) check(folder);
+    // Keep only top-level spawned roots (exclude nested children of a spawned Folder)
+    return matching.filter((n) => !matchIds.has(n.parentId));
   }
 
   get kanbanLinkedTaskIds(): Set<string> {

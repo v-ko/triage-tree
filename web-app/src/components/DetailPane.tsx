@@ -7,7 +7,7 @@ import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
-  nextPeriodicDueDate,
+  computePeriodicSchedule,
   todayIso,
   type IssueStatus,
 } from "../model/TaskItem";
@@ -39,7 +39,7 @@ function draftFromItem(item: TreeNodeViewState): DetailDraft {
     frozenUntil: item.frozenUntil,
     period: item.periodSpec,
     periodDays: item.periodDays,
-    nextDue: item.nextDue,
+    periodAnchor: item.periodAnchor,
     t3ProjectId: item.t3ProjectId,
     isPrivate: item.isPrivateSelf,
     metadata: { ...item.metadata },
@@ -70,7 +70,7 @@ function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
     a.frozenUntil === b.frozenUntil &&
     a.period === b.period &&
     a.periodDays === b.periodDays &&
-    a.nextDue === b.nextDue &&
+    a.periodAnchor === b.periodAnchor &&
     a.t3ProjectId === b.t3ProjectId &&
     a.isPrivate === b.isPrivate &&
     isMetaEqual(a.metadata, b.metadata)
@@ -803,37 +803,55 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </span>
         </div>
 
-        {draftIsPeriodic && (
-          <PeriodicControl
-            key={item.id}
-            period={activeDraft.period}
-            periodDays={activeDraft.periodDays}
-            nextDue={activeDraft.nextDue}
-            canSpawn={Boolean(isStoredFolder && item.isPeriodicSelf)}
-            onCommit={(period, nextDue, periodDays) =>
-              updateDraft((cur) => ({
-                ...cur,
-                period,
-                nextDue,
-                periodDays,
-              }))
-            }
-            onSpawnPrevious={() => {
-              if (isDirty) {
-                treeActions.saveDetailDraft(state, item.id, activeDraft);
-                setDraft(null);
+        {draftIsPeriodic && (() => {
+          const periodicAnchor =
+            activeDraft.periodAnchor || item.createdAt.slice(0, 10) || todayIso();
+          const sched = computePeriodicSchedule(
+            activeDraft.period || "1w",
+            activeDraft.periodDays,
+            periodicAnchor,
+            todayIso()
+          );
+          const canSpawnHost = Boolean(isStoredFolder && item.isPeriodicSelf);
+          const currentSpawnedNodes =
+            canSpawnHost && sched ? state.getPeriodicSpawnedNodes(item.id, sched.current) : [];
+          const nextSpawnedNodes =
+            canSpawnHost && sched ? state.getPeriodicSpawnedNodes(item.id, sched.next) : [];
+          return (
+            <PeriodicControl
+              key={item.id}
+              period={activeDraft.period}
+              periodDays={activeDraft.periodDays}
+              periodAnchor={activeDraft.periodAnchor}
+              createdAt={item.createdAt}
+              canSpawn={canSpawnHost}
+              currentSpawnedNodes={currentSpawnedNodes}
+              nextSpawnedNodes={nextSpawnedNodes}
+              onCommit={(period, periodAnchor, periodDays) =>
+                updateDraft((cur) => ({
+                  ...cur,
+                  period,
+                  periodAnchor,
+                  periodDays,
+                }))
               }
-              treeActions.spawnPreviousPeriodicOccurrence(state, item.id);
-            }}
-            onSpawnNext={() => {
-              if (isDirty) {
-                treeActions.saveDetailDraft(state, item.id, activeDraft);
-                setDraft(null);
-              }
-              treeActions.spawnNextPeriodicOccurrence(state, item.id);
-            }}
-          />
-        )}
+              onSpawnCurrent={() => {
+                if (isDirty) {
+                  treeActions.saveDetailDraft(state, item.id, activeDraft);
+                  setDraft(null);
+                }
+                treeActions.spawnCurrentPeriodicOccurrence(state, item.id);
+              }}
+              onSpawnNext={() => {
+                if (isDirty) {
+                  treeActions.saveDetailDraft(state, item.id, activeDraft);
+                  setDraft(null);
+                }
+                treeActions.spawnNextPeriodicOccurrence(state, item.id);
+              }}
+            />
+          );
+        })()}
 
         <div>
           <span className="detail-label">Temperature</span>
@@ -1245,7 +1263,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                       done: val === "done",
                       ...(val ? { frozen: false } : {}),
                       ...(val === "done" || val === "rejected" ? { frozenUntil: "" } : {}),
-                      ...(val === "rejected" ? { period: "", periodDays: "", nextDue: "" } : {}),
+                      ...(val === "rejected" ? { period: "", periodDays: "", periodAnchor: "" } : {}),
                     }))
                   }
                 >
@@ -1281,7 +1299,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                           done: false,
                           frozenUntil: "",
                           period: cur.period || "1w",
-                          nextDue: cur.nextDue || nextPeriodicDueDate(cur.period || "1w", "", todayIso()),
+                          periodAnchor: cur.periodAnchor || todayIso(),
                         }
                       : k === "folder" || k === "project"
                         ? { done: cur.done || cur.status === "done" }

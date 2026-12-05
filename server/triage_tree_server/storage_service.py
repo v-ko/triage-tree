@@ -32,7 +32,7 @@ from triage_tree_server.model import (
     TreeNode,
 )
 from triage_tree_server.model.periodic import (
-    compute_periodic_spawns,
+    compute_periodic_current_due,
     normalize_period_spec,
 )
 from triage_tree_server.settings_file_adapter import SettingsFileAdapter
@@ -171,30 +171,51 @@ class StorageService:
             return [host.rank + step * (i + 1) for i in range(count)]
         return [host.rank + float(i + 1) for i in range(count)]
 
+    def _existing_periodic_spawns(self) -> set[tuple[str, str]]:
+        """Return `(host_id, occ_iso)` pairs already present anywhere in the store (including done/rejected/archived)."""
+        existing: set[tuple[str, str]] = set()
+        for cls in (TaskItem, Folder):
+            for ent in self.store.find(type=cls):
+                if not isinstance(ent, (TaskItem, Folder)):
+                    continue
+                host_id = str(ent.metadata.get("periodic-host") or "").strip()
+                if not host_id:
+                    continue
+                occ = str(ent.metadata.get("periodic-occ") or "").strip()
+                if not occ and isinstance(ent, TaskItem) and ent.frozen_until:
+                    occ = ent.frozen_until.strip()
+                if occ:
+                    existing.add((host_id, occ))
+        return existing
+
     def spawn_periodic_items(self, today: str | None = None) -> int:
-        """Spawn due occurrences for Periodic Folders into each host's parent and advance next_due."""
+        """Spawn the current cycle occurrence for Periodic Folders if no linked item exists yet."""
         changes: list[Change] = []
         spawned_count = 0
         now_iso = _now_iso()
+        existing_spawns = self._existing_periodic_spawns()
 
         for host in list(self.store.find(type=Folder)):
             if not isinstance(host, Folder) or not host.is_periodic:
                 continue
             if not self._is_periodic_host_active_in_tree(host):
                 continue
-            res = compute_periodic_spawns(
+            due = compute_periodic_current_due(
                 is_periodic=host.is_periodic,
                 period=host.period,
                 period_days=host.period_days,
-                next_due=host.next_due,
+                period_anchor=host.period_anchor,
+                created_at=host.created_at,
                 frozen=host.frozen,
                 done=host.done,
                 archived_at=host.archived_at,
                 today=today,
             )
-            if not res:
+            if not due:
                 continue
-            spawns, new_next_due = res
+            occ_iso, since_iso = due
+            if (host.id, occ_iso) in existing_spawns:
+                continue
 
             direct_children = self._collect_sorted_children(host.id)
             template_roots = [
@@ -204,127 +225,161 @@ class StorageService:
                 n for n in direct_children if isinstance(n, Note) and bool(n.url)
             ]
             per_spawn_roots = max(1, len(template_roots))
-            top_ranks = self._sibling_ranks_after(host, len(spawns) * per_spawn_roots)
+            top_ranks = self._sibling_ranks_after(host, per_spawn_roots)
             rank_cursor = 0
 
-            for occ_iso, since_iso in spawns:
-                if not template_roots:
-                    # 0-child Periodic host fallback: spawn 1 TaskItem from the host itself
-                    base_title = host.title.strip() or "Untitled"
-                    spawned_task = TaskItem(
-                        parent_id=host.parent_id,
-                        title=f"{base_title} ({occ_iso})",
-                        description=host.description,
-                        status="ready",
-                        importance=host.importance,
+            if not template_roots:
+                # 0-child Periodic host fallback: spawn 1 TaskItem from the host itself
+                base_title = host.title.strip() or "Untitled"
+                spawned_task = TaskItem(
+                    parent_id=host.parent_id,
+                    title=f"{base_title} ({occ_iso})",
+                    description=host.description,
+                    status="ready",
+                    importance=host.importance,
+                    frozen=False,
+                    frozen_until=occ_iso,
+                    frozen_since=since_iso,
+                    private=host.private,
+                    rank=top_ranks[rank_cursor],
+                    metadata={"periodic-host": host.id, "periodic-occ": occ_iso},
+                )
+                rank_cursor += 1
+                changes.append(Change.create(spawned_task))
+                spawned_count += 1
+                for att in host_attachments:
+                    att_copy = Note(
+                        parent_id=spawned_task.id,
+                        content=dict(att.content),
+                        style=dict(att.style),
+                        metadata=dict(att.metadata),
+                        rank=att.rank,
+                        created_at=now_iso,
+                        modified_at=now_iso,
+                        private=att.private,
+                    )
+                    changes.append(Change.create(att_copy))
+                existing_spawns.add((host.id, occ_iso))
+                continue
+
+            # Deep-copy the Periodic host's template children into host.parent_id
+            template_nodes: list[tuple[TreeNode, bool]] = []
+            id_map: dict[str, str] = {}
+            visited_tpl: set[str] = set()
+
+            def collect_subtree(node: TreeNode, is_root: bool) -> None:
+                if node.id in visited_tpl:
+                    return
+                visited_tpl.add(node.id)
+                id_map[node.id] = get_entity_id()
+                template_nodes.append((node, is_root))
+                for kid in self._collect_sorted_children(node.id):
+                    collect_subtree(kid, False)
+
+            for root_tpl in template_roots:
+                collect_subtree(root_tpl, True)
+
+            for tpl, is_root in template_nodes:
+                new_id = id_map[tpl.id]
+                new_parent = host.parent_id if is_root else id_map[tpl.parent_id]
+                new_rank = top_ranks[rank_cursor] if is_root else tpl.rank
+                if is_root:
+                    rank_cursor += 1
+
+                if isinstance(tpl, Folder):
+                    title = (
+                        f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
+                        if is_root
+                        else tpl.title
+                    )
+                    meta = dict(tpl.metadata)
+                    meta["periodic-host"] = host.id
+                    meta["periodic-occ"] = occ_iso
+                    cloned: TreeNode = Folder(
+                        id=new_id,
+                        parent_id=new_parent,
+                        rank=new_rank,
+                        created_at=now_iso,
+                        title=title,
+                        description=tpl.description,
+                        is_project=tpl.is_project,
+                        is_periodic=False,
+                        period=None,
+                        period_days=None,
+                        period_anchor=None,
+                        done=False,
+                        importance=tpl.importance,
+                        frozen=False,
+                        frozen_until=None,
+                        frozen_since=None,
+                        depends_on=[id_map.get(d, d) for d in tpl.depends_on],
+                        t3_project_id=tpl.t3_project_id,
+                        private=tpl.private or host.private,
+                        archived_at=None,
+                        metadata=meta,
+                    )
+                elif isinstance(tpl, TaskItem):
+                    title = (
+                        f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
+                        if is_root
+                        else tpl.title
+                    )
+                    meta = dict(tpl.metadata)
+                    meta["periodic-host"] = host.id
+                    meta["periodic-occ"] = occ_iso
+                    status = (
+                        tpl.status
+                        if tpl.status and tpl.status not in ("done", "rejected")
+                        else "ready"
+                    )
+                    imp = tpl.importance if tpl.importance > 0 else host.importance
+                    cloned = TaskItem(
+                        id=new_id,
+                        parent_id=new_parent,
+                        rank=new_rank,
+                        created_at=now_iso,
+                        title=title,
+                        description=tpl.description,
+                        status=status,
+                        importance=imp,
+                        tomatoes=0,
                         frozen=False,
                         frozen_until=occ_iso,
                         frozen_since=since_iso,
-                        private=host.private,
-                        rank=top_ranks[rank_cursor],
-                        metadata={"periodic-host": host.id},
+                        depends_on=[id_map.get(d, d) for d in tpl.depends_on],
+                        human_assignee=tpl.human_assignee,
+                        last_assignee_name=None,
+                        private=tpl.private or host.private,
+                        archived_at=None,
+                        external_ref=None,
+                        metadata=meta,
                     )
-                    rank_cursor += 1
-                    changes.append(Change.create(spawned_task))
-                    spawned_count += 1
-                    for att in host_attachments:
-                        att_copy = Note(
-                            parent_id=spawned_task.id,
-                            content=dict(att.content),
-                            style=dict(att.style),
-                            metadata=dict(att.metadata),
-                            rank=att.rank,
-                            created_at=now_iso,
-                            modified_at=now_iso,
-                            private=att.private,
-                        )
-                        changes.append(Change.create(att_copy))
-                    continue
-
-                # Deep-copy the Periodic host's template children into host.parent_id
-                template_nodes: list[tuple[TreeNode, bool]] = []
-                id_map: dict[str, str] = {}
-                visited_tpl: set[str] = set()
-
-                def collect_subtree(node: TreeNode, is_root: bool) -> None:
-                    if node.id in visited_tpl:
-                        return
-                    visited_tpl.add(node.id)
-                    id_map[node.id] = get_entity_id()
-                    template_nodes.append((node, is_root))
-                    for kid in self._collect_sorted_children(node.id):
-                        collect_subtree(kid, False)
-
-                for root_tpl in template_roots:
-                    collect_subtree(root_tpl, True)
-
-                for tpl, is_root in template_nodes:
-                    new_id = id_map[tpl.id]
-                    new_parent = host.parent_id if is_root else id_map[tpl.parent_id]
-                    new_rank = top_ranks[rank_cursor] if is_root else tpl.rank
-                    if is_root:
-                        rank_cursor += 1
-
-                    if isinstance(tpl, Folder):
-                        title = (
-                            f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
-                            if is_root
-                            else tpl.title
-                        )
-                        meta = dict(tpl.metadata)
+                else:
+                    assert isinstance(tpl, Note)
+                    if not tpl.url:
+                        raw_txt = str(tpl.content.get("text") or "")
+                        lines = raw_txt.splitlines()
+                        first = (lines[0].strip() if lines else "") or "Untitled"
+                        body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+                        title = f"{first} ({occ_iso})" if is_root else first
+                        meta = _clean_str_metadata(tpl.metadata)
                         meta["periodic-host"] = host.id
-                        cloned: TreeNode = Folder(
-                            id=new_id,
-                            parent_id=new_parent,
-                            rank=new_rank,
-                            created_at=now_iso,
-                            title=title,
-                            description=tpl.description,
-                            is_project=tpl.is_project,
-                            is_periodic=False,
-                            period=None,
-                            period_days=None,
-                            next_due=None,
-                            done=False,
-                            importance=tpl.importance,
-                            frozen=False,
-                            frozen_until=None,
-                            frozen_since=None,
-                            depends_on=[id_map.get(d, d) for d in tpl.depends_on],
-                            t3_project_id=tpl.t3_project_id,
-                            private=tpl.private or host.private,
-                            archived_at=None,
-                            metadata=meta,
-                        )
-                    elif isinstance(tpl, TaskItem):
-                        title = (
-                            f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
-                            if is_root
-                            else tpl.title
-                        )
-                        meta = dict(tpl.metadata)
-                        meta["periodic-host"] = host.id
-                        status = (
-                            tpl.status
-                            if tpl.status and tpl.status not in ("done", "rejected")
-                            else "ready"
-                        )
-                        imp = tpl.importance if tpl.importance > 0 else host.importance
+                        meta["periodic-occ"] = occ_iso
                         cloned = TaskItem(
                             id=new_id,
                             parent_id=new_parent,
                             rank=new_rank,
                             created_at=now_iso,
                             title=title,
-                            description=tpl.description,
-                            status=status,
-                            importance=imp,
+                            description=body,
+                            status="ready",
+                            importance=host.importance,
                             tomatoes=0,
                             frozen=False,
                             frozen_until=occ_iso,
                             frozen_since=since_iso,
-                            depends_on=[id_map.get(d, d) for d in tpl.depends_on],
-                            human_assignee=tpl.human_assignee,
+                            depends_on=[],
+                            human_assignee=None,
                             last_assignee_name=None,
                             private=tpl.private or host.private,
                             archived_at=None,
@@ -332,68 +387,26 @@ class StorageService:
                             metadata=meta,
                         )
                     else:
-                        assert isinstance(tpl, Note)
-                        if not tpl.url:
-                            raw_txt = str(tpl.content.get("text") or "")
-                            lines = raw_txt.splitlines()
-                            first = (lines[0].strip() if lines else "") or "Untitled"
-                            body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
-                            title = f"{first} ({occ_iso})" if is_root else first
-                            meta = _clean_str_metadata(tpl.metadata)
-                            meta["periodic-host"] = host.id
-                            cloned = TaskItem(
-                                id=new_id,
-                                parent_id=new_parent,
-                                rank=new_rank,
-                                created_at=now_iso,
-                                title=title,
-                                description=body,
-                                status="ready",
-                                importance=host.importance,
-                                tomatoes=0,
-                                frozen=False,
-                                frozen_until=occ_iso,
-                                frozen_since=since_iso,
-                                depends_on=[],
-                                human_assignee=None,
-                                last_assignee_name=None,
-                                private=tpl.private or host.private,
-                                archived_at=None,
-                                external_ref=None,
-                                metadata=meta,
-                            )
-                        else:
-                            cloned = Note(
-                                id=new_id,
-                                parent_id=new_parent,
-                                rank=new_rank,
-                                created_at=now_iso,
-                                modified_at=now_iso,
-                                content=dict(tpl.content),
-                                style=dict(tpl.style),
-                                metadata=dict(tpl.metadata),
-                                private=tpl.private or host.private,
-                                archived_at=None,
-                            )
-                    changes.append(Change.create(cloned))
-                    if is_root:
-                        spawned_count += 1
-
-            if host.next_due != new_next_due:
-                changes.append(Change.update(host, attrs.evolve(host, next_due=new_next_due)))
+                        cloned = Note(
+                            id=new_id,
+                            parent_id=new_parent,
+                            rank=new_rank,
+                            created_at=now_iso,
+                            modified_at=now_iso,
+                            content=dict(tpl.content),
+                            style=dict(tpl.style),
+                            metadata=dict(tpl.metadata),
+                            private=tpl.private or host.private,
+                            archived_at=None,
+                        )
+                changes.append(Change.create(cloned))
+                if is_root:
+                    spawned_count += 1
+            existing_spawns.add((host.id, occ_iso))
 
         if changes:
             self.store.apply_delta(Delta.from_changes(changes))
         return spawned_count
-
-    def _spawn_periodic_items_safe(self) -> None:
-        if self._reconciling:
-            return
-        self._reconciling = True
-        try:
-            self.spawn_periodic_items()
-        finally:
-            self._reconciling = False
 
     def stop(self) -> None:
         self.config_store.remove_on_changes_callback(self.settings_adapter.on_changes)
@@ -409,7 +422,6 @@ class StorageService:
         affected_task_ids: set[str] = set()
         human_won_ids: set[str] = set()
         preferred_agent_by_task: dict[str, str] = {}
-        periodic_touched = False
         for eid, cdata in delta.asdict().items():
             if not isinstance(cdata, (list, tuple)) or len(cdata) != 3:
                 continue
@@ -423,12 +435,6 @@ class StorageService:
             elif isinstance(ent, TaskItem) and "human_assignee" in fwd and ent.human_assignee:
                 affected_task_ids.add(ent.id)
                 human_won_ids.add(ent.id)
-            elif isinstance(ent, Folder) and ent.is_periodic:
-                if any(
-                    k in fwd
-                    for k in ("is_periodic", "period", "period_days", "next_due", "frozen", "done", "parent_id")
-                ):
-                    periodic_touched = True
         if affected_task_ids:
             try:
                 loop = asyncio.get_running_loop()
@@ -443,13 +449,6 @@ class StorageService:
                     human_won_ids,
                     preferred_agent_by_task,
                 )
-        if periodic_touched:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                self._spawn_periodic_items_safe()
-            else:
-                loop.call_soon(self._spawn_periodic_items_safe)
 
     def _reconcile_task_assignments(
         self,
@@ -697,7 +696,7 @@ class StorageService:
         is_periodic: bool = False,
         period: str | None = None,
         period_days: str | None = None,
-        next_due: str | None = None,
+        period_anchor: str | None = None,
         done: bool = False,
         importance: float = 0.0,
         frozen: bool = False,
@@ -722,7 +721,7 @@ class StorageService:
             "is_periodic": periodic_flag,
             "period": norm_period or ("1w" if periodic_flag else None),
             "period_days": period_days if periodic_flag else None,
-            "next_due": next_due if periodic_flag else None,
+            "period_anchor": period_anchor if periodic_flag else None,
             "done": done,
             "importance": max(0.0, min(10.0, round(float(importance), 1))),
             "frozen": frozen or bool(frozen_until),
@@ -934,8 +933,8 @@ class StorageService:
                         out["period"] = node.period
                     if node.period_days:
                         out["period_days"] = node.period_days
-                    if node.next_due:
-                        out["next_due"] = node.next_due
+                    if node.period_anchor:
+                        out["period_anchor"] = node.period_anchor
                 if node.done:
                     out["done"] = True
                 if node.importance:
@@ -1154,7 +1153,7 @@ class StorageService:
                         "is_periodic": wants_periodic,
                         "period": norm_period or ("1w" if wants_periodic else None),
                         "period_days": spec.get("period_days") if wants_periodic else None,
-                        "next_due": spec.get("next_due") if wants_periodic else None,
+                        "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
                         "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
@@ -1333,7 +1332,7 @@ class StorageService:
                         "is_periodic": wants_periodic,
                         "period": norm_period or ("1w" if wants_periodic else None),
                         "period_days": spec.get("period_days") if wants_periodic else None,
-                        "next_due": spec.get("next_due") if wants_periodic else None,
+                        "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
                         "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
@@ -1434,7 +1433,7 @@ class StorageService:
                             updates["is_periodic"] = False
                             updates["period"] = None
                             updates["period_days"] = None
-                            updates["next_due"] = None
+                            updates["period_anchor"] = None
                     if "is_periodic" in spec and spec["is_periodic"] is not None:
                         updates["is_periodic"] = bool(spec["is_periodic"])
                         if updates["is_periodic"]:
@@ -1442,7 +1441,7 @@ class StorageService:
                         else:
                             updates["period"] = None
                             updates["period_days"] = None
-                            updates["next_due"] = None
+                            updates["period_anchor"] = None
                     if "period" in spec:
                         updates["period"] = normalize_period_spec(spec["period"]) or None
                         if updates["period"]:
@@ -1450,8 +1449,8 @@ class StorageService:
                             updates["is_project"] = False
                     if "period_days" in spec:
                         updates["period_days"] = spec["period_days"]
-                    if "next_due" in spec:
-                        updates["next_due"] = spec["next_due"]
+                    if "period_anchor" in spec or "next_due" in spec:
+                        updates["period_anchor"] = spec.get("period_anchor") if "period_anchor" in spec else spec.get("next_due")
                     if "done" in spec and spec["done"] is not None:
                         updates["done"] = bool(spec["done"])
                     elif "status" in spec and spec["status"] is not None:
@@ -2203,7 +2202,12 @@ class StorageService:
                 raw_meta = dict(raw.get("meta") or raw.get("metadata") or {})
                 raw_period = raw.get("period") or str(raw_meta.pop("period", "") or "").strip() or None
                 raw_period_days = raw.get("period_days") or str(raw_meta.pop("period-days", "") or "").strip() or None
-                raw_next_due = raw.get("next_due") or str(raw_meta.pop("next-due", "") or "").strip() or None
+                raw_period_anchor = (
+                    raw.get("period_anchor")
+                    or raw.get("next_due")
+                    or str(raw_meta.pop("next-due", "") or "").strip()
+                    or None
+                )
                 raw_meta.pop("last-done", None)
                 wants_periodic = (
                     raw.get("type_name") == "Periodic"
@@ -2256,7 +2260,7 @@ class StorageService:
                         "is_periodic": wants_periodic,
                         "period": norm_period or ("1w" if wants_periodic else None),
                         "period_days": raw_period_days if wants_periodic else None,
-                        "next_due": raw_next_due if wants_periodic else None,
+                        "period_anchor": raw_period_anchor if wants_periodic else None,
                         "done": done,
                         "importance": importance,
                         "frozen": frozen,

@@ -836,13 +836,17 @@ async function run() {
         })()`),
       "template child rendered with explicit Template badge"
     );
-    // Open Periodic host properties -> Spawn previous & Spawn next into parent (not marked Template)
+    // Open Periodic host properties (1w: no Anchor input needed) -> Spawn current & Spawn next flip to Respawn
     await page.dblclick(`#treePane .row[data-id="${taskC}"] .row-main`);
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-pane .gcal-spawn-actions'))`), "periodic properties spawn buttons");
-    const nextDueBeforePrev = await page.evaluate(`document.querySelector('.detail-pane .detail-freeze-date')?.value || ''`);
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('.detail-pane .gcal-phase-row .detail-freeze-date'))`),
+      false,
+      "1w periodic hides unnecessary Anchor date input"
+    );
     await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].find((b) => b.textContent.trim() === 'Spawn previous');
-      if (!btn || btn.disabled) throw new Error('Spawn previous button missing or disabled');
+      const btn = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].find((b) => b.textContent.trim() === 'Spawn current');
+      if (!btn || btn.disabled) throw new Error('Spawn current button missing or disabled');
       btn.click();
     })()`);
     await waitFor(
@@ -851,28 +855,13 @@ async function run() {
           const spawned = [...document.querySelectorAll('#treePane .row:not(.in-periodic-template)')].find((r) =>
             /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
           );
-          return Boolean(spawned && spawned.querySelector('.row-phase-col.has-phase.periodic'));
+          const flipped = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].some(
+            (b) => b.textContent.trim() === 'Respawn current'
+          );
+          return Boolean(spawned && spawned.querySelector('.row-phase-col.has-phase.periodic') && flipped);
         })()`),
-      "Spawn previous dumped occurrence into Periodic host's parent"
+      "Spawn current dumped occurrence into parent and button flipped to Respawn current"
     );
-    assert.equal(
-      await page.evaluate(`document.querySelector('.detail-pane .detail-freeze-date')?.value || ''`),
-      nextDueBeforePrev,
-      "Spawn previous kept Next spawn date unchanged"
-    );
-    await page.press("Escape"); // close DetailPane
-    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
-    // Undo Spawn previous, then test Spawn next
-    await page.press("z", { ctrl: true });
-    await waitFor(
-      () =>
-        page.evaluate(
-          `![...document.querySelectorAll('#treePane .row .row-title')].some((el) => /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(el.textContent || ''))`
-        ),
-      "Ctrl+Z undid Spawn previous"
-    );
-    await page.dblclick(`#treePane .row[data-id="${taskC}"] .row-main`);
-    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-pane .gcal-spawn-actions'))`), "periodic properties reopened");
     await page.evaluate(`(() => {
       const btn = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].find((b) => b.textContent.trim() === 'Spawn next');
       if (!btn || btn.disabled) throw new Error('Spawn next button missing or disabled');
@@ -881,23 +870,27 @@ async function run() {
     await waitFor(
       () =>
         page.evaluate(`(() => {
-          const spawned = [...document.querySelectorAll('#treePane .row:not(.in-periodic-template)')].find((r) =>
+          const spawned = [...document.querySelectorAll('#treePane .row:not(.in-periodic-template)')].filter((r) =>
             /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
           );
-          return Boolean(spawned && spawned.querySelector('.row-phase-col.has-phase.periodic'));
+          const flipped = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].some(
+            (b) => b.textContent.trim() === 'Respawn next'
+          );
+          return spawned.length === 2 && flipped;
         })()`),
-      "Spawn next dumped occurrence into Periodic host's parent with periodic start bar"
+      "Spawn next dumped upcoming occurrence and button flipped to Respawn next"
     );
-    await page.press("Escape");
-    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed after Spawn next");
-    // Undo the manual spawn, delete template child, and toggle periodic off so taskC returns to normal draft
-    await page.press("z", { ctrl: true }); // Ctrl+Z
+    await page.press("Escape"); // close DetailPane
+    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
+    // Undo both manual spawns (Spawn next, then Spawn current), delete template child, and toggle periodic off
+    await page.press("z", { ctrl: true });
+    await page.press("z", { ctrl: true });
     await waitFor(
       () =>
         page.evaluate(
           `![...document.querySelectorAll('#treePane .row .row-title')].some((el) => /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(el.textContent || ''))`
         ),
-      "Ctrl+Z undid manual periodic spawn"
+      "Ctrl+Z undid both manual periodic spawns"
     );
     await page.click(`#treePane .row[data-id="${tplChildId}"] .row-select-col`);
     await waitFor(

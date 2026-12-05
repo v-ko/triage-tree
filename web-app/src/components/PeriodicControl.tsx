@@ -1,14 +1,14 @@
-import React, { useRef } from "react";
+import React from "react";
+import type { TreeNodeViewState } from "../AppViewState";
 import {
+  computePeriodicSchedule,
   formatPeriodDays,
   formatPeriodSummary,
   formatShortHumanDate,
   isoWeekday,
-  nextPeriodicDueDate,
   parsePeriodDays,
   parsePeriodSpec,
   type PeriodSpec,
-  previousPeriodicDueDate,
   todayIso,
   WEEKDAY_LABELS,
 } from "../model/TaskItem";
@@ -16,24 +16,42 @@ import {
 interface PeriodicControlProps {
   period: string;
   periodDays: string;
-  nextDue: string;
+  periodAnchor: string;
+  createdAt: string;
   canSpawn: boolean;
-  onCommit: (period: string, nextDue: string, periodDays: string) => void;
-  onSpawnPrevious: () => void;
+  currentSpawnedNodes: TreeNodeViewState[];
+  nextSpawnedNodes: TreeNodeViewState[];
+  onCommit: (period: string, periodAnchor: string, periodDays: string) => void;
+  onSpawnCurrent: () => void;
   onSpawnNext: () => void;
+}
+
+function describeExisting(nodes: TreeNodeViewState[]): string {
+  const archived = nodes.filter((n) => n.isArchivedSelf).length;
+  const base = `${nodes.length} ${nodes.length === 1 ? "item" : "items"}`;
+  return archived > 0 ? `${base}, ${archived} archived` : base;
 }
 
 export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   period,
   periodDays,
-  nextDue,
+  periodAnchor,
+  createdAt,
   canSpawn,
+  currentSpawnedNodes,
+  nextSpawnedNodes,
   onCommit,
-  onSpawnPrevious,
+  onSpawnCurrent,
   onSpawnNext,
 }) => {
-  const manualDateRef = useRef(false);
-  const anchor = nextDue && /^\d{4}-\d{2}-\d{2}$/.test(nextDue) ? nextDue : todayIso();
+  const today = todayIso();
+  const createdDay = createdAt ? createdAt.slice(0, 10) : "";
+  const effectiveAnchor =
+    periodAnchor && /^\d{4}-\d{2}-\d{2}$/.test(periodAnchor)
+      ? periodAnchor
+      : /^\d{4}-\d{2}-\d{2}$/.test(createdDay)
+        ? createdDay
+        : today;
   const effectivePeriod = parsePeriodSpec(period) ? period : "1w";
   const parsed = parsePeriodSpec(effectivePeriod)!;
 
@@ -43,22 +61,25 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
     unit === "w"
       ? (() => {
           const explicit = parsePeriodDays(periodDays);
-          return explicit.length > 0 ? explicit : [isoWeekday(anchor)];
+          return explicit.length > 0 ? explicit : [isoWeekday(effectiveAnchor)];
         })()
       : [];
+
+  const needsAnchor = !(unit === "d" && count === 1) && !(unit === "w" && count === 1);
+  const sched = computePeriodicSchedule(effectivePeriod, periodDays, effectiveAnchor, today);
+  const currentOcc = sched?.current ?? today;
+  const nextOcc = sched?.next ?? today;
+  const hasCurrent = currentSpawnedNodes.length > 0;
+  const hasNext = nextSpawnedNodes.length > 0;
 
   const commitInterval = (nextCount: number, nextUnit: PeriodSpec["unit"]) => {
     const safeCount = Math.max(1, Math.min(999, Math.round(nextCount) || 1));
     const nextSpec = `${safeCount}${nextUnit}`;
     const nextDays =
       nextUnit === "w"
-        ? formatPeriodDays(selectedDays.length > 0 ? selectedDays : [isoWeekday(anchor)])
+        ? formatPeriodDays(selectedDays.length > 0 ? selectedDays : [isoWeekday(effectiveAnchor)])
         : "";
-    const resolvedDue =
-      manualDateRef.current && nextDue
-        ? nextDue
-        : nextPeriodicDueDate(nextSpec, "", todayIso(), nextDays);
-    onCommit(nextSpec, resolvedDue, nextDays);
+    onCommit(nextSpec, effectiveAnchor, nextDays);
   };
 
   const toggleWeekday = (iso: number) => {
@@ -68,14 +89,22 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
         ? selectedDays.filter((d) => d !== iso)
         : selectedDays
       : [...selectedDays, iso];
-    const normDays = formatPeriodDays(next);
-    const spec = `${count}w`;
-    const dueMatches = nextDue && next.includes(isoWeekday(nextDue));
-    const updatedDue = dueMatches ? nextDue : nextPeriodicDueDate(spec, "", todayIso(), normDays);
-    onCommit(spec, updatedDue, normDays);
+    onCommit(`${count}w`, effectiveAnchor, formatPeriodDays(next));
   };
 
-  const prevOcc = previousPeriodicDueDate(effectivePeriod, anchor, periodDays);
+  const handleTrigger = (
+    occIso: string,
+    existing: TreeNodeViewState[],
+    run: () => void
+  ) => {
+    if (existing.length > 0) {
+      const ok = window.confirm(
+        `Delete existing ${occIso} occurrence (${describeExisting(existing)}) and respawn from template?`
+      );
+      if (!ok) return;
+    }
+    run();
+  };
 
   return (
     <div>
@@ -131,29 +160,33 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
         </div>
 
         <div className="gcal-phase-row">
-          <label className="gcal-phase-label">
-            <span className="gcal-field-label">Next spawn</span>
-            <div className="gcal-phase-date-wrap">
-              <input
-                className="detail-freeze-date"
-                type="date"
-                value={nextDue}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (!v) return;
-                  manualDateRef.current = true;
-                  const updatedDays =
-                    unit === "w" && parsePeriodDays(periodDays).length <= 1
-                      ? String(isoWeekday(v))
-                      : periodDays;
-                  onCommit(effectivePeriod, v, updatedDays);
-                }}
-              />
-              <span className="gcal-phase-human">
-                {nextDue ? formatShortHumanDate(nextDue) : ""}
-              </span>
-            </div>
-          </label>
+          {needsAnchor && (
+            <label
+              className="gcal-phase-label"
+              title="Reference date that sets the cycle phase and earliest auto-spawn date"
+            >
+              <span className="gcal-field-label">Anchor</span>
+              <div className="gcal-phase-date-wrap">
+                <input
+                  className="detail-freeze-date"
+                  type="date"
+                  value={effectiveAnchor}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v) return;
+                    const updatedDays =
+                      unit === "w" && parsePeriodDays(periodDays).length <= 1
+                        ? String(isoWeekday(v))
+                        : periodDays;
+                    onCommit(effectivePeriod, v, updatedDays);
+                  }}
+                />
+                <span className="gcal-phase-human">
+                  {formatShortHumanDate(effectiveAnchor)}
+                </span>
+              </div>
+            </label>
+          )}
 
           <div className="gcal-spawn-actions">
             <button
@@ -161,32 +194,36 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
               className="detail-chip"
               disabled={!canSpawn}
               title={
-                canSpawn
-                  ? `Spawn previous occurrence (${prevOcc}) into parent without changing Next spawn`
-                  : "Save changes first to spawn"
+                !canSpawn
+                  ? "Save changes first to spawn"
+                  : hasCurrent
+                    ? `Already spawned for ${currentOcc} (${describeExisting(currentSpawnedNodes)}) — click to delete and recreate from template`
+                    : `Spawn current occurrence (${currentOcc}) into parent`
               }
-              onClick={onSpawnPrevious}
+              onClick={() => handleTrigger(currentOcc, currentSpawnedNodes, onSpawnCurrent)}
             >
-              Spawn previous
+              {hasCurrent ? "Respawn current" : "Spawn current"}
             </button>
             <button
               type="button"
               className="detail-chip"
               disabled={!canSpawn}
               title={
-                canSpawn
-                  ? `Spawn next occurrence (${nextDue || todayIso()}) into parent and advance schedule`
-                  : "Save changes first to spawn"
+                !canSpawn
+                  ? "Save changes first to spawn"
+                  : hasNext
+                    ? `Already spawned for ${nextOcc} (${describeExisting(nextSpawnedNodes)}) — click to delete and recreate from template`
+                    : `Spawn next occurrence (${nextOcc}) into parent`
               }
-              onClick={onSpawnNext}
+              onClick={() => handleTrigger(nextOcc, nextSpawnedNodes, onSpawnNext)}
             >
-              Spawn next
+              {hasNext ? "Respawn next" : "Spawn next"}
             </button>
           </div>
         </div>
 
         <div className="gcal-repeat-summary">
-          <span>{formatPeriodSummary(effectivePeriod, nextDue, periodDays)}</span>
+          <span>{formatPeriodSummary(effectivePeriod, effectiveAnchor, periodDays)}</span>
         </div>
       </div>
     </div>

@@ -18,21 +18,19 @@ import {
   BUFFER_ROOT_ID,
   clampImportance,
   clampTomatoes,
+  computePeriodicSchedule,
   formatPeriodDays,
   isFrozenTask,
   isReviewableNode,
   type IssueStatus,
   type ItemKind,
-  nextPeriodicDueDate,
   normalizePeriodSpec,
   parsePeriodDays,
-  previousPeriodicDueDate,
   PriorityHorizon,
   softmaxRescaleImportances,
   TaskItem,
   todayIso,
   TREE_ROOT_ID,
-  upcomingPeriodicDueDate,
 } from "../model/TaskItem";
 import { TreeNode } from "../model/TreeNode";
 
@@ -84,7 +82,7 @@ export interface DetailDraft {
   frozenUntil: string;
   period: string;
   periodDays: string;
-  nextDue: string;
+  periodAnchor: string;
   t3ProjectId: string;
   isPrivate: boolean;
   metadata: Record<string, string>;
@@ -684,7 +682,7 @@ class TreeActions {
     state: AppViewState,
     id: string,
     period: string,
-    nextDue: string,
+    periodAnchor: string,
     periodDays?: string
   ): void {
     const store = triage.storage.store;
@@ -704,19 +702,19 @@ class TreeActions {
     }
     const folder = store.getFolder(id);
     if (!folder) return;
-    const cleanDue = nextDue.trim();
+    const cleanAnchor = periodAnchor.trim().slice(0, 10);
     const rawDays = periodDays !== undefined ? periodDays : folder.periodDays;
     const normDays = norm.endsWith("w") ? formatPeriodDays(parsePeriodDays(rawDays)) : "";
-    const resolvedDue =
-      cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
-        ? cleanDue
-        : nextPeriodicDueDate(norm, "", todayIso(), normDays);
+    const resolvedAnchor =
+      cleanAnchor && /^\d{4}-\d{2}-\d{2}$/.test(cleanAnchor)
+        ? cleanAnchor
+        : folder.periodAnchor || folder.createdAt.slice(0, 10) || todayIso();
     folder.replace({
       is_project: false,
       is_periodic: true,
       period: norm,
       period_days: normDays || null,
-      next_due: resolvedDue,
+      period_anchor: resolvedAnchor,
     });
     store.updateOne(folder);
   }
@@ -724,22 +722,100 @@ class TreeActions {
   private _spawnPeriodicOccurrence(
     state: AppViewState,
     hostId: string,
-    mode: "next" | "previous"
+    mode: "current" | "next"
   ): void {
     const store = triage.storage.store;
     const host = store.getFolder(hostId);
     if (!host || !host.isPeriodic) return;
 
     const norm = normalizePeriodSpec(host.period) || "1w";
-    const anchorDue =
-      host.nextDue && /^\d{4}-\d{2}-\d{2}$/.test(host.nextDue) ? host.nextDue : todayIso();
-    const occIso =
-      mode === "previous"
-        ? previousPeriodicDueDate(norm, anchorDue, host.periodDays)
-        : anchorDue;
-    const sinceIso = previousPeriodicDueDate(norm, occIso, host.periodDays);
-    const nextDueAfter =
-      mode === "next" ? upcomingPeriodicDueDate(norm, occIso, occIso, host.periodDays) : null;
+    const anchor =
+      host.periodAnchor && /^\d{4}-\d{2}-\d{2}$/.test(host.periodAnchor)
+        ? host.periodAnchor
+        : host.createdAt.slice(0, 10) || todayIso();
+    const sched = computePeriodicSchedule(norm, host.periodDays, anchor, todayIso());
+    if (!sched) return;
+    const occIso = mode === "current" ? sched.current : sched.next;
+    const sinceIso = mode === "current" ? sched.currentSince : sched.nextSince;
+
+    const changes: Change[] = [];
+
+    // If linked items already exist for (host.id, occIso) (open, done, rejected, or archived),
+    // delete them and their subtrees atomically (rescuing any agents) before recreating from template.
+    const existingMatched: AnyTreeNode[] = [];
+    const existingMatchedIds = new Set<string>();
+    for (const ent of Array.from(store.find({}))) {
+      if (!(ent instanceof TaskItem || ent instanceof Folder)) continue;
+      if (ent.id === host.id) continue;
+      if ((ent.metadata["periodic-host"] || "").trim() !== host.id) continue;
+      const entOcc =
+        (ent.metadata["periodic-occ"] || "").trim() ||
+        (ent instanceof TaskItem ? ent.frozenUntil || "" : "");
+      if (entOcc !== occIso) continue;
+      existingMatched.push(ent);
+      existingMatchedIds.add(ent.id);
+    }
+    const existingRoots = existingMatched.filter((n) => !existingMatchedIds.has(n.parentId));
+    const removedIds = new Set<string>();
+    if (existingRoots.length > 0) {
+      const toRemove: AnyTreeNode[] = [];
+      const collectRemove = (node: AnyTreeNode) => {
+        if (removedIds.has(node.id)) return;
+        removedIds.add(node.id);
+        for (const child of store.treeChildrenOf(node.id)) {
+          collectRemove(child);
+        }
+        toRemove.push(node);
+      };
+      for (const root of existingRoots) collectRemove(root);
+
+      const rescueRankByParent = new Map<string, number>();
+      for (const root of existingRoots) {
+        const rescueParent =
+          store.findEnclosingFolderId(root.parentId, removedIds) ?? BUFFER_ROOT_ID;
+        if (!rescueRankByParent.has(rescueParent)) {
+          const existingAg = store.agentsOf(rescueParent);
+          rescueRankByParent.set(
+            rescueParent,
+            existingAg.length > 0 ? existingAg[0].rank / 2 : 1
+          );
+        }
+      }
+      for (const node of toRemove) {
+        const rescueParent =
+          store.findEnclosingFolderId(node.parentId, removedIds) ?? BUFFER_ROOT_ID;
+        let rescueRank = rescueRankByParent.get(rescueParent);
+        if (rescueRank === undefined) {
+          const existingAg = store.agentsOf(rescueParent);
+          rescueRank = existingAg.length > 0 ? existingAg[0].rank / 2 : 1;
+        }
+        for (const agent of store.agentsOf(node.id)) {
+          const nextAgent = agent.copy();
+          nextAgent.replace({
+            parent_id: rescueParent,
+            pending_dispatch: false,
+            rank: rescueRank,
+          });
+          changes.push(agent.changeFrom(nextAgent));
+          rescueRank = rescueRank / 2;
+        }
+        rescueRankByParent.set(rescueParent, rescueRank);
+      }
+
+      for (const entity of Array.from(store.find({}))) {
+        if (removedIds.has(entity.id)) continue;
+        if (!(entity instanceof TaskItem || entity instanceof Folder)) continue;
+        const deps = entity.dependsOn;
+        if (!deps.some((d) => removedIds.has(d))) continue;
+        const nextEnt = entity.copy();
+        nextEnt.replace({ depends_on: deps.filter((d) => !removedIds.has(d)) });
+        changes.push(entity.changeFrom(nextEnt));
+      }
+
+      for (const node of toRemove) {
+        changes.push(Change.delete(node));
+      }
+    }
 
     const directChildren = store
       .treeChildrenOf(host.id)
@@ -753,7 +829,12 @@ class TreeActions {
     const countNeeded = Math.max(1, templateRoots.length);
     const siblings = store
       .treeChildrenOf(host.parentId)
-      .filter((s) => s.id !== host.id && !(s instanceof Note && Boolean(s.url)));
+      .filter(
+        (s) =>
+          s.id !== host.id &&
+          !removedIds.has(s.id) &&
+          !(s instanceof Note && Boolean(s.url))
+      );
     let nextSibRank: number | null = null;
     for (const s of siblings) {
       if (s.rank > host.rank && (nextSibRank === null || s.rank < nextSibRank)) {
@@ -769,7 +850,6 @@ class TreeActions {
     }
 
     const nowIso = new Date().toISOString();
-    const changes: Change[] = [];
 
     if (templateRoots.length === 0) {
       const baseTitle = host.title.trim() || "Untitled";
@@ -782,7 +862,7 @@ class TreeActions {
         frozen_since: sinceIso,
         private: host.isPrivate,
         created_at: nowIso,
-        metadata: { "periodic-host": host.id },
+        metadata: { "periodic-host": host.id, "periodic-occ": occIso },
       });
       changes.push(Change.create(spawned));
       for (const att of hostAttachments) {
@@ -839,7 +919,7 @@ class TreeActions {
             dependsOn: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             t3ProjectId: tpl.t3ProjectId,
             isPrivate: tpl.isPrivate || host.isPrivate,
-            metadata: { ...tpl.metadata, "periodic-host": host.id },
+            metadata: { ...tpl.metadata, "periodic-host": host.id, "periodic-occ": occIso },
           });
           changes.push(Change.create(cloned));
         } else if (tpl instanceof TaskItem) {
@@ -863,7 +943,7 @@ class TreeActions {
             human_assignee: tpl.humanAssignee,
             last_assignee_name: null,
             private: tpl.isPrivate || host.isPrivate,
-            metadata: { ...tpl.metadata, "periodic-host": host.id },
+            metadata: { ...tpl.metadata, "periodic-host": host.id, "periodic-occ": occIso },
           });
           changes.push(Change.create(cloned));
         } else if (!tpl.url) {
@@ -875,6 +955,7 @@ class TreeActions {
             if (v !== undefined && v !== null) strMeta[k] = String(v);
           }
           strMeta["periodic-host"] = host.id;
+          strMeta["periodic-occ"] = occIso;
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
@@ -909,12 +990,6 @@ class TreeActions {
       }
     }
 
-    if (nextDueAfter !== null) {
-      const updatedHost = host.copy();
-      updatedHost.replace({ next_due: nextDueAfter });
-      changes.push(host.changeFrom(updatedHost));
-    }
-
     store.applyDelta(Delta.fromChanges(changes));
     // Ensure host's parent is expanded so the newly spawned sibling is immediately visible
     if (host.parentId && host.parentId !== TREE_ROOT_ID) {
@@ -923,13 +998,13 @@ class TreeActions {
   }
 
   @action
-  spawnNextPeriodicOccurrence(state: AppViewState, hostId: string): void {
-    this._spawnPeriodicOccurrence(state, hostId, "next");
+  spawnCurrentPeriodicOccurrence(state: AppViewState, hostId: string): void {
+    this._spawnPeriodicOccurrence(state, hostId, "current");
   }
 
   @action
-  spawnPreviousPeriodicOccurrence(state: AppViewState, hostId: string): void {
-    this._spawnPeriodicOccurrence(state, hostId, "previous");
+  spawnNextPeriodicOccurrence(state: AppViewState, hostId: string): void {
+    this._spawnPeriodicOccurrence(state, hostId, "next");
   }
 
   @action
@@ -1109,13 +1184,13 @@ class TreeActions {
       }
       if (wantsPeriodicFlag) {
         const period = normalizePeriodSpec(existing.period) || "1w";
-        const nextDue = existing.nextDue || nextPeriodicDueDate(period, "", todayIso());
+        const periodAnchor = existing.periodAnchor || todayIso();
         existing.replace({
           is_project: false,
           is_periodic: true,
           period,
           period_days: existing.periodDays,
-          next_due: nextDue,
+          period_anchor: periodAnchor,
           done: false,
         });
       } else {
@@ -1124,7 +1199,7 @@ class TreeActions {
           is_periodic: false,
           period: null,
           period_days: null,
-          next_due: null,
+          period_anchor: null,
         });
       }
       store.updateOne(existing);
@@ -1151,7 +1226,7 @@ class TreeActions {
     const changes: Change[] = [];
     if (wantsFolder) {
       const defPeriod = wantsPeriodicFlag ? "1w" : null;
-      const defNextDue = wantsPeriodicFlag ? nextPeriodicDueDate("1w", "", todayIso()) : null;
+      const defAnchor = wantsPeriodicFlag ? todayIso() : null;
       const folder = Folder.create({
         id: existing.id,
         parentId: existing.parentId,
@@ -1163,7 +1238,7 @@ class TreeActions {
         isPeriodic: wantsPeriodicFlag,
         period: defPeriod,
         periodDays: null,
-        nextDue: defNextDue,
+        periodAnchor: defAnchor,
         done: !wantsPeriodicFlag && existing instanceof TaskItem ? existing.status === "done" : false,
         importance: existing instanceof TaskItem ? existing.importance : 0,
         frozen: existing instanceof TaskItem ? existing.frozen : false,
@@ -1313,11 +1388,11 @@ class TreeActions {
         isPeriodicFlag && normPeriod && normPeriod.endsWith("w")
           ? formatPeriodDays(parsePeriodDays(draft.periodDays))
           : "";
-      const cleanDue = draft.nextDue.trim();
-      const resolvedDue = isPeriodicFlag
-        ? cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)
-          ? cleanDue
-          : nextPeriodicDueDate(normPeriod || "1w", "", todayIso(), normDays)
+      const cleanAnchor = draft.periodAnchor.trim().slice(0, 10);
+      const resolvedAnchor = isPeriodicFlag
+        ? cleanAnchor && /^\d{4}-\d{2}-\d{2}$/.test(cleanAnchor)
+          ? cleanAnchor
+          : todayIso()
         : null;
       const nextDone = isPeriodicFlag ? false : Boolean(draft.done);
       if (nextDone) delete cleanMeta.hot;
@@ -1332,7 +1407,7 @@ class TreeActions {
         isPeriodic: isPeriodicFlag,
         period: normPeriod,
         periodDays: normDays || null,
-        nextDue: resolvedDue,
+        periodAnchor: resolvedAnchor,
         done: nextDone,
         importance: clampedImp,
         frozen: nextDone ? false : effFrozen,
@@ -1839,10 +1914,10 @@ class TreeActions {
       return;
     }
     if (cleanKey === "period") {
-      this.setPeriodicState(state, id, value, node instanceof Folder ? node.nextDue || "" : "");
+      this.setPeriodicState(state, id, value, node instanceof Folder ? node.periodAnchor || "" : "");
       return;
     }
-    if (cleanKey === "next-due") {
+    if (cleanKey === "period-anchor" || cleanKey === "next-due") {
       this.setPeriodicState(
         state,
         id,
