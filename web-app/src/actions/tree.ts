@@ -721,17 +721,25 @@ class TreeActions {
     store.updateOne(folder);
   }
 
-  @action
-  spawnNextPeriodicOccurrence(state: AppViewState, hostId: string): void {
+  private _spawnPeriodicOccurrence(
+    state: AppViewState,
+    hostId: string,
+    mode: "next" | "previous"
+  ): void {
     const store = triage.storage.store;
     const host = store.getFolder(hostId);
     if (!host || !host.isPeriodic) return;
 
     const norm = normalizePeriodSpec(host.period) || "1w";
-    const occIso =
+    const anchorDue =
       host.nextDue && /^\d{4}-\d{2}-\d{2}$/.test(host.nextDue) ? host.nextDue : todayIso();
+    const occIso =
+      mode === "previous"
+        ? previousPeriodicDueDate(norm, anchorDue, host.periodDays)
+        : anchorDue;
     const sinceIso = previousPeriodicDueDate(norm, occIso, host.periodDays);
-    const nextDueAfter = upcomingPeriodicDueDate(norm, occIso, occIso, host.periodDays);
+    const nextDueAfter =
+      mode === "next" ? upcomingPeriodicDueDate(norm, occIso, occIso, host.periodDays) : null;
 
     const directChildren = store
       .treeChildrenOf(host.id)
@@ -901,15 +909,27 @@ class TreeActions {
       }
     }
 
-    const updatedHost = host.copy();
-    updatedHost.replace({ next_due: nextDueAfter });
-    changes.push(host.changeFrom(updatedHost));
+    if (nextDueAfter !== null) {
+      const updatedHost = host.copy();
+      updatedHost.replace({ next_due: nextDueAfter });
+      changes.push(host.changeFrom(updatedHost));
+    }
 
     store.applyDelta(Delta.fromChanges(changes));
     // Ensure host's parent is expanded so the newly spawned sibling is immediately visible
     if (host.parentId && host.parentId !== TREE_ROOT_ID) {
       state.collapsedIds.delete(host.parentId);
     }
+  }
+
+  @action
+  spawnNextPeriodicOccurrence(state: AppViewState, hostId: string): void {
+    this._spawnPeriodicOccurrence(state, hostId, "next");
+  }
+
+  @action
+  spawnPreviousPeriodicOccurrence(state: AppViewState, hostId: string): void {
+    this._spawnPeriodicOccurrence(state, hostId, "previous");
   }
 
   @action

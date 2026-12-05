@@ -821,6 +821,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 periodDays,
               }))
             }
+            onSpawnPrevious={() => {
+              if (isDirty) {
+                treeActions.saveDetailDraft(state, item.id, activeDraft);
+                setDraft(null);
+              }
+              treeActions.spawnPreviousPeriodicOccurrence(state, item.id);
+            }}
             onSpawnNext={() => {
               if (isDirty) {
                 treeActions.saveDetailDraft(state, item.id, activeDraft);

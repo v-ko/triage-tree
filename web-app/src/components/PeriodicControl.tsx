@@ -8,6 +8,7 @@ import {
   parsePeriodDays,
   parsePeriodSpec,
   type PeriodSpec,
+  previousPeriodicDueDate,
   todayIso,
   WEEKDAY_LABELS,
 } from "../model/TaskItem";
@@ -19,6 +20,7 @@ interface PeriodicControlProps {
   templateChildCount: number;
   canSpawn: boolean;
   onCommit: (period: string, nextDue: string, periodDays: string) => void;
+  onSpawnPrevious: () => void;
   onSpawnNext: () => void;
 }
 
@@ -29,6 +31,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   templateChildCount,
   canSpawn,
   onCommit,
+  onSpawnPrevious,
   onSpawnNext,
 }) => {
   const anchor = nextDue && /^\d{4}-\d{2}-\d{2}$/.test(nextDue) ? nextDue : todayIso();
@@ -69,6 +72,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
     onCommit(spec, updatedDue, normDays);
   };
 
+  const prevOcc = previousPeriodicDueDate(effectivePeriod, anchor, periodDays);
   const spawnDesc =
     templateChildCount > 0
       ? `Copies ${templateChildCount} template ${templateChildCount === 1 ? "item" : "items"} into parent`
@@ -151,19 +155,34 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
             </div>
           </label>
 
-          <button
-            type="button"
-            className="detail-chip active-green"
-            disabled={!canSpawn}
-            title={
-              canSpawn
-                ? `Spawn occurrence for ${nextDue || todayIso()} into parent now and advance schedule`
-                : "Save changes first to spawn"
-            }
-            onClick={onSpawnNext}
-          >
-            Spawn next
-          </button>
+          <div className="gcal-spawn-actions">
+            <button
+              type="button"
+              className="detail-chip"
+              disabled={!canSpawn}
+              title={
+                canSpawn
+                  ? `Spawn previous occurrence (${prevOcc}) into parent without changing Next spawn`
+                  : "Save changes first to spawn"
+              }
+              onClick={onSpawnPrevious}
+            >
+              Spawn previous
+            </button>
+            <button
+              type="button"
+              className="detail-chip active-green"
+              disabled={!canSpawn}
+              title={
+                canSpawn
+                  ? `Spawn next occurrence (${nextDue || todayIso()}) into parent and advance schedule`
+                  : "Save changes first to spawn"
+              }
+              onClick={onSpawnNext}
+            >
+              Spawn next
+            </button>
+          </div>
         </div>
 
         <div className="gcal-repeat-summary">

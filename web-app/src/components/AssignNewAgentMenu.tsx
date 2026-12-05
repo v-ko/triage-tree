@@ -256,8 +256,6 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
     };
 
     const disabled = busy || !state.t3Connected;
-    const menuFolder = state.foldersById.get(menu.itemId) ?? null;
-    const isPeriodicHost = Boolean(menuFolder?.isPeriodicSelf);
     const copyIds = getContextMenuCopyIds(state, menu.itemId);
 
     return createPortal(
@@ -443,32 +441,6 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
               <span className="item-ctx-title">Assign to {state.selfName}</span>
             </span>
           </button>
-        )}
-
-        {isPeriodicHost && (
-          <>
-            <div className="item-ctx-sep" />
-            <button
-              type="button"
-              className="item-ctx-primary"
-              disabled={busy}
-              title="Spawn the next scheduled occurrence into parent now and advance schedule"
-              onClick={() => {
-                treeActions.spawnNextPeriodicOccurrence(state, menu.itemId);
-                onClose();
-              }}
-            >
-              <span className="item-ctx-icon reset">↻</span>
-              <span className="item-ctx-text">
-                <span className="item-ctx-title">Spawn next occurrence</span>
-                <span className="item-ctx-sub">
-                  {menuFolder?.nextDue
-                    ? `Next spawn ${menuFolder.nextDue}`
-                    : "Spawn into parent"}
-                </span>
-              </span>
-            </button>
-          </>
         )}
 
         <div className="item-ctx-sep" />
