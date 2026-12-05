@@ -999,6 +999,35 @@ async function run() {
       "Buffer note created"
     );
 
+    // Transfer selection from the tree to the Buffer, then delete and restore the note.
+    const taskARow = `#treePane .row[data-id="${taskA}"]`;
+    const bufNoteCard = `.buffer-list [data-buffer-entity-id="${bufNoteId}"]`;
+    await page.click(`${taskARow} .row-main`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('${taskARow} .row-select-col')?.textContent === '✓'`),
+      "tree row selected before selecting the Buffer note"
+    );
+    await page.click(`${bufNoteCard} .buf-card-title`);
+    await waitFor(
+      () => page.evaluate(
+        `document.querySelector('${bufNoteCard}.selected') &&
+         document.querySelector('${taskARow} .row-select-col')?.textContent !== '✓'`
+      ),
+      "Buffer note selected and tree row deselected"
+    );
+    await page.press("Delete");
+    await waitFor(
+      () => page.evaluate(
+        `!document.querySelector('${bufNoteCard}') && Boolean(document.querySelector('${taskARow}'))`
+      ),
+      "Delete removed only the selected Buffer note"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('${bufNoteCard}'))`),
+      "Undo restored the Buffer note"
+    );
+
     // Drag Alpha Agent (th-smoke-1) from Buffer onto taskA
     await page.dragAndDrop(
       '.buffer-list [data-buffer-entity-id="th-smoke-1"]',

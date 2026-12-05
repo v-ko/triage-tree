@@ -1588,6 +1588,12 @@ export class AppViewState {
     return TreeNode.sortByRank(notes);
   }
 
+  get selectedBufferItem(): TreeNodeViewState | undefined {
+    if (!this.selectedId || !this.selectedIds.has(this.selectedId)) return;
+    const item = this.getTreeNode(this.selectedId);
+    if (item?.parentId === BUFFER_ROOT_ID) return item;
+  }
+
   /** All Agents currently parked in Buffer. */
   get bufferAgents(): AgentViewState[] {
     return this.agentsByParentId.get(BUFFER_ROOT_ID) || [];

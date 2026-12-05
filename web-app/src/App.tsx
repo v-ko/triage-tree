@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "./AppViewState";
 import { treeActions } from "./actions/tree";
+import { noteActions } from "./actions/notes";
 import { tandemActions } from "./actions/tandem";
 import { kanbanActions } from "./actions/kanban";
 import {
@@ -216,7 +217,14 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         (state.selectedIds.size > 0 || (state.reviewMode && Boolean(state.reviewId)))
       ) {
         e.preventDefault();
-        if (state.reviewMode && state.reviewId) {
+        const bufferItem = state.selectedBufferItem;
+        if (bufferItem) {
+          if (state.bufferCollapsed || bufferItem.isArchivedSelf) return;
+          if (bufferItem.nodeKind === "note") noteActions.deleteNote(state, bufferItem.id);
+          else if (!state.hidePrivate || !bufferItem.isPrivateSelf) {
+            treeActions.deleteItem(state, bufferItem.id);
+          }
+        } else if (state.reviewMode && state.reviewId) {
           treeActions.deleteItem(state, state.reviewId);
         } else {
           treeActions.deleteSelectedTreeItems(state);

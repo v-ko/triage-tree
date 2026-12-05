@@ -2157,6 +2157,7 @@ class TreeActions {
 
   @action
   selectSingle(state: AppViewState, id: string, openDetail: boolean): void {
+    if (state.selectedBufferItem && !openDetail) this.closeDetail(state);
     state.selectedId = id;
     state.selectedIds = new Set([id]);
     state.rangeAnchorId = id;
@@ -2168,7 +2169,19 @@ class TreeActions {
   }
 
   @action
+  selectBufferItem(state: AppViewState, id: string): void {
+    if (state.reviewMode) this.setReviewMode(state, false);
+    state.selectedSuggestionId = null;
+    this.selectSingle(state, id, true);
+    state.rangeAnchorId = null;
+  }
+
+  @action
   toggleSelect(state: AppViewState, id: string): void {
+    if (state.selectedBufferItem) {
+      this.selectSingle(state, id, false);
+      return;
+    }
     const next = new Set(state.selectedIds);
     if (next.has(id)) next.delete(id);
     else next.add(id);

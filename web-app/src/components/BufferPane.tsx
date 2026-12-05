@@ -137,6 +137,10 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
 
   const selectSuggestion = (sid: string) => {
     const nextSel = state.selectedSuggestionId === sid ? null : sid;
+    if (nextSel) {
+      if (state.reviewMode) treeActions.setReviewMode(state, false);
+      treeActions.clearSelection(state);
+    }
     tandemActions.setSelectedSuggestion(state, nextSel);
     if (nextSel) {
       requestAnimationFrame(() => {
@@ -449,12 +453,18 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                     tandemActions.setHoveredSuggestion(state, null);
                   }
                 },
-                onClick: (e: React.MouseEvent) => {
-                  if ((e.target as HTMLElement).closest("button, a")) return;
-                  selectSuggestion(inlineSugg.suggestion.id);
-                },
               }
             : {};
+
+          const selectNote = (e: React.MouseEvent) => {
+            const target = e.target as HTMLElement;
+            if (target.closest("button, a, input, textarea, select, [contenteditable]")) return;
+            if (inlineSugg && target.closest(".buf-inline-sugg")) {
+              selectSuggestion(inlineSugg.suggestion.id);
+            } else {
+              treeActions.selectBufferItem(state, note.id);
+            }
+          };
 
           if (isPlainTextNote) {
             return (
@@ -466,20 +476,13 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   "buf-card",
                   inlineSugg ? "has-suggestion" : "",
                   isSuggActive ? "sugg-active" : "",
-                  isSuggSelected || state.detailId === note.id ? "selected" : "",
+                  isSuggSelected || state.selectedIds.has(note.id) ? "selected" : "",
                   dropCls,
                 ]
                   .filter(Boolean)
                   .join(" ")}
                 draggable
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest("button, a")) return;
-                  if (inlineSugg) {
-                    selectSuggestion(inlineSugg.suggestion.id);
-                    return;
-                  }
-                  treeActions.openDetail(state, note.id);
-                }}
+                onClick={selectNote}
                 onDragStart={(e) => {
                   dragRef.current = { source: "buffer-note", ids: [note.id] };
                   e.dataTransfer.effectAllowed = "move";
@@ -531,7 +534,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                     title="Click to edit note"
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      treeActions.openDetail(state, note.id);
+                      treeActions.selectBufferItem(state, note.id);
                     }}
                   >
                     {note.title || note.text}
@@ -542,7 +545,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                     title="Edit note"
                     onClick={(e) => {
                       e.stopPropagation();
-                      treeActions.openDetail(state, note.id);
+                      treeActions.selectBufferItem(state, note.id);
                     }}
                   >
                     ✎
@@ -583,12 +586,13 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                 "buf-card buf-note-card",
                 inlineSugg ? "has-suggestion" : "",
                 isSuggActive ? "sugg-active" : "",
-                isSuggSelected || state.detailId === note.id ? "selected" : "",
+                isSuggSelected || state.selectedIds.has(note.id) ? "selected" : "",
                 dropCls,
               ]
                 .filter(Boolean)
                 .join(" ")}
               draggable
+              onClick={selectNote}
               onDragStart={(e) => {
                 dragRef.current = { source: "note", ids: [note.id] };
                 e.dataTransfer.effectAllowed = "move";
@@ -618,7 +622,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   title="Edit bookmark"
                   onClick={(e) => {
                     e.stopPropagation();
-                    treeActions.openDetail(state, note.id);
+                    treeActions.selectBufferItem(state, note.id);
                   }}
                 >
                   ✎
@@ -659,9 +663,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
             <div
               key={item.id}
               data-buffer-entity-id={item.id}
-              className={`buf-card ${state.detailId === item.id ? "selected" : ""} ${dropCls}`}
+              className={`buf-card ${state.selectedIds.has(item.id) ? "selected" : ""} ${dropCls}`}
               draggable
-              onClick={() => treeActions.openDetail(state, item.id)}
+              onClick={() => treeActions.selectBufferItem(state, item.id)}
               onDragStart={(e) => {
                 dragRef.current = { source: "buffer", ids: [item.id] };
                 e.dataTransfer.effectAllowed = "move";
