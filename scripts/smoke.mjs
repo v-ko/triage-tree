@@ -1366,11 +1366,17 @@ async function run() {
       true,
       "Buffer and Unrated have matching full-width rows above the Priority list"
     );
-    // taskB is Hot -> must rank #1 in Priority queue; taskC is blocked -> excluded!
-    const prioTitles = await page.evaluate(
-      `[...document.querySelectorAll('.priority-card .priority-card-title')].map((el) => el.textContent)`
+    // Higher-scored taskA ranks #1 ahead of lower-scored Hot taskB; Hot tag remains visible on taskB's card; taskC is blocked -> excluded!
+    const prioCards = await page.evaluate(
+      `[...document.querySelectorAll('.priority-card')].map((el) => ({
+        title: el.querySelector('.priority-card-title')?.textContent,
+        hot: Boolean(el.querySelector('.priority-badge.hot')),
+      }))`
     );
-    assert.equal(prioTitles[0], "Refine priority queue", "Hot item ranks #1 in Priority queue");
+    const prioTitles = prioCards.map((c) => c.title);
+    assert.equal(prioTitles[0], "Build smoke runner", "Higher-scored item ranks #1 ahead of lower-scored Hot item");
+    assert.equal(prioTitles[1], "Refine priority queue", "Hot item stays ordered by priority score");
+    assert.equal(prioCards[1].hot, true, "Hot item still displays its Hot badge in the Priority queue");
     assert.ok(!prioTitles.includes("Write release notes"), "Blocked item is excluded from Priority queue");
 
     // Priority card formula shows function/parens/comma/equals as plain text and both args + result as colored badges
@@ -1435,8 +1441,8 @@ async function run() {
         })()`),
       "Dragging importance low shows bottom insert line and temporarily scrolls Priority queue to reveal it"
     );
-    // Drag right to restore high importance (~origTaskAImp) -> insert line moves up to slot 1 (below Hot taskB)
-    const highX = taskAImpBox.left + taskAImpBox.width * Math.min(0.95, Math.max(0.75, origTaskAImp / 10));
+    // Drag right to restore high importance (> origTaskAImp) -> insert line moves up to slot 0 (above Hot taskB)
+    const highX = taskAImpBox.left + taskAImpBox.width * Math.min(0.9, Math.max(0.85, (origTaskAImp + 0.4) / 10));
     await page.call("Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: highX,
@@ -1453,9 +1459,9 @@ async function run() {
           const slot = Number(line.getAttribute('data-insert-index'));
           const lr = list.getBoundingClientRect();
           const ir = line.getBoundingClientRect();
-          return slot === 1 && ir.top >= lr.top && ir.top <= lr.bottom;
+          return slot === 0 && ir.top >= lr.top && ir.top <= lr.bottom;
         })()`),
-      "Dragging importance high moves insert line to slot 1 and follows scroll"
+      "Dragging importance high moves insert line to slot 0 and follows scroll"
     );
     await page.call("Input.dispatchMouseEvent", {
       type: "mouseReleased",
@@ -1510,6 +1516,11 @@ async function run() {
     })()`);
     await page.click(".priority-info-btn");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-policy-box'))`), "priority policy box");
+    assert.equal(
+      await page.evaluate(`document.querySelector('.priority-policy-list')?.textContent?.includes('Hot')`),
+      false,
+      "Priority policy sort order must not claim Hot items sort first"
+    );
     await page.click(".priority-info-btn");
     await page.click(".priority-card:first-child .priority-skip-btn");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-reset-skips-btn'))`), "priority skip applied");
@@ -1558,7 +1569,7 @@ async function run() {
 
     // Drag taskA card from Priority pane onto Kanban column -> becomes linked Kanban card & leaves Priority queue
     await page.dragAndDrop(
-      '.priority-card:nth-child(2)',
+      '.priority-card:nth-child(1)',
       '.kanban-col',
       { yFraction: 0.5 }
     );

@@ -701,8 +701,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                   className={`hot-toggle ${item.isHotSelf ? "active" : ""}`}
                   title={
                     item.isHotSelf
-                      ? "Hot / Priority focus (click to turn off)"
-                      : "Mark Hot / Priority focus"
+                      ? "Hot (click to turn off)"
+                      : "Mark Hot"
                   }
                   onClick={(e) => {
                     e.stopPropagation();

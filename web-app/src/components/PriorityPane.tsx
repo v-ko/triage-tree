@@ -284,9 +284,6 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             <div className="priority-policy-heading">Sort Order</div>
             <ol className="priority-policy-list">
               <li>
-                <strong>Hot (🔥)</strong> items first.
-              </li>
-              <li>
                 <strong>Priority score</strong> (high → low) via the active formula; temporary skips
                 today subtract <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> from <code>I</code>.
               </li>

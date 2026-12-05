@@ -102,7 +102,6 @@ export const PRIORITY_SKIP_PENALTY = 2.0;
 export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewState;
 
 export interface PriorityQueueSortable {
-  hot: boolean;
   reviewNeeded: boolean;
   qaNeeded: boolean;
   inProgress: boolean;
@@ -119,6 +118,7 @@ export interface PriorityQueueEntry extends PriorityQueueSortable {
   item: TaskItemViewState;
   chain: string[];
   fromPeriodicHost: boolean;
+  hot: boolean;
   agents: AgentViewState[];
   skipCount: number;
   effectiveImportance: number;
@@ -157,7 +157,6 @@ function priorityEntryStatusTier(e: PriorityQueueSortable): number {
 }
 
 function comparePriorityQueueEntries(a: PriorityQueueSortable, b: PriorityQueueSortable): number {
-  if (a.hot !== b.hot) return a.hot ? -1 : 1;
   if (b.priority.score !== a.priority.score) {
     return b.priority.score - a.priority.score;
   }
@@ -1895,7 +1894,7 @@ export class AppViewState {
 
   /**
    * Unfiltered active Priority Queue entries ranked by:
-   * Hot -> computed priority score (selected formula of start date, horizon/period, and effective importance)
+   * computed priority score (selected formula of start date, horizon/period, and effective importance)
    * -> status tier -> earliest start date -> unblocks count (desc) -> tree order.
    */
   get priorityQueueAllItems(): PriorityQueueEntry[] {
@@ -2038,7 +2037,6 @@ export class AppViewState {
       const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
 
       hypothetical = {
-        hot: node.isHotSelf,
         reviewNeeded: node.isReviewNeeded,
         qaNeeded: node.isQaNeeded,
         inProgress: node.isInProgressExplicit,
