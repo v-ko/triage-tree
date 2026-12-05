@@ -1380,10 +1380,6 @@
   font-size: 11px;
   color: #3d7559;
 }
-.gcal-last-done {
-  color: var(--text-faded);
-  white-space: nowrap;
-}
 .gcal-history {
   margin-top: 2px;
   border-top: 1px solid #d9ece1;

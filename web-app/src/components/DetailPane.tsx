@@ -294,9 +294,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const isStoredFolder = item.nodeKind === "folder";
   const isStoredIssue = item.nodeKind === "issue";
   const inPeriodicTemplate = state.isInsidePeriodicTemplate(item.id);
-  const templateChildCount = draftIsPeriodic
-    ? (state.childrenByParentId.get(item.id) || []).filter((k) => !k.isArchivedSelf).length
-    : 0;
 
   const extraMeta = Object.entries(activeDraft.metadata);
 
@@ -811,7 +808,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             period={activeDraft.period}
             periodDays={activeDraft.periodDays}
             nextDue={activeDraft.nextDue}
-            templateChildCount={templateChildCount}
             canSpawn={Boolean(isStoredFolder && item.isPeriodicSelf)}
             onCommit={(period, nextDue, periodDays) =>
               updateDraft((cur) => ({

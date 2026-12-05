@@ -17,7 +17,6 @@ interface PeriodicControlProps {
   period: string;
   periodDays: string;
   nextDue: string;
-  templateChildCount: number;
   canSpawn: boolean;
   onCommit: (period: string, nextDue: string, periodDays: string) => void;
   onSpawnPrevious: () => void;
@@ -28,7 +27,6 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   period,
   periodDays,
   nextDue,
-  templateChildCount,
   canSpawn,
   onCommit,
   onSpawnPrevious,
@@ -73,10 +71,6 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   };
 
   const prevOcc = previousPeriodicDueDate(effectivePeriod, anchor, periodDays);
-  const spawnDesc =
-    templateChildCount > 0
-      ? `Copies ${templateChildCount} template ${templateChildCount === 1 ? "item" : "items"} into parent`
-      : "Spawns 1 issue into parent";
 
   return (
     <div>
@@ -187,7 +181,6 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
 
         <div className="gcal-repeat-summary">
           <span>{formatPeriodSummary(effectivePeriod, nextDue, periodDays)}</span>
-          <span className="gcal-last-done">{spawnDesc}</span>
         </div>
       </div>
     </div>
