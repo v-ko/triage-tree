@@ -171,7 +171,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
             </button>
             <button
               type="button"
-              className="detail-chip active-green"
+              className="detail-chip"
               disabled={!canSpawn}
               title={
                 canSpawn
