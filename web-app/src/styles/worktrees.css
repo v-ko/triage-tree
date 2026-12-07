@@ -296,7 +296,7 @@
 .wt-pop-btn.primary {
   background: var(--blue);
   border-color: var(--blue);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
 }
 .wt-pop-btn.primary:hover:not(:disabled) {
   background: var(--blue-strong);

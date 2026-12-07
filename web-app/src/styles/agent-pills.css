@@ -191,7 +191,7 @@
   --ctx-pie-fill: var(--blue);
   background: linear-gradient(135deg, var(--blue) 0%, var(--blue-strong) 100%);
   border-color: var(--blue-strong);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
   transform: scale(1.06);
   box-shadow:
     0 0 0 2px var(--bg),
@@ -203,7 +203,7 @@
 .row:hover .agent-pill.state-frozen.is-opened-in-t3:hover {
   background: linear-gradient(135deg, var(--blue-strong) 0%, var(--blue-strong) 100%);
   border-color: var(--blue-strong);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 5.5px var(--blue-strong),
@@ -226,12 +226,12 @@
 }
 .agent-pill.is-opened-in-t3 .agent-pill-title {
   font-weight: 700;
-  color: var(--text-on-solid);
+  color: var(--on-accent);
 }
 .agent-pill.is-opened-in-t3 .agent-pill-tag {
-  background: rgba(255, 255, 255, 0.2);
-  color: var(--text-on-solid);
-  border-color: rgba(255, 255, 255, 0.35);
+  background: color-mix(in srgb, var(--on-accent) 18%, transparent);
+  color: var(--on-accent);
+  border-color: color-mix(in srgb, var(--on-accent) 34%, transparent);
 }
 .agent-pill-t3-active-tag {
   display: inline-flex;
@@ -243,7 +243,7 @@
   line-height: 1;
   padding: 2.5px 6px;
   border-radius: var(--radius-pill);
-  background: var(--text-on-solid);
+  background: var(--on-accent);
   color: var(--blue-strong);
   flex-shrink: 0;
   box-shadow: var(--shadow-xs);

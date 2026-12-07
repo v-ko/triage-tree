@@ -169,9 +169,9 @@
   user-select: none;
 }
 .gr-insertion { background: var(--green-bg); border: 1px solid var(--green-border); color: var(--green-text); }
-.gr-insertion.gr-active { background: var(--green); border-color: var(--green-strong); color: var(--text-on-solid); }
+.gr-insertion.gr-active { background: var(--green); border-color: var(--green-strong); color: var(--on-accent); }
 .gr-move-dest { background: var(--purple-bg); border: 1px solid var(--purple-border); color: var(--purple-text); }
-.gr-move-dest.gr-active { background: var(--purple); border-color: var(--purple-strong); color: var(--text-on-solid); }
+.gr-move-dest.gr-active { background: var(--purple); border-color: var(--purple-strong); color: var(--on-accent); }
 
 /* Cross-pane decoupled SVG LinkOverlay */
 .tandem-link-overlay {

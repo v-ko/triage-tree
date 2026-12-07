@@ -272,7 +272,7 @@
 .gcal-weekday-btn.active {
   background: var(--green);
   border-color: var(--green-strong);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
 }
 .gcal-phase-row {
   display: flex;
@@ -768,7 +768,7 @@
 .detail-btn.primary {
   background: var(--blue);
   border-color: var(--blue-strong);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
   font-weight: 500;
 }
 .detail-btn.primary:hover:not(:disabled) {
@@ -785,7 +785,7 @@
 .detail-btn.danger-solid {
   background: var(--red);
   border-color: var(--red-strong);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
   font-weight: 500;
 }
 .detail-btn.danger-solid:hover:not(:disabled) {

@@ -121,7 +121,7 @@
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   background: var(--amber);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
   box-shadow: var(--shadow-xs);
   white-space: nowrap;
 }
@@ -1074,6 +1074,6 @@
   cursor: pointer;
 }
 .tandem-btn:hover:not(:disabled) { background: var(--bg-hover); }
-.tandem-btn.primary { background: var(--green); border-color: var(--green-strong); color: var(--text-on-solid); }
+.tandem-btn.primary { background: var(--green); border-color: var(--green-strong); color: var(--on-accent); }
 .tandem-btn.primary:hover:not(:disabled) { background: var(--green-strong); }
 .tandem-btn:disabled { opacity: 0.45; cursor: not-allowed; }

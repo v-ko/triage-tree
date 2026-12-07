@@ -285,7 +285,7 @@
   margin: 0 auto 12px auto;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--green) 0%, var(--green-strong) 100%);
-  color: var(--text-on-solid);
+  color: var(--on-accent);
   display: flex;
   align-items: center;
   justify-content: center;

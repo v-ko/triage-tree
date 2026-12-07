@@ -2159,6 +2159,49 @@ async function run() {
     );
     step("12c. Project row background upload, framing modal, full-row render, reload persistence & remove");
 
+    // 12d. Theme switching (Light / Dark / Auto) via SettingsModal & persistence across reload
+    await page.click('button[aria-label="Settings"]');
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.settings-modal [data-theme-option="dark"]'))`),
+      "SettingsModal opened with Appearance theme options"
+    );
+    await page.click('.settings-modal [data-theme-option="dark"]');
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.documentElement.dataset.theme === 'dark' &&
+           getComputedStyle(document.body).backgroundColor === 'rgb(19, 22, 28)'`
+        ),
+      "Switching to Dark theme updates data-theme and cool-slate surface tokens"
+    );
+    await page.press("Escape");
+    await page.evaluate(`location.reload()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row')) &&
+           document.documentElement.dataset.theme === 'dark' &&
+           getComputedStyle(document.body).backgroundColor === 'rgb(19, 22, 28)'`
+        ),
+      "Dark theme preference persisted across page reload"
+    );
+    await page.click('button[aria-label="Settings"]');
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.settings-modal [data-theme-option="light"]'))`),
+      "SettingsModal reopened after reload"
+    );
+    await page.click('.settings-modal [data-theme-option="light"]');
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.documentElement.dataset.theme === 'light' &&
+           getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`
+        ),
+      "Switching back to Light theme restores light surface tokens"
+    );
+    await page.press("Escape");
+    step("12d. Light/Dark theme switching via SettingsModal & reload persistence");
+
     // 13. Zero console errors / uncaught page exceptions gate
     assert.deepEqual(page.pageErrors, [], `Uncaught page errors: ${page.pageErrors.join("\n")}`);
     assert.deepEqual(page.consoleErrors, [], `Console errors: ${page.consoleErrors.join("\n")}`);

@@ -91,39 +91,54 @@ export function computeAutoToneAndDim(
   }
 
   let wSum = 0;
-  let lSum = 0;
-  let lSqSum = 0;
+  let lSumLight = 0;
+  let lSqSumLight = 0;
+  let lSumDark = 0;
+  let lSqSumDark = 0;
   const leftCutoff = Math.ceil(width * 0.6);
 
   for (let i = 0; i < pixelCount; i++) {
     const idx = i * 4;
     const alpha = (rgba[idx + 3] ?? 255) / 255;
-    // Composite transparent pixels over neutral mid-light background
-    const r = ((rgba[idx] ?? 0) * alpha + 255 * (1 - alpha)) / 255;
-    const g = ((rgba[idx + 1] ?? 0) * alpha + 255 * (1 - alpha)) / 255;
-    const b = ((rgba[idx + 2] ?? 0) * alpha + 255 * (1 - alpha)) / 255;
-    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const rawR = rgba[idx] ?? 0;
+    const rawG = rgba[idx + 1] ?? 0;
+    const rawB = rgba[idx + 2] ?? 0;
+    // Composite transparent pixels over the light (#ffffff) and dark (#13161c) row canvases
+    const rL = (rawR * alpha + 255 * (1 - alpha)) / 255;
+    const gL = (rawG * alpha + 255 * (1 - alpha)) / 255;
+    const bL = (rawB * alpha + 255 * (1 - alpha)) / 255;
+    const lumL = 0.2126 * rL + 0.7152 * gL + 0.0722 * bL;
+
+    const rD = (rawR * alpha + 19 * (1 - alpha)) / 255;
+    const gD = (rawG * alpha + 22 * (1 - alpha)) / 255;
+    const bD = (rawB * alpha + 28 * (1 - alpha)) / 255;
+    const lumD = 0.2126 * rD + 0.7152 * gD + 0.0722 * bD;
+
     const col = i % width;
     const weight = col < leftCutoff ? 1.5 : 1.0;
 
     wSum += weight;
-    lSum += weight * lum;
-    lSqSum += weight * lum * lum;
+    lSumLight += weight * lumL;
+    lSqSumLight += weight * lumL * lumL;
+    lSumDark += weight * lumD;
+    lSqSumDark += weight * lumD * lumD;
   }
 
-  const mean = lSum / wSum;
-  const variance = Math.max(0, lSqSum / wSum - mean * mean);
-  const stdDev = Math.sqrt(variance);
+  const meanLight = lSumLight / wSum;
+  const stdLight = Math.sqrt(Math.max(0, lSqSumLight / wSum - meanLight * meanLight));
+  const meanDark = lSumDark / wSum;
+  const stdDark = Math.sqrt(Math.max(0, lSqSumDark / wSum - meanDark * meanDark));
 
   // Images are blended into the theme background via transparency (opacity = 1 - dim).
   // In light mode, darker & busier strips need stronger fade so dark text stays crisp.
   // In dark mode, brighter & busier strips need stronger fade so light text stays crisp.
-  const darkness = 1 - mean;
-  const busyness = Math.min(1, stdDev / 0.28);
-  const rawDim = 0.22 + 0.44 * darkness + 0.14 * busyness;
+  const darkness = 1 - meanLight;
+  const busyLight = Math.min(1, stdLight / 0.28);
+  const rawDim = 0.22 + 0.44 * darkness + 0.14 * busyLight;
   const auto_dim = Math.round(Math.max(0.2, Math.min(0.78, rawDim)) * 100) / 100;
 
-  const rawDimDark = 0.26 + 0.44 * mean + 0.14 * busyness;
+  const busyDark = Math.min(1, stdDark / 0.28);
+  const rawDimDark = 0.26 + 0.44 * meanDark + 0.14 * busyDark;
   const auto_dim_dark = Math.round(Math.max(0.24, Math.min(0.8, rawDimDark)) * 100) / 100;
 
   return { auto_tone: "light", auto_dim, auto_dim_dark };

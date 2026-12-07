@@ -65,6 +65,7 @@
   --text-faded: #9aa2ae;
   --text-disabled: #c2cad4;
   --text-on-solid: #ffffff;
+  --on-accent: #ffffff;
   --text-tooltip: #f8fafc;
 
   /* --- Core Accents ------------------------------------------------------- */
@@ -84,8 +85,8 @@
   --blue-border-strong: #8fb7e8;
 
   /* Green: ready, done, settled, periodic, next-dep, online */
-  --green: #2a9460;
-  --green-strong: #1f7a49;
+  --green: #217d4f;
+  --green-strong: #19633e;
   --green-text: #1e5e40;
   --green-bg: #eaf7f0;
   --green-bg-soft: #edf8f1;
@@ -94,8 +95,8 @@
   --green-border-strong: #8cc9ab;
 
   /* Red: blocked, blocker-dep, rejected, error, destructive */
-  --red: #d94848;
-  --red-strong: #b83232;
+  --red: #c83737;
+  --red-strong: #a82828;
   --red-text: #a63232;
   --red-bg: #fdf0ef;
   --red-bg-soft: #fff7f7;
@@ -104,8 +105,8 @@
   --red-border-strong: #e2a29c;
 
   /* Amber: in-progress, waiting, importance, worktree lock */
-  --amber: #d97706;
-  --amber-strong: #b45309;
+  --amber: #b45309;
+  --amber-strong: #92400e;
   --amber-text: #a65219;
   --amber-bg: #fef5e7;
   --amber-bg-hover: #fdecd3;
@@ -128,8 +129,8 @@
   --hot-border-strong: #e3a892;
 
   /* Purple: review-needed, fork, move tandem, info banner, suggestions */
-  --purple: #7c4dff;
-  --purple-strong: #6b45a8;
+  --purple: #6d28d9;
+  --purple-strong: #5b21b6;
   --purple-text: #6236a8;
   --purple-bg: #f1eafd;
   --purple-bg-hover: #e7dbfb;
@@ -234,15 +235,16 @@
   --text-faded: #8290a8;
   --text-disabled: #5a667d;
   --text-on-solid: #ffffff;
+  --on-accent: #0b0f17;
   --text-tooltip: #f1f5f9;
 
   /* --- Core Accents ------------------------------------------------------- */
   --accent: #3fb682;
-  --drop: #5c9bff;
+  --drop: #60a5fa;
   --focus-ring: 2px solid var(--drop);
 
   /* --- 8 Semantic Color Families (Dark) ----------------------------------- */
-  --blue: #5c9bff;
+  --blue: #60a5fa;
   --blue-strong: #3b82f6;
   --blue-text: #8ab8ff;
   --blue-text-strong: #bdd7ff;
