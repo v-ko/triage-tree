@@ -486,7 +486,11 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           <div className="row-bg-layer" aria-hidden="true">
             <div
               className="row-bg-image"
-              style={buildRowBgImageStyle(projectBg, triage.blobs.getUrl(projectBg.blob))}
+              style={buildRowBgImageStyle(
+                projectBg,
+                triage.blobs.getUrl(projectBg.blob),
+                state.themeResolvedMode
+              )}
             />
           </div>
         )}

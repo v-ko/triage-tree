@@ -1,0 +1,272 @@
+/* --- Periodic Hosts & Project Full-Row Backgrounds ------------------------ */
+
+/* Periodic template hosts and their blueprint children */
+.periodic-host-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--green-border);
+  background: var(--green-bg);
+  color: var(--green-text);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+.periodic-host-badge svg {
+  width: 11px;
+  height: 11px;
+}
+.row.is-periodic-host .row-title {
+  color: var(--green-text);
+}
+.row.in-periodic-template {
+  background: var(--green-bg-soft);
+}
+.row.in-periodic-template .row-title {
+  color: var(--text-muted);
+}
+.periodic-template-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px dashed var(--green-border-strong);
+  background: var(--green-bg);
+  color: var(--green-text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+/* --- Project Full-Row Background, Theme Transparency & Legibility Cloud --- */
+
+.row-title-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  position: relative;
+}
+.row-title-cluster.is-editing {
+  flex: 1 1 auto;
+}
+
+.row.has-bg {
+  background: var(--bg);
+  isolation: isolate;
+}
+.row.has-bg:hover,
+.row.has-bg.selected,
+.row.has-bg.is-done:not(.selected):not(.review-current),
+.row.has-bg.is-done:not(.selected):not(.review-current):hover,
+.row.has-bg.is-settled:not(.selected):not(.review-current),
+.row.has-bg.is-settled:not(.selected):not(.review-current):hover,
+.row.has-bg.is-dep-blocker:not(.selected):not(.review-current),
+.row.has-bg.is-dep-next:not(.selected):not(.review-current),
+.row.has-bg.is-linking-source,
+.row.has-bg.drop-into,
+.row.has-bg.review-current,
+.row.has-bg.review-current:hover {
+  background: var(--bg);
+}
+
+.row-bg-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 0.14s ease;
+}
+.row-bg-image {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-repeat: no-repeat;
+  will-change: transform;
+  transition: opacity 0.14s ease, filter 0.16s ease;
+}
+.row.has-bg > .row-select-col,
+.row.has-bg > .row-main,
+.row.has-bg > .row-tomatoes-col,
+.row.has-bg > .row-priority-col,
+.row.has-bg > .row-phase-col,
+.row.has-bg > .row-importance-col {
+  position: relative;
+  z-index: 1;
+}
+
+/* State accent overlay above the full-row background (uses ::before so .drop-fork::after stays intact) */
+.row.has-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  transition: box-shadow var(--transition-fast), background-color var(--transition-fast);
+}
+.row.has-bg.selected::before {
+  background: color-mix(in srgb, var(--drop) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--drop), inset 0 0 0 1px color-mix(in srgb, var(--drop) 45%, transparent);
+}
+.row.has-bg.review-current::before {
+  background: color-mix(in srgb, var(--drop) 14%, transparent);
+  box-shadow: inset 0 1px 0 var(--border-selected), inset 0 -1px 0 var(--border-selected);
+}
+.row.has-bg.is-dep-blocker:not(.selected):not(.review-current)::before {
+  box-shadow: inset 3px 0 0 var(--red);
+}
+.row.has-bg.is-dep-next:not(.selected):not(.review-current)::before {
+  box-shadow: inset 3px 0 0 var(--green);
+}
+.row.has-bg.is-linking-source::before {
+  box-shadow: inset 0 0 0 1.5px var(--drop);
+}
+.row.has-bg.drop-before::before {
+  box-shadow: inset 0 2px 0 var(--drop);
+}
+.row.has-bg.drop-after::before {
+  box-shadow: inset 0 -2px 0 var(--drop);
+}
+.row.has-bg.drop-into::before {
+  background: color-mix(in srgb, var(--drop) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--drop);
+}
+.row.has-bg.drop-assign::before {
+  background: color-mix(in srgb, var(--drop) 22%, transparent);
+  box-shadow: inset 0 0 0 2px var(--drop);
+}
+.row.has-bg.drop-fork::before {
+  background: color-mix(in srgb, var(--purple) 22%, transparent);
+  box-shadow: inset 0 0 0 2px var(--purple);
+}
+
+/* Frozen / Done / Blocked projects fade further into the theme background */
+.row.has-bg.is-frozen .row-bg-layer,
+.row.has-bg.is-done .row-bg-layer,
+.row.has-bg.is-blocked .row-bg-layer {
+  opacity: 0.45;
+}
+.row.has-bg.is-frozen .row-bg-image,
+.row.has-bg.is-done .row-bg-image,
+.row.has-bg.is-blocked .row-bg-image {
+  filter: saturate(0.22);
+}
+.row.has-bg.is-frozen:hover .row-bg-layer,
+.row.has-bg.is-done:hover .row-bg-layer,
+.row.has-bg.is-blocked:hover .row-bg-layer {
+  opacity: 0.72;
+}
+
+/* Left selection gutter: translucent over the full-row banner */
+.row.has-bg .row-select-col {
+  background: rgba(var(--row-bg-cloud-rgb), 0.42);
+  border-right-color: var(--row-bg-divider);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.row.has-bg:hover .row-select-col {
+  background: rgba(var(--row-bg-cloud-rgb), 0.68);
+  color: var(--text-muted);
+}
+.row.has-bg.selected .row-select-col {
+  background: color-mix(in srgb, var(--bg-selected-gutter) 86%, transparent);
+  border-right-color: color-mix(in srgb, var(--drop) 45%, transparent);
+  color: var(--blue-text-strong);
+}
+
+/* Soft feathered theme-matched "cloud" halo behind the title + chevron cluster */
+.row.has-bg .row-title-cluster {
+  z-index: 1;
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+.row.has-bg .row-title-cluster::before {
+  content: "";
+  position: absolute;
+  inset: -5px -18px -5px -12px;
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(var(--row-bg-cloud-rgb), 0.84) 0%,
+    rgba(var(--row-bg-cloud-rgb), 0.56) 56%,
+    rgba(var(--row-bg-cloud-rgb), 0) 100%
+  );
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  mask-image: radial-gradient(ellipse 96% 90% at 50% 50%, #000 50%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 96% 90% at 50% 50%, #000 50%, transparent 100%);
+}
+.row.has-bg .row-title {
+  color: var(--text);
+  text-shadow:
+    0 1px 4px rgba(var(--row-bg-cloud-rgb), 0.92),
+    0 0 10px rgba(var(--row-bg-cloud-rgb), 0.7);
+}
+.row.has-bg .chevron {
+  color: var(--text-muted);
+}
+.row.has-bg .note-hint {
+  color: var(--text-muted);
+}
+
+/* Soft frosted cloud for hover row controls & properties icon */
+.row.has-bg .row-status-controls {
+  border-radius: var(--radius-md);
+  padding: 1px 2px;
+  margin: -1px -2px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.row.has-bg:hover .row-status-controls,
+.row.has-bg.selected .row-status-controls,
+.row.has-bg.review-current .row-status-controls {
+  background: rgba(var(--row-bg-cloud-rgb), 0.78);
+  box-shadow: 0 1px 6px rgba(var(--row-bg-cloud-rgb), 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.row.has-bg .row-props-hint {
+  border-radius: 6px;
+}
+.row.has-bg:hover .row-props-hint,
+.row.has-bg.selected .row-props-hint {
+  background: rgba(var(--row-bg-cloud-rgb), 0.76);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+
+/* Elevated pill treatment for worktree badges & lobby agent chips */
+.row.has-bg .project-wt-badge,
+.row.has-bg .agent-pill {
+  box-shadow: var(--shadow-xs), 0 0 0 1px rgba(var(--row-bg-cloud-rgb), 0.35);
+}
+
+/* Right-side columns: translucent over banner at rest, frosted on hover */
+.row.has-bg .row-tomatoes-col,
+.row.has-bg .row-priority-col,
+.row.has-bg .row-phase-col,
+.row.has-bg .row-importance-col {
+  border-left-color: var(--row-bg-divider);
+}
+.row.has-bg .row-priority-col.has-value .priority-scalar-view,
+.row.has-bg .row-phase-col.has-phase,
+.row.has-bg .row-importance-col.has-value {
+  background: rgba(var(--row-bg-cloud-rgb), 0.68);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.row.has-bg .priority-hover-stack {
+  background: rgba(var(--row-bg-cloud-rgb), 0.9);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
+import { triage } from "../facade";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -17,7 +18,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-const SLOT_PALETTE = ["#d97706", "#0284c7", "#7c3aed", "#059669", "#db2777"];
+const FALLBACK_SLOT_PALETTE = ["#d97706", "#0284c7", "#7c3aed", "#059669", "#db2777"];
+
+function readSlotPalette(): string[] {
+  return FALLBACK_SLOT_PALETTE.map((fallback, idx) =>
+    triage.theme.readCssVar(`--wt-arc-${idx}`, fallback)
+  );
+}
 
 interface WorktreeLinksOverlayProps {
   state: AppViewState;
@@ -50,7 +57,7 @@ export const WorktreeLinksOverlay: React.FC<WorktreeLinksOverlayProps> = observe
           `${r.item.id}:${r.depth}:${r.isCollapsed ? 1 : 0}:${state.getAgentsForNode(r.item.id).length}:${r.item.status}`
       )
       .join("|");
-    const layoutSig = `${state.sidePane}:${state.bufferWidth}:${state.detailId ?? ""}:${state.hidePrivate}:${slotSig}:${rowSig}`;
+    const layoutSig = `${state.themeResolvedMode}:${state.sidePane}:${state.bufferWidth}:${state.detailId ?? ""}:${state.hidePrivate}:${slotSig}:${rowSig}`;
 
     useEffect(() => {
       const stage = stageRef.current;
@@ -113,6 +120,9 @@ export const WorktreeLinksOverlay: React.FC<WorktreeLinksOverlayProps> = observe
           return null;
         };
 
+        const slotPalette = readSlotPalette();
+        const dotFill = triage.theme.readCssVar("--bg", "#ffffff");
+
         lockedSlots.forEach((slot, idx) => {
           const activeId = slot.activeIssueId;
           if (!activeId) return;
@@ -158,8 +168,8 @@ export const WorktreeLinksOverlay: React.FC<WorktreeLinksOverlayProps> = observe
           const railX = clamp(Math.max(x1, x2) + bow, Math.max(x1, x2) + 12, rightLimit);
 
           const color = slot.isPrimary
-            ? SLOT_PALETTE[0]
-            : SLOT_PALETTE[1 + (idx % (SLOT_PALETTE.length - 1))];
+            ? slotPalette[0]
+            : slotPalette[1 + (idx % (slotPalette.length - 1))];
 
           const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${railX.toFixed(1)} ${y1.toFixed(1)}, ${railX.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
@@ -190,7 +200,7 @@ export const WorktreeLinksOverlay: React.FC<WorktreeLinksOverlayProps> = observe
               cx: x2.toFixed(1),
               cy: y2.toFixed(1),
               r: 3.2,
-              fill: "#ffffff",
+              fill: dotFill,
               stroke: color,
               "stroke-width": 1.8,
               "stroke-opacity": 0.9,

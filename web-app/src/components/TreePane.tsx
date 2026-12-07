@@ -229,8 +229,9 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           })();
         if (!target) return;
         target.scrollIntoView({ behavior: "smooth", block: "center" });
+        const accent = triage.theme.readCssVar("--accent", "#3d9970");
         target.animate(
-          [{ outline: "2px solid #3d9970" }, { outline: "2px solid transparent" }],
+          [{ outline: `2px solid ${accent}` }, { outline: "2px solid transparent" }],
           { duration: 1100, easing: "ease-out" }
         );
       },

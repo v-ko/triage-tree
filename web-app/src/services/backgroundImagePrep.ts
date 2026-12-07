@@ -71,11 +71,11 @@ export function sampleBandToneAndDim(
   posX: number = 50,
   posY: number = 50,
   zoom: number = 1
-): { auto_tone: "light" | "dark"; auto_dim: number } {
+): { auto_tone: "light" | "dark"; auto_dim: number; auto_dim_dark: number } {
   const natW = img.naturalWidth || img.width;
   const natH = img.naturalHeight || img.height;
   if (natW <= 0 || natH <= 0) {
-    return { auto_tone: "dark", auto_dim: 0.34 };
+    return { auto_tone: "dark", auto_dim: 0.34, auto_dim_dark: 0.5 };
   }
 
   const crop = computeCropRect(natW / natH, containerAspect, posX, posY, zoom);
@@ -89,14 +89,14 @@ export function sampleBandToneAndDim(
   canvas.height = SAMPLE_H;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) {
-    return { auto_tone: "dark", auto_dim: 0.34 };
+    return { auto_tone: "dark", auto_dim: 0.34, auto_dim_dark: 0.5 };
   }
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, SAMPLE_W, SAMPLE_H);
   try {
     const data = ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
     return computeAutoToneAndDim(data, SAMPLE_W, SAMPLE_H);
   } catch {
-    return { auto_tone: "dark", auto_dim: 0.34 };
+    return { auto_tone: "dark", auto_dim: 0.34, auto_dim_dark: 0.5 };
   }
 }
 
@@ -104,6 +104,7 @@ export interface PreparedBannerImage {
   uploadBlob: Blob;
   auto_tone: "light" | "dark";
   auto_dim: number;
+  auto_dim_dark: number;
 }
 
 /**
@@ -120,18 +121,24 @@ export async function prepareBannerImageForUpload(
 
   const loaded = await loadImageElement(file);
   try {
-    const { auto_tone, auto_dim } = sampleBandToneAndDim(loaded.img, rowAspect, 50, 50, 1);
+    const { auto_tone, auto_dim, auto_dim_dark } = sampleBandToneAndDim(
+      loaded.img,
+      rowAspect,
+      50,
+      50,
+      1
+    );
 
     // Keep animated GIFs intact when reasonably sized
     if (file.type === "image/gif" && file.size <= MAX_PASSTHROUGH_GIF_BYTES) {
-      return { uploadBlob: file, auto_tone, auto_dim };
+      return { uploadBlob: file, auto_tone, auto_dim, auto_dim_dark };
     }
 
     const fitsBounds = loaded.width <= MAX_BANNER_WIDTH && loaded.height <= MAX_BANNER_HEIGHT;
     const isDirectType =
       file.type === "image/webp" || file.type === "image/jpeg" || file.type === "image/png";
     if (fitsBounds && isDirectType && file.size <= DIRECT_UPLOAD_MAX_BYTES) {
-      return { uploadBlob: file, auto_tone, auto_dim };
+      return { uploadBlob: file, auto_tone, auto_dim, auto_dim_dark };
     }
 
     const scale = Math.min(1, MAX_BANNER_WIDTH / loaded.width, MAX_BANNER_HEIGHT / loaded.height);
@@ -142,7 +149,7 @@ export async function prepareBannerImageForUpload(
     canvas.height = outH;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
-      return { uploadBlob: file, auto_tone, auto_dim };
+      return { uploadBlob: file, auto_tone, auto_dim, auto_dim_dark };
     }
     ctx.drawImage(loaded.img, 0, 0, outW, outH);
 
@@ -153,7 +160,7 @@ export async function prepareBannerImageForUpload(
     const uploadBlob =
       encoded && (encoded.size < file.size || !fitsBounds || !isDirectType) ? encoded : file;
 
-    return { uploadBlob, auto_tone, auto_dim };
+    return { uploadBlob, auto_tone, auto_dim, auto_dim_dark };
   } finally {
     loaded.dispose();
   }

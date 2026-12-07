@@ -3,6 +3,9 @@
 @import "./styles/tree-rows.css";
 @import "./styles/agent-pills.css";
 @import "./styles/menus.css";
-@import "./styles/tree.css";
+@import "./styles/priority.css";
+@import "./styles/worktrees.css";
+@import "./styles/archive.css";
+@import "./styles/project-bg.css";
 @import "./styles/kanban.css";
 @import "./styles/panels.css";

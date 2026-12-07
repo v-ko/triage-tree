@@ -398,6 +398,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
         dim: null,
         tone: "auto",
         auto_dim: prepared.auto_dim,
+        auto_dim_dark: prepared.auto_dim_dark,
         auto_tone: prepared.auto_tone,
       };
       setBgModal({ key: seq, initial: nextBg, rowAspect });
@@ -1633,7 +1634,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                       className="row-bg-image"
                       style={buildRowBgImageStyle(
                         activeDraft.background,
-                        triage.blobs.getUrl(activeDraft.background.blob)
+                        triage.blobs.getUrl(activeDraft.background.blob),
+                        state.themeResolvedMode
                       )}
                     />
                   </div>
@@ -1738,6 +1740,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           imageUrl={triage.blobs.getUrl(bgModal.initial.blob)}
           initial={bgModal.initial}
           rowAspect={bgModal.rowAspect}
+          themeMode={state.themeResolvedMode}
           onApply={(nextBg) => {
             updateDraft((cur) => ({ ...cur, background: nextBg }));
             setBgModal(null);

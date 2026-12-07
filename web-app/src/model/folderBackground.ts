@@ -1,4 +1,5 @@
 import type { FolderBackground } from "./Folder";
+import type { ThemeMode } from "./UserSettings";
 
 export interface NormalizedRect {
   x: number;
@@ -83,10 +84,10 @@ export function computeAutoToneAndDim(
   rgba: ArrayLike<number>,
   width: number,
   height: number
-): { auto_tone: "light" | "dark"; auto_dim: number } {
+): { auto_tone: "light" | "dark"; auto_dim: number; auto_dim_dark: number } {
   const pixelCount = Math.min(width * height, Math.floor(rgba.length / 4));
   if (pixelCount <= 0 || width <= 0 || height <= 0) {
-    return { auto_tone: "dark", auto_dim: 0.34 };
+    return { auto_tone: "dark", auto_dim: 0.34, auto_dim_dark: 0.5 };
   }
 
   let wSum = 0;
@@ -97,7 +98,7 @@ export function computeAutoToneAndDim(
   for (let i = 0; i < pixelCount; i++) {
     const idx = i * 4;
     const alpha = (rgba[idx + 3] ?? 255) / 255;
-    // Composite transparent pixels over light UI background
+    // Composite transparent pixels over neutral mid-light background
     const r = ((rgba[idx] ?? 0) * alpha + 255 * (1 - alpha)) / 255;
     const g = ((rgba[idx + 1] ?? 0) * alpha + 255 * (1 - alpha)) / 255;
     const b = ((rgba[idx + 2] ?? 0) * alpha + 255 * (1 - alpha)) / 255;
@@ -115,18 +116,35 @@ export function computeAutoToneAndDim(
   const stdDev = Math.sqrt(variance);
 
   // Images are blended into the theme background via transparency (opacity = 1 - dim).
-  // Darker and higher-contrast strips need more transparency so theme UI stays crisp.
+  // In light mode, darker & busier strips need stronger fade so dark text stays crisp.
+  // In dark mode, brighter & busier strips need stronger fade so light text stays crisp.
   const darkness = 1 - mean;
   const busyness = Math.min(1, stdDev / 0.28);
   const rawDim = 0.22 + 0.44 * darkness + 0.14 * busyness;
   const auto_dim = Math.round(Math.max(0.2, Math.min(0.78, rawDim)) * 100) / 100;
 
-  return { auto_tone: "light", auto_dim };
+  const rawDimDark = 0.26 + 0.44 * mean + 0.14 * busyness;
+  const auto_dim_dark = Math.round(Math.max(0.24, Math.min(0.8, rawDimDark)) * 100) / 100;
+
+  return { auto_tone: "light", auto_dim, auto_dim_dark };
 }
 
-export function resolveEffectiveDim(bg: FolderBackground): number {
+export function resolveEffectiveDim(
+  bg: FolderBackground,
+  themeMode: ThemeMode = "light"
+): number {
   if (typeof bg.dim === "number" && Number.isFinite(bg.dim)) {
     return Math.max(0, Math.min(1, bg.dim));
+  }
+  if (themeMode === "dark") {
+    if (typeof bg.auto_dim_dark === "number" && Number.isFinite(bg.auto_dim_dark)) {
+      return Math.max(0, Math.min(1, bg.auto_dim_dark));
+    }
+    if (typeof bg.auto_dim === "number" && Number.isFinite(bg.auto_dim)) {
+      // Backwards-compatible dark derivation for banners saved before auto_dim_dark existed
+      return Math.round(Math.max(0.28, Math.min(0.78, 0.96 - bg.auto_dim)) * 100) / 100;
+    }
+    return 0.54;
   }
   if (typeof bg.auto_dim === "number" && Number.isFinite(bg.auto_dim)) {
     return Math.max(0, Math.min(1, bg.auto_dim));
@@ -134,13 +152,20 @@ export function resolveEffectiveDim(bg: FolderBackground): number {
   return 0.5;
 }
 
-export function resolveEffectiveOpacity(bg: FolderBackground): number {
-  return Math.round(Math.max(0, Math.min(1, 1 - resolveEffectiveDim(bg))) * 1000) / 1000;
+export function resolveEffectiveOpacity(
+  bg: FolderBackground,
+  themeMode: ThemeMode = "light"
+): number {
+  return (
+    Math.round(Math.max(0, Math.min(1, 1 - resolveEffectiveDim(bg, themeMode))) * 1000) /
+    1000
+  );
 }
 
 export function buildRowBgImageStyle(
   bg: FolderBackground,
-  imageUrl: string
+  imageUrl: string,
+  themeMode: ThemeMode = "light"
 ): {
   backgroundImage: string;
   backgroundPosition: string;
@@ -152,7 +177,7 @@ export function buildRowBgImageStyle(
   return {
     backgroundImage: `url("${escaped}")`,
     backgroundPosition: `${bg.pos_x}% ${bg.pos_y}%`,
-    opacity: resolveEffectiveOpacity(bg),
+    opacity: resolveEffectiveOpacity(bg, themeMode),
     ...(bg.zoom > 1 ? { transform: `scale(${bg.zoom})` } : {}),
     transformOrigin: `${bg.pos_x}% ${bg.pos_y}%`,
   };

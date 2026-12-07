@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FolderBackground } from "../model/Folder";
+import type { ThemeMode } from "../model/UserSettings";
 import {
   buildRowBgImageStyle,
   computeCropRect,
@@ -15,6 +16,7 @@ export interface ProjectBackgroundModalProps {
   imageUrl: string;
   initial: FolderBackground;
   rowAspect?: number;
+  themeMode?: ThemeMode;
   onApply: (next: FolderBackground) => void;
   onCancel: () => void;
 }
@@ -24,6 +26,7 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
   imageUrl,
   initial,
   rowAspect = DEFAULT_ROW_BANNER_ASPECT,
+  themeMode = "light",
   onApply,
   onCancel,
 }) => {
@@ -198,7 +201,7 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
     applyFraming(nextX, nextY, bg.zoom);
   };
 
-  const effOpacity = resolveEffectiveOpacity(bg);
+  const effOpacity = resolveEffectiveOpacity(bg, themeMode);
   const opacityPercent = Math.round(effOpacity * 100);
   const isAutoOpacity = bg.dim === null;
 
@@ -277,7 +280,7 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
                 <div className="row-bg-layer" aria-hidden="true">
                   <div
                     className="row-bg-image"
-                    style={buildRowBgImageStyle(bg, imageUrl)}
+                    style={buildRowBgImageStyle(bg, imageUrl, themeMode)}
                   />
                 </div>
                 <div className="row-select-col" style={{ color: "var(--text-faded)" }}>

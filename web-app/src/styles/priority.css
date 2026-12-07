@@ -1,0 +1,482 @@
+/* --- Tomatoes, Phase, Importance & Combined Priority Columns -------------- */
+
+/* Narrow Tomatoes work-done column (left of Start & Importance) */
+.row-tomatoes-col {
+  position: relative;
+  width: 68px;
+  min-width: 68px;
+  padding: 0;
+  margin: 0;
+  border-left: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.row-tomatoes-col.has-value {
+  background: var(--red-bg-soft);
+}
+.row-tomatoes-col:not(.disabled):hover,
+.row-tomatoes-col:not(.disabled):focus-within {
+  background: var(--red-bg);
+}
+.tomato-display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 2px 4px;
+}
+.tomato-grid {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  justify-content: center;
+  align-content: center;
+}
+.tomato-grid-icon {
+  display: block;
+  flex-shrink: 0;
+}
+.tomato-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.tomato-compact-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--red-text);
+  line-height: 1;
+}
+.tomato-stepper {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 3px;
+  gap: 1px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.08s ease;
+}
+.row-tomatoes-col:not(.disabled):hover .tomato-display,
+.row-tomatoes-col:not(.disabled):focus-within .tomato-display {
+  opacity: 0;
+  pointer-events: none;
+}
+.row-tomatoes-col:not(.disabled):hover .tomato-stepper,
+.row-tomatoes-col:not(.disabled):focus-within .tomato-stepper {
+  opacity: 1;
+  pointer-events: auto;
+}
+.row-tomatoes-col:not(.disabled):focus-visible {
+  outline: 1.5px solid var(--red);
+  outline-offset: -1.5px;
+}
+.tomato-step-btn {
+  width: 19px;
+  height: 24px;
+  min-width: 19px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--red-text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.tomato-step-btn:hover:not(:disabled) {
+  background: var(--red-bg-hover);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+.tomato-step-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.tomato-step-val {
+  flex: 1;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--red-text);
+  line-height: 1;
+  user-select: none;
+}
+
+/* Full-bleed Phase & Importance columns (equal width, zero margin) */
+.row-phase-col,
+.row-importance-col {
+  position: relative;
+  width: 136px;
+  min-width: 136px;
+  padding: 0;
+  margin: 0;
+  border-left: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.row-phase-col { cursor: pointer; }
+.row-phase-col.draggable-freeze {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.row-phase-col.has-phase.periodic { background: var(--green-bg-soft); }
+.row-phase-col.has-phase.frozen { background: var(--phase-bg); }
+.row-phase-col.dragging { background: var(--blue-bg); }
+.row-phase-col.has-phase.ripened { background: var(--ripened-pill-bg); }
+
+.phase-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  transition: width var(--transition-normal);
+  pointer-events: none;
+}
+.row-phase-col.dragging .phase-fill {
+  transition: none;
+}
+.row-phase-col.periodic .phase-fill { background: color-mix(in srgb, var(--green) 26%, transparent); }
+.row-phase-col.due .phase-fill { background: color-mix(in srgb, var(--amber) 24%, transparent); }
+.row-phase-col.due.dragging .phase-fill { background: color-mix(in srgb, var(--amber) 34%, transparent); }
+.row-phase-col.ripened .phase-fill { background: color-mix(in srgb, var(--hot) 26%, transparent); }
+.row-phase-col.overflow { box-shadow: inset -2px 0 0 color-mix(in srgb, var(--amber) 45%, transparent); }
+.row-phase-col.periodic.overflow { box-shadow: inset -2px 0 0 color-mix(in srgb, var(--green) 45%, transparent); }
+
+.phase-label {
+  position: relative;
+  z-index: 1;
+  padding: 0 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+.row-phase-col.periodic .phase-label { color: var(--green-text); }
+.row-phase-col.due .phase-label { color: var(--amber-text); }
+.row-phase-col.ripened .phase-label { color: var(--ripened-pill-text); }
+
+.row-importance-col {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.row-importance-col.has-value { background: var(--imp-bg); }
+.row-importance-col.dragging { background: var(--amber-bg); }
+
+.imp-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  background: var(--imp-fill);
+  pointer-events: none;
+}
+.row-importance-col.dragging .imp-fill { background: var(--imp-fill-strong); }
+.imp-label {
+  position: relative;
+  z-index: 1;
+  padding: 0 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--imp-text);
+  pointer-events: none;
+}
+
+/* --- Combined Priority Column (Scalar at rest; Stacked Sliders on hover) --- */
+
+.row-priority-col {
+  position: relative;
+  width: 164px;
+  min-width: 164px;
+  padding: 0;
+  margin: 0;
+  border-left: 1px solid var(--border-light);
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* At-rest scalar Priority bar (mirrors Start & Importance columns) */
+.priority-scalar-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+.row-priority-col.has-value.tier-low .priority-scalar-view { background: var(--bg-subtle); }
+.row-priority-col.has-value.tier-mid .priority-scalar-view { background: var(--imp-bg); }
+.row-priority-col.has-value.tier-high .priority-scalar-view { background: var(--hot-bg); }
+.row-priority-col.has-value.is-periodic .priority-scalar-view { background: var(--green-bg-soft); }
+.row-priority-col.has-value.is-ripened .priority-scalar-view { background: var(--ripened-pill-bg); }
+.row-priority-col.is-overflow .priority-scalar-view {
+  box-shadow: inset -2px 0 0 color-mix(in srgb, var(--amber) 45%, transparent);
+}
+.row-priority-col.is-periodic.is-overflow .priority-scalar-view {
+  box-shadow: inset -2px 0 0 color-mix(in srgb, var(--green) 45%, transparent);
+}
+
+.priority-scalar-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  pointer-events: none;
+  transition: width var(--transition-normal);
+}
+.row-priority-col.tier-low .priority-scalar-fill { background: var(--prio-low-fill); }
+.row-priority-col.tier-mid .priority-scalar-fill { background: var(--prio-mid-fill); }
+.row-priority-col.tier-high .priority-scalar-fill { background: var(--prio-high-fill); }
+.row-priority-col.is-periodic .priority-scalar-fill { background: color-mix(in srgb, var(--green) 26%, transparent); }
+.row-priority-col.is-ripened .priority-scalar-fill { background: color-mix(in srgb, var(--hot) 26%, transparent); }
+
+.priority-scalar-label {
+  position: relative;
+  z-index: 1;
+  padding: 0 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--prio-mid-text);
+  pointer-events: none;
+}
+.row-priority-col.tier-low .priority-scalar-label { color: var(--prio-low-text); }
+.row-priority-col.tier-high .priority-scalar-label { color: var(--prio-high-text); }
+.row-priority-col.is-periodic .priority-scalar-label { color: var(--green-text); }
+.row-priority-col.is-ripened .priority-scalar-label { color: var(--ripened-pill-text); }
+
+/* Hover / dragging reveals stacked Start + Imp sliders */
+.priority-hover-stack {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  background: var(--bg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+.row-priority-col:hover .priority-scalar-view,
+.row-priority-col.is-dragging .priority-scalar-view {
+  opacity: 0;
+}
+.row-priority-col:hover .priority-hover-stack,
+.row-priority-col.is-dragging .priority-hover-stack {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tree-add-row .row-priority-col:hover .priority-hover-stack {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.priority-stack-tracks {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.priority-track {
+  position: relative;
+  flex: 1;
+  min-height: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 5px;
+  overflow: hidden;
+  user-select: none;
+  transition: background var(--transition-fast);
+}
+.priority-track-start {
+  border-bottom: 1px solid var(--border-light);
+}
+.priority-track.draggable {
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* Subtle hover lift so you know exactly which half you're about to drag */
+.priority-track-start.draggable:hover { background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.priority-track-imp.draggable:hover { background: color-mix(in srgb, var(--hot) 14%, transparent); }
+
+/* Start / Periodic track states */
+.priority-track-start.has-phase.periodic { background: var(--green-bg-soft); }
+.priority-track-start.has-phase.due { background: var(--amber-bg); }
+.priority-track-start.dragging { background: var(--amber-bg-hover); }
+.priority-track-start.has-phase.ripened { background: var(--ripened-pill-bg); }
+
+.priority-track-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  pointer-events: none;
+  transition: width 0.14s ease;
+}
+.priority-track.dragging .priority-track-fill {
+  transition: none;
+}
+
+.priority-track-start.periodic .priority-track-fill { background: color-mix(in srgb, var(--green) 26%, transparent); }
+.priority-track-start.due .priority-track-fill { background: color-mix(in srgb, var(--amber) 24%, transparent); }
+.priority-track-start.due.dragging .priority-track-fill { background: color-mix(in srgb, var(--amber) 34%, transparent); }
+.priority-track-start.ripened .priority-track-fill { background: color-mix(in srgb, var(--hot) 26%, transparent); }
+.priority-track-start.overflow { box-shadow: inset -2px 0 0 color-mix(in srgb, var(--amber) 45%, transparent); }
+.priority-track-start.periodic.overflow { box-shadow: inset -2px 0 0 color-mix(in srgb, var(--green) 45%, transparent); }
+
+/* Importance track states */
+.priority-track-imp.has-value { background: var(--imp-bg); }
+.priority-track-imp.dragging { background: var(--amber-bg); }
+.priority-track-imp .priority-track-fill { background: var(--imp-fill); }
+.priority-track-imp.dragging .priority-track-fill { background: var(--imp-fill-strong); }
+
+/* Watermarks */
+.priority-track-watermark {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: color-mix(in srgb, var(--text-muted) 42%, transparent);
+  pointer-events: none;
+  transition: color var(--transition-fast);
+}
+.priority-track-start.has-phase.due .priority-track-watermark { color: color-mix(in srgb, var(--amber-text) 48%, transparent); }
+.priority-track-start.has-phase.periodic .priority-track-watermark { color: color-mix(in srgb, var(--green-text) 48%, transparent); }
+.priority-track-start.has-phase.ripened .priority-track-watermark { color: color-mix(in srgb, var(--ripened-pill-text) 48%, transparent); }
+.priority-track-imp.has-value .priority-track-watermark { color: color-mix(in srgb, var(--imp-text) 48%, transparent); }
+.priority-track:hover .priority-track-watermark,
+.priority-track.dragging .priority-track-watermark {
+  color: var(--text-muted);
+}
+
+/* Values inside each track */
+.priority-track-val {
+  position: relative;
+  z-index: 1;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+.priority-track-start.periodic .priority-track-val { color: var(--green-text); }
+.priority-track-start.due .priority-track-val { color: var(--amber-text); }
+.priority-track-start.ripened .priority-track-val { color: var(--ripened-pill-text); }
+.priority-track-imp .priority-track-val { color: var(--imp-text); }
+
+/* Right-hand live combined Priority score strip */
+.priority-stack-score {
+  width: 36px;
+  min-width: 36px;
+  border-left: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: transparent;
+  background: transparent;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.priority-stack-score.has-value.tier-low {
+  background: var(--bg-subtle);
+  color: var(--prio-low-text);
+}
+.priority-stack-score.has-value.tier-mid {
+  background: var(--amber-bg);
+  color: var(--prio-mid-text);
+}
+.priority-stack-score.has-value.tier-high {
+  background: var(--hot-bg);
+  color: var(--prio-high-text);
+}
+.row-priority-col.is-dragging .priority-stack-score.has-value {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hot) 40%, transparent);
+}
+
+/* Floating target-date scrub pill while dragging Start slider */
+.priority-scrub-pill {
+  position: fixed;
+  z-index: 1400;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--bg-tooltip);
+  color: var(--text-tooltip);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+}
+.priority-scrub-pill::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  background: var(--bg-tooltip);
+  transform: translateX(-50%) rotate(45deg);
+}
+.priority-scrub-pill.is-clear {
+  background: var(--text-muted);
+}
+.priority-scrub-pill.is-clear::after {
+  background: var(--text-muted);
+}
+.priority-scrub-delta {
+  color: var(--yellow);
+  font-weight: 700;
+}
+.priority-scrub-sep {
+  color: color-mix(in srgb, var(--text-tooltip) 45%, transparent);
+}
+.priority-scrub-date {
+  color: var(--text-tooltip);
+}
+.priority-scrub-clear {
+  color: var(--text-tooltip);
+  opacity: 0.9;
+}

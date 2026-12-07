@@ -12,6 +12,7 @@ export interface FolderBackground {
   dim: number | null;
   tone: FolderBackgroundTone;
   auto_dim?: number;
+  auto_dim_dark?: number;
   auto_tone?: "light" | "dark";
 }
 
@@ -47,6 +48,9 @@ export function normalizeFolderBackground(raw: unknown): FolderBackground | null
   if (obj.auto_dim !== undefined && obj.auto_dim !== null) {
     out.auto_dim = clampNum(obj.auto_dim, 0, 1, 0.35);
   }
+  if (obj.auto_dim_dark !== undefined && obj.auto_dim_dark !== null) {
+    out.auto_dim_dark = clampNum(obj.auto_dim_dark, 0, 1, 0.5);
+  }
   if (obj.auto_tone === "light" || obj.auto_tone === "dark") {
     out.auto_tone = obj.auto_tone;
   }
@@ -67,6 +71,7 @@ export function areFolderBackgroundsEqual(
     a.dim === b.dim &&
     a.tone === b.tone &&
     a.auto_dim === b.auto_dim &&
+    a.auto_dim_dark === b.auto_dim_dark &&
     a.auto_tone === b.auto_tone
   );
 }

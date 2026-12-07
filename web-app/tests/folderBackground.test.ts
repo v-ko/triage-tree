@@ -4,6 +4,7 @@ import {
   computeAutoToneAndDim,
   computeCropRect,
   cropOriginToPosition,
+  resolveEffectiveDim,
 } from "../src/model/folderBackground.ts";
 
 function fillRgba(
@@ -64,8 +65,23 @@ test("auto transparency gives darker and busier strips stronger fade toward them
     8
   );
 
-  // Dark strips need more transparency (higher auto_dim -> lower opacity) than light strips
+  // Dark strips need more transparency (higher auto_dim -> lower opacity) than light strips in light mode
   assert.ok(calmDark.auto_dim > calmLight.auto_dim + 0.25);
+  // In dark mode, the opposite holds: bright strips need stronger fade than dark strips
+  assert.ok(calmLight.auto_dim_dark > calmDark.auto_dim_dark + 0.25);
   // Busy high-contrast mid-tone strips need more transparency than uniform mid-tone strips
   assert.ok(busyMid.auto_dim > calmMid.auto_dim + 0.08);
+  assert.ok(busyMid.auto_dim_dark > calmMid.auto_dim_dark + 0.08);
+
+  // Legacy saved backgrounds without auto_dim_dark still invert cleanly in dark mode
+  const legacyBright = {
+    blob: "aa/0123456789abcdef.png",
+    pos_x: 50,
+    pos_y: 50,
+    zoom: 1,
+    dim: null,
+    tone: "auto" as const,
+    auto_dim: calmLight.auto_dim,
+  };
+  assert.ok(resolveEffectiveDim(legacyBright, "dark") > resolveEffectiveDim(legacyBright, "light") + 0.25);
 });
