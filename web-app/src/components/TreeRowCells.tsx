@@ -106,7 +106,7 @@ export const PhaseCell: React.FC<{
       onClick={(e) => {
         e.stopPropagation();
         if (!canDragDue && !linking) {
-          treeActions.selectSingle(state, item.id, Boolean(state.detailId));
+          treeActions.selectSingle(state, item.id);
         }
       }}
       onPointerDown={(e) => {
@@ -402,7 +402,7 @@ export const PriorityCell: React.FC<{
           onClick={(e) => {
             e.stopPropagation();
             if (!canDragStart && !linking) {
-              treeActions.selectSingle(state, item.id, Boolean(state.detailId));
+              treeActions.selectSingle(state, item.id);
             }
           }}
           onPointerDown={(e) => {

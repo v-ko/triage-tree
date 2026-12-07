@@ -242,7 +242,7 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
                   title="Jump to active issue"
                   onClick={() => {
                     if (slot.activeIssueId) {
-                      treeActions.revealAndSelect(state, slot.activeIssueId, false);
+                      treeActions.revealAndSelect(state, slot.activeIssueId);
                     }
                     onClose();
                   }}
@@ -292,7 +292,7 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
                         type="button"
                         className="wt-pop-issue-link"
                         onClick={() => {
-                          treeActions.revealAndSelect(state, entry.issueId, false);
+                          treeActions.revealAndSelect(state, entry.issueId);
                           onClose();
                         }}
                       >
@@ -340,7 +340,7 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
               type="button"
               className="wt-pop-btn"
               onClick={() => {
-                if (project) treeActions.selectSingle(state, project.id, true);
+                if (project) treeActions.selectSingle(state, project.id, { openDetail: true });
                 onClose();
               }}
             >

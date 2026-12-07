@@ -12,7 +12,6 @@ export interface ItemRefInput {
 }
 
 export interface CopyTargetResolutionInput {
-  detailId: string | null;
   reviewMode: boolean;
   reviewId: string | null;
   selectedIds: Iterable<string>;
@@ -80,12 +79,9 @@ export function formatItemsChatRef(items: ItemRefInput[]): string {
 
 /**
  * Resolve which node IDs should be copied for the current UI selection state.
- * Priority: open DetailPane item > Review Mode item > Tree selection (visual order).
+ * Priority: Review Mode item > unified selection (visual tree order, then Buffer/Archive).
  */
 export function resolveCopyTargetIds(input: CopyTargetResolutionInput): string[] {
-  if (input.detailId && input.hasNode(input.detailId)) {
-    return [input.detailId];
-  }
   if (input.reviewMode && input.reviewId && input.hasNode(input.reviewId)) {
     return [input.reviewId];
   }

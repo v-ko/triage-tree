@@ -77,7 +77,7 @@ export const ArchiveSection: React.FC<{
       ) : (
         <div className="archive-list">
           {filteredRows.map(({ item, depth, chain, isRootArchived }) => {
-            const isSelected = state.detailId === item.id;
+            const isSelected = state.selectedIds.has(item.id);
             const dateStr = formatShortDate(item.archivedAt || item.createdAt);
             return (
               <div
@@ -87,7 +87,7 @@ export const ArchiveSection: React.FC<{
                 } ${isSelected ? "selected" : ""}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  treeActions.openDetail(state, item.id);
+                  treeActions.selectArchiveItem(state, item.id);
                 }}
               >
                 <div className="archive-row-gutter" aria-hidden="true" />

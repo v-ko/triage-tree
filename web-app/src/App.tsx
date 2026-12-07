@@ -158,7 +158,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           if (e.shiftKey && state.rangeAnchorId) {
             treeActions.selectRange(state, state.rangeAnchorId, next.item.id);
           } else {
-            treeActions.selectSingle(state, next.item.id, Boolean(state.detailId));
+            treeActions.selectSingle(state, next.item.id);
           }
         }
       } else if (e.key === "ArrowUp" || matchesLetterKey(e, "k")) {
@@ -168,7 +168,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           if (e.shiftKey && state.rangeAnchorId) {
             treeActions.selectRange(state, state.rangeAnchorId, prev.item.id);
           } else {
-            treeActions.selectSingle(state, prev.item.id, Boolean(state.detailId));
+            treeActions.selectSingle(state, prev.item.id);
           }
         }
       } else if (e.key === "ArrowRight" && current && current.hasChildren) {
@@ -181,7 +181,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         } else {
           const parent = triage.storage.store.getNode(current.item.parentId);
           if (parent) {
-            treeActions.selectSingle(state, parent.id, Boolean(state.detailId));
+            treeActions.selectSingle(state, parent.id);
           }
         }
       } else if (isNewItemShortcut(e)) {

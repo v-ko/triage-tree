@@ -514,7 +514,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               gutterDeselectIdRef.current = alreadyOnlySelected ? item.id : null;
               rangeSelectingRef.current = true;
               if (!alreadyOnlySelected) {
-                treeActions.selectSingle(state, item.id, false);
+                treeActions.selectSingle(state, item.id);
               } else if (state.rangeAnchorId !== item.id) {
                 treeActions.setRangeAnchor(state, item.id);
               }
@@ -563,7 +563,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             } else if ((e.ctrlKey || e.metaKey) && !state.reviewMode) {
               treeActions.toggleSelect(state, item.id);
             } else {
-              treeActions.selectSingle(state, item.id, Boolean(state.detailId));
+              treeActions.selectSingle(state, item.id);
             }
           }}
           onDoubleClick={(e) => {
@@ -577,7 +577,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               return;
             }
             e.stopPropagation();
-            treeActions.selectSingle(state, item.id, true);
+            treeActions.selectSingle(state, item.id, { openDetail: true });
           }}
         >
           <div className={isReviewCurrent ? "review-title-line" : "normal-title-line"}>

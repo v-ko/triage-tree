@@ -1111,7 +1111,7 @@ export class AppViewState {
   priorityMinScore: number = 0;
   combinePriorityColumn: boolean = false;
 
-  detailId: string | null = null;
+  detailOpen: boolean = false;
 
   linkingDep: LinkingDepState | null = null;
   hoveredDepId: string | null = null;
@@ -1196,7 +1196,7 @@ export class AppViewState {
       priorityFormula: observable,
       priorityMinScore: observable,
       combinePriorityColumn: observable,
-      detailId: observable,
+      detailOpen: observable,
       linkingDep: observable,
       hoveredDepId: observable,
       importancePreview: observable.ref,
@@ -1228,6 +1228,7 @@ export class AppViewState {
       bufferTotalCount: computed,
       unplacedAgents: computed,
       reviewableRows: computed,
+      detailId: computed,
       detailItem: computed,
       activeChatContext: computed,
       focalItemId: computed,
@@ -2300,10 +2301,16 @@ export class AppViewState {
     return this.visibleTreeRows.filter((r) => r.reviewable);
   }
 
+  get detailId(): string | null {
+    if (!this.detailOpen || !this.selectedId) return null;
+    if (this.hidePrivate && this.isEffectivelyPrivate(this.selectedId)) return null;
+    if (!this.getTreeNode(this.selectedId)) return null;
+    return this.selectedId;
+  }
+
   get detailItem(): TreeNodeViewState | null {
-    if (!this.detailId) return null;
-    if (this.hidePrivate && this.isEffectivelyPrivate(this.detailId)) return null;
-    return this.getTreeNode(this.detailId) || null;
+    const id = this.detailId;
+    return id ? this.getTreeNode(id) || null : null;
   }
 
   get activeChatContext(): {
@@ -2351,9 +2358,6 @@ export class AppViewState {
     }
     if (this.selectedId && this.getTreeNode(this.selectedId)) {
       return this.selectedId;
-    }
-    if (this.detailId && this.getTreeNode(this.detailId)) {
-      return this.detailId;
     }
     return null;
   }

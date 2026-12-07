@@ -101,8 +101,8 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     return `Buffer is not clean: ${bufferTotal} unclassified ${bufferTotal === 1 ? "item" : "items"} (${parts.join(", ")}) may need triage before picking work — click to open Buffer`;
   })();
 
-  const selectEntry = (id: string, openDetail: boolean) => {
-    treeActions.revealAndSelect(state, id, openDetail);
+  const selectEntry = (id: string, openDetail?: boolean) => {
+    treeActions.revealAndSelect(state, id, openDetail ? { openDetail: true } : undefined);
     requestAnimationFrame(() => {
       const el = document.querySelector<HTMLElement>(
         `#treePane .row[data-id="${CSS.escape(id)}"]`
@@ -420,7 +420,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                         dragRef.current = null;
                       }
                     }}
-                    onClick={() => selectEntry(item.id, Boolean(state.detailId))}
+                    onClick={() => selectEntry(item.id)}
                     onDoubleClick={() => selectEntry(item.id, true)}
                     title="Click to select in tree, double-click for details, or drag onto Kanban"
                   >

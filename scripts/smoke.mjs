@@ -588,23 +588,42 @@ async function run() {
     const taskB = await createChildUnderProject("Polish priority queue");
     const taskC = await createChildUnderProject("Write release notes");
 
-    // Blank create via non-Latin KeyN (Cyrillic 'н') opens an empty inline input and Escape removes it cleanly
+    // With DetailPane open on Smoke Project, creating a child via Cyrillic KeyN moves DetailPane
+    // immediately to the newly created child; Escape cancels the blank child and returns DetailPane to the parent.
     const countBeforeEsc = await page.evaluate(`document.querySelectorAll('#treePane .row').length`);
-    await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
+    await page.dblclick(`#treePane .row[data-id="${projectId}"] .row-main`);
+    await waitFor(
+      () => page.evaluate(`document.getElementById('detailTitle')?.value === 'Smoke Project'`),
+      "DetailPane opened on Smoke Project before creating child"
+    );
     await page.press("н", { code: "KeyN" });
     await waitFor(
       () =>
         page.evaluate(`(() => {
           const el = document.querySelector('#treePane input.inline-input');
-          return Boolean(el) && el.value === '';
+          const detailTitle = document.getElementById('detailTitle');
+          return Boolean(el) && el.value === '' && Boolean(detailTitle) && detailTitle.value === '';
         })()`),
-      "blank inline input via Cyrillic KeyN"
+      "blank inline input via Cyrillic KeyN tracked immediately by open DetailPane"
     );
     await page.press("Escape");
     await waitFor(
-      () => page.evaluate(`!document.querySelector('#treePane input.inline-input') && document.querySelectorAll('#treePane .row').length === ${countBeforeEsc}`),
-      "Escape cancelled blank child creation"
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane input.inline-input') &&
+           document.querySelectorAll('#treePane .row').length === ${countBeforeEsc} &&
+           document.getElementById('detailTitle')?.value === 'Smoke Project'`
+        ),
+      "Escape cancelled blank child creation and returned DetailPane to parent"
     );
+    // Gutter-clicking another row while DetailPane is open keeps DetailPane synced to the new selection
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-select-col`);
+    await waitFor(
+      () => page.evaluate(`document.getElementById('detailTitle')?.value === 'Build smoke runner'`),
+      "DetailPane tracked gutter-selected row"
+    );
+    await page.press("Escape");
+    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
 
     // Non-Latin E opens DetailPane & focuses Title, non-Latin Ctrl+S saves & closes, and Ctrl+S is suppressed globally on the page
     await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);

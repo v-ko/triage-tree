@@ -14,6 +14,7 @@ import {
   type T3ThreadRef,
 } from "../model/Note";
 import { Folder } from "../model/Folder";
+import { setSingleSelection } from "../model/selection";
 import {
   BUFFER_ROOT_ID,
   SELF_ASSIGNEE_URI,
@@ -213,9 +214,7 @@ class NoteActions {
     if (parentId !== TREE_ROOT_ID) {
       state.collapsedIds.delete(parentId);
     }
-    state.selectedId = note.id;
-    state.selectedIds = new Set([note.id]);
-    state.rangeAnchorId = note.id;
+    setSingleSelection(state, note.id);
     return note;
   }
 

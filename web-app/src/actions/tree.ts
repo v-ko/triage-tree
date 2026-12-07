@@ -15,6 +15,14 @@ import {
 } from "../model/Note";
 import type { PriorityFormulaId } from "../model/priorityScore";
 import {
+  clearSelectionState,
+  pruneSelection,
+  selectRangeInOrder,
+  setMultiSelection,
+  setSingleSelection,
+  toggleSelectionItem,
+} from "../model/selection";
+import {
   BUFFER_ROOT_ID,
   clampImportance,
   clampTomatoes,
@@ -242,23 +250,17 @@ function advanceReviewAfterMutation(state: AppViewState, prevRowIdx: number | nu
   const reviewable = rows.filter((r) => r.reviewable);
   if (reviewable.length === 0) {
     state.reviewId = null;
-    state.selectedId = null;
-    state.selectedIds = new Set();
-    state.rangeAnchorId = null;
-    state.detailId = null;
+    clearSelectionState(state);
     return;
   }
   if (state.reviewId && reviewable.some((r) => r.id === state.reviewId)) {
-    state.detailId = state.reviewId;
+    setSingleSelection(state, state.reviewId, { openDetail: true });
     return;
   }
   const start = prevRowIdx !== null && prevRowIdx >= 0 ? Math.min(prevRowIdx, rows.length) : 0;
   const next = rows.slice(start).find((r) => r.reviewable) || reviewable[reviewable.length - 1];
   state.reviewId = next.id;
-  state.selectedId = next.id;
-  state.selectedIds = new Set([next.id]);
-  state.rangeAnchorId = next.id;
-  state.detailId = next.id;
+  setSingleSelection(state, next.id, { openDetail: true });
 }
 
 function selectAfterDelete(
@@ -272,25 +274,17 @@ function selectAfterDelete(
   }
   const rows = collectStoreTreeRows(triage.storage.store, state.hidePrivate, state.collapsedIds);
   if (rows.length === 0 || prevRowIdx === null || prevRowIdx < 0) {
-    state.selectedId = null;
-    state.selectedIds = new Set();
-    state.rangeAnchorId = null;
-    if (hadDetailOpen) state.detailId = null;
+    clearSelectionState(state);
     return;
   }
   const nextIdx = Math.min(prevRowIdx, rows.length - 1);
   const nextId = rows[nextIdx].id;
-  state.selectedId = nextId;
-  state.selectedIds = new Set([nextId]);
-  state.rangeAnchorId = nextId;
-  if (hadDetailOpen) state.detailId = nextId;
+  setSingleSelection(state, nextId, { openDetail: hadDetailOpen });
 }
 
 function pruneHiddenPrivateUiState(state: AppViewState, prevRowIdx: number | null = null): void {
   if (!state.hidePrivate) return;
-  if (state.detailId && isEffectivelyPrivateInStore(state.detailId)) {
-    state.detailId = null;
-  }
+  pruneSelection(state, isEffectivelyPrivateInStore);
   if (state.editingId && isEffectivelyPrivateInStore(state.editingId)) {
     state.editingId = null;
   }
@@ -299,21 +293,6 @@ function pruneHiddenPrivateUiState(state: AppViewState, prevRowIdx: number | nul
   }
   if (state.hoveredDepId && isEffectivelyPrivateInStore(state.hoveredDepId)) {
     state.hoveredDepId = null;
-  }
-  if (state.selectedIds.size) {
-    let changed = false;
-    const next = new Set<string>();
-    for (const id of state.selectedIds) {
-      if (isEffectivelyPrivateInStore(id)) changed = true;
-      else next.add(id);
-    }
-    if (changed) state.selectedIds = next;
-  }
-  if (state.selectedId && isEffectivelyPrivateInStore(state.selectedId)) {
-    state.selectedId = state.selectedIds.values().next().value ?? null;
-  }
-  if (state.rangeAnchorId && isEffectivelyPrivateInStore(state.rangeAnchorId)) {
-    state.rangeAnchorId = state.selectedId;
   }
   if (state.reviewMode && state.reviewId && isEffectivelyPrivateInStore(state.reviewId)) {
     advanceReviewAfterMutation(state, prevRowIdx);
@@ -356,9 +335,7 @@ class TreeActions {
     store.insertOne(created);
 
     if (selectCreated) {
-      state.selectedId = created.id;
-      state.selectedIds = new Set([created.id]);
-      state.rangeAnchorId = created.id;
+      setSingleSelection(state, created.id);
     }
     if (startEditing) {
       state.editingId = created.id;
@@ -400,9 +377,10 @@ class TreeActions {
 
     if (changes.length > 0) {
       store.applyDelta(Delta.fromChanges(changes));
-      state.selectedIds = new Set(created.map((c) => c.id));
-      state.selectedId = created[0].id;
-      state.rangeAnchorId = created[0].id;
+      setMultiSelection(
+        state,
+        created.map((c) => c.id)
+      );
     }
     return created;
   }
@@ -469,9 +447,10 @@ class TreeActions {
     }
 
     if (moved.length) {
-      state.selectedIds = new Set(moved.map((m) => m.id));
-      state.selectedId = moved[0].id;
-      state.rangeAnchorId = moved[0].id;
+      setMultiSelection(
+        state,
+        moved.map((m) => m.id)
+      );
     }
   }
 
@@ -495,6 +474,7 @@ class TreeActions {
       if (pos >= 0) insertIdx = position === "before" ? pos : pos + 1;
     }
 
+    const movedIds = new Set<string>();
     for (const id of movingIds) {
       const node = store.getNode(id);
       if (!node) continue;
@@ -511,12 +491,10 @@ class TreeActions {
         node
       );
       if (insertIdx >= 0) insertIdx += 1;
-      if (state.selectedIds.has(id)) {
-        const next = new Set(state.selectedIds);
-        next.delete(id);
-        state.selectedIds = next;
-      }
-      if (state.selectedId === id) state.selectedId = null;
+      movedIds.add(id);
+    }
+    if (movedIds.size > 0) {
+      pruneSelection(state, (sid) => movedIds.has(sid));
     }
   }
 
@@ -543,9 +521,7 @@ class TreeActions {
 
   @action
   startInlineEdit(state: AppViewState, id: string): void {
-    state.selectedId = id;
-    state.selectedIds = new Set([id]);
-    state.rangeAnchorId = id;
+    setSingleSelection(state, id);
     state.editingId = id;
   }
 
@@ -553,12 +529,24 @@ class TreeActions {
   finishInlineEdit(state: AppViewState, id: string, rawTitle: string, cancelled: boolean): void {
     if (state.editingId !== id) return;
     state.editingId = null;
-    const node = triage.storage.store.getNode(id);
+    const store = triage.storage.store;
+    const node = store.getNode(id);
     if (!node) return;
     const curTitle = node instanceof Note ? node.titleLine : node.title;
     const trimmed = rawTitle.trim();
     if ((cancelled && !curTitle) || (!trimmed && !curTitle)) {
-      triage.storage.store.removeSubtree(id);
+      const parentId = node.parentId;
+      const wasSelected = state.selectedId === id;
+      const hadDetailOpen = state.detailOpen;
+      store.removeSubtree(id);
+      if (
+        wasSelected &&
+        parentId !== TREE_ROOT_ID &&
+        parentId !== BUFFER_ROOT_ID &&
+        store.getNode(parentId)
+      ) {
+        setSingleSelection(state, parentId, { openDetail: hadDetailOpen });
+      }
       return;
     }
     if (!cancelled) {
@@ -1661,6 +1649,9 @@ class TreeActions {
   @action
   toggleShowArchive(state: AppViewState, force?: boolean): void {
     state.showArchive = force !== undefined ? force : !state.showArchive;
+    if (!state.showArchive) {
+      pruneSelection(state, (sid) => triage.storage.store.isEffectivelyArchived(sid));
+    }
   }
 
   @action
@@ -1813,25 +1804,13 @@ class TreeActions {
 
     const isArchivedNow = (nodeId: string): boolean => store.isEffectivelyArchived(nodeId);
 
-    const nextSelected = new Set(
-      Array.from(state.selectedIds).filter((sid) => !isArchivedNow(sid))
-    );
-    state.selectedIds = nextSelected;
-    if (state.selectedId && isArchivedNow(state.selectedId)) {
-      state.selectedId = nextSelected.size ? Array.from(nextSelected)[0] : null;
-    }
-    if (state.rangeAnchorId && isArchivedNow(state.rangeAnchorId)) {
-      state.rangeAnchorId = state.selectedId;
-    }
+    pruneSelection(state, isArchivedNow);
     if (state.editingId && isArchivedNow(state.editingId)) {
       state.editingId = null;
     }
     if (state.linkingDep && isArchivedNow(state.linkingDep.itemId)) {
       state.linkingDep = null;
       state.hoveredDepId = null;
-    }
-    if (state.detailId && isArchivedNow(state.detailId) && !state.showArchive) {
-      state.detailId = null;
     }
     if (state.reviewMode && state.reviewId && isArchivedNow(state.reviewId)) {
       advanceReviewAfterMutation(state, prevIdx);
@@ -1988,43 +1967,49 @@ class TreeActions {
 
   @action
   deleteItem(state: AppViewState, id: string): void {
+    const store = triage.storage.store;
     const prevIdx = state.visibleTreeRows.findIndex((r) => r.item.id === id);
-    const hadDetailOpen = state.detailId === id;
     const wasTreeRow = prevIdx >= 0;
+    const hadDetailOpen = state.detailOpen;
+    const deletedSelection = Array.from(state.selectedIds).some(
+      (sid) => sid === id || store.isDescendant(id, sid)
+    );
 
-    triage.storage.store.removeSubtree(id);
-    if (state.detailId === id) state.detailId = null;
-    if (state.linkingDep?.itemId === id) {
+    store.removeSubtree(id);
+    if (state.linkingDep && (state.linkingDep.itemId === id || !store.getNode(state.linkingDep.itemId))) {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    if (state.reviewMode && state.reviewId === id) {
+    if (state.reviewMode && state.reviewId && !store.getNode(state.reviewId)) {
       state.reviewId = null;
     }
 
-    if (wasTreeRow) {
+    if (wasTreeRow && deletedSelection) {
       selectAfterDelete(state, prevIdx, hadDetailOpen);
     }
   }
 
   @action
   deleteSelectedTreeItems(state: AppViewState): void {
-    const ids = getRootMostIds(state, state.selectedIds);
+    const store = triage.storage.store;
+    const activeIds = new Set(
+      Array.from(state.selectedIds).filter((sid) => !store.isEffectivelyArchived(sid))
+    );
+    const ids = getRootMostIds(state, activeIds);
     if (!ids.length) return;
     const firstIdx = state.visibleTreeRows.findIndex((r) => ids.includes(r.item.id));
-    const hadDetailOpen = Boolean(state.detailId && ids.includes(state.detailId));
+    const hadDetailOpen = state.detailOpen;
 
     for (const id of ids) {
-      triage.storage.store.removeSubtree(id);
+      store.removeSubtree(id);
     }
-    if (state.linkingDep && ids.includes(state.linkingDep.itemId)) {
+    if (state.linkingDep && !store.getNode(state.linkingDep.itemId)) {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    if (state.reviewId && ids.includes(state.reviewId)) {
+    if (state.reviewId && !store.getNode(state.reviewId)) {
       state.reviewId = null;
     }
-    if (hadDetailOpen) state.detailId = null;
 
     selectAfterDelete(state, firstIdx >= 0 ? firstIdx : null, hadDetailOpen);
   }
@@ -2069,9 +2054,7 @@ class TreeActions {
   startLinkingDep(state: AppViewState, itemId: string, mode: "depends-on" | "blocks"): void {
     state.linkingDep = { itemId, mode };
     state.hoveredDepId = null;
-    state.selectedId = itemId;
-    state.selectedIds = new Set([itemId]);
-    state.rangeAnchorId = itemId;
+    setSingleSelection(state, itemId);
   }
 
   @action
@@ -2127,67 +2110,47 @@ class TreeActions {
 
   @action
   jumpToItem(state: AppViewState, id: string): void {
-    const store = triage.storage.store;
-    const node = store.getNode(id);
-    if (!node) return;
-
-    let cur = store.getNode(node.parentId);
-    const seen = new Set<string>();
-    while (cur && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      state.collapsedIds.delete(cur.id);
-      cur = store.getNode(cur.parentId);
-    }
-
-    state.selectedId = id;
-    state.selectedIds = new Set([id]);
-    state.rangeAnchorId = id;
-    state.detailId = id;
+    if (!triage.storage.store.getNode(id)) return;
+    this.revealAndSelect(state, id, { openDetail: true });
     state.hoveredDepId = null;
   }
 
   @action
   clearSelection(state: AppViewState): void {
-    state.selectedId = null;
-    state.selectedIds = new Set();
-    state.rangeAnchorId = null;
-    if (!state.reviewMode) state.detailId = null;
+    clearSelectionState(state);
     state.hoveredDepId = null;
   }
 
   @action
-  selectSingle(state: AppViewState, id: string, openDetail: boolean): void {
-    if (state.selectedBufferItem && !openDetail) this.closeDetail(state);
-    state.selectedId = id;
-    state.selectedIds = new Set([id]);
-    state.rangeAnchorId = id;
+  selectSingle(
+    state: AppViewState,
+    id: string,
+    opts?: { openDetail?: boolean; rangeAnchor?: string | null }
+  ): void {
+    setSingleSelection(state, id, opts);
     if (state.reviewMode) {
       const row = state.visibleTreeRows.find((r) => r.item.id === id);
       if (row && row.reviewable) state.reviewId = id;
     }
-    if (openDetail) state.detailId = id;
   }
 
   @action
   selectBufferItem(state: AppViewState, id: string): void {
     if (state.reviewMode) this.setReviewMode(state, false);
     state.selectedSuggestionId = null;
-    this.selectSingle(state, id, true);
-    state.rangeAnchorId = null;
+    setSingleSelection(state, id, { openDetail: true, rangeAnchor: null });
+  }
+
+  @action
+  selectArchiveItem(state: AppViewState, id: string): void {
+    if (state.reviewMode) this.setReviewMode(state, false);
+    state.selectedSuggestionId = null;
+    setSingleSelection(state, id, { openDetail: true, rangeAnchor: null });
   }
 
   @action
   toggleSelect(state: AppViewState, id: string): void {
-    if (state.selectedBufferItem) {
-      this.selectSingle(state, id, false);
-      return;
-    }
-    const next = new Set(state.selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    state.selectedIds = next;
-    state.selectedId = id;
-    state.rangeAnchorId = id;
+    toggleSelectionItem(state, id, { replaceExisting: Boolean(state.selectedBufferItem) });
   }
 
   @action
@@ -2197,26 +2160,26 @@ class TreeActions {
 
   @action
   selectRange(state: AppViewState, fromId: string, toId: string): void {
-    const rows = state.visibleTreeRows;
-    const i1 = rows.findIndex((r) => r.item.id === fromId);
-    const i2 = rows.findIndex((r) => r.item.id === toId);
-    if (i1 < 0 || i2 < 0) return;
-    const lo = Math.min(i1, i2);
-    const hi = Math.max(i1, i2);
-    const next = new Set<string>();
-    for (let i = lo; i <= hi; i++) next.add(rows[i].item.id);
-    state.selectedIds = next;
-    state.selectedId = toId;
+    selectRangeInOrder(
+      state,
+      state.visibleTreeRows.map((r) => r.item.id),
+      fromId,
+      toId
+    );
   }
 
   @action
   openDetail(state: AppViewState, id: string): void {
-    state.detailId = id;
+    if (state.selectedId === id && state.selectedIds.has(id)) {
+      state.detailOpen = true;
+      return;
+    }
+    this.selectSingle(state, id, { openDetail: true });
   }
 
   @action
   closeDetail(state: AppViewState): void {
-    state.detailId = null;
+    state.detailOpen = false;
   }
 
   @action
@@ -2242,7 +2205,11 @@ class TreeActions {
   }
 
   @action
-  revealAndSelect(state: AppViewState, id: string, openDetail: boolean = false): void {
+  revealAndSelect(
+    state: AppViewState,
+    id: string,
+    opts?: { openDetail?: boolean }
+  ): void {
     let cur = state.getTreeNode(id);
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
@@ -2252,7 +2219,7 @@ class TreeActions {
       state.collapsedIds.delete(parentId);
       cur = state.getTreeNode(parentId);
     }
-    this.selectSingle(state, id, openDetail);
+    this.selectSingle(state, id, opts);
   }
 
   @action
@@ -2318,16 +2285,13 @@ class TreeActions {
       const selRow = state.selectedId ? rows.find((r) => r.id === state.selectedId) : null;
       if (selRow && selRow.reviewable) {
         state.reviewId = selRow.id;
-        state.selectedId = selRow.id;
-        state.selectedIds = new Set([selRow.id]);
-        state.rangeAnchorId = selRow.id;
-        state.detailId = selRow.id;
+        setSingleSelection(state, selRow.id, { openDetail: true });
       } else {
         advanceReviewAfterMutation(state, 0);
       }
     } else {
       state.reviewId = null;
-      state.detailId = null;
+      state.detailOpen = false;
     }
   }
 
@@ -2337,7 +2301,7 @@ class TreeActions {
     const rev = state.reviewableRows;
     if (!rev.length) {
       state.reviewId = null;
-      state.detailId = null;
+      clearSelectionState(state);
       return;
     }
     const curIdx = rev.findIndex((r) => r.item.id === state.reviewId);
@@ -2345,10 +2309,7 @@ class TreeActions {
       curIdx < 0 ? 0 : Math.max(0, Math.min(rev.length - 1, curIdx + delta));
     const nextId = rev[nextIdx].item.id;
     state.reviewId = nextId;
-    state.selectedId = nextId;
-    state.selectedIds = new Set([nextId]);
-    state.rangeAnchorId = nextId;
-    state.detailId = nextId;
+    setSingleSelection(state, nextId, { openDetail: true });
   }
 }
 

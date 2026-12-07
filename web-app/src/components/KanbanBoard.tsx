@@ -311,7 +311,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                             }
                             onClick={() => {
                               if (linkedTaskId && linkedTask) {
-                                treeActions.revealAndSelect(state, linkedTaskId, Boolean(state.detailId));
+                                treeActions.revealAndSelect(state, linkedTaskId);
                                 requestAnimationFrame(() => {
                                   const el = document.querySelector<HTMLElement>(
                                     `#treePane .row[data-id="${CSS.escape(linkedTaskId)}"]`
@@ -325,7 +325,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                             }}
                             onDoubleClick={() => {
                               if (linkedTaskId && linkedTask) {
-                                treeActions.revealAndSelect(state, linkedTaskId, true);
+                                treeActions.revealAndSelect(state, linkedTaskId, { openDetail: true });
                               }
                             }}
                           >

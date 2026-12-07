@@ -19,6 +19,7 @@ import { Agent } from "../model/Agent";
 import { Folder } from "../model/Folder";
 import { KanbanCard, KanbanColumn } from "../model/Kanban";
 import { Note } from "../model/Note";
+import { pruneSelection } from "../model/selection";
 import { Suggestion } from "../model/Suggestion";
 import { TaskItem } from "../model/TaskItem";
 import {
@@ -30,14 +31,8 @@ import {
 
 function clearTreeNodeSelection(appState: AppViewState, id: string): void {
   appState.collapsedIds.delete(id);
-  if (appState.selectedId === id) appState.selectedId = null;
-  if (appState.selectedIds.has(id)) {
-    const next = new Set(appState.selectedIds);
-    next.delete(id);
-    appState.selectedIds = next;
-  }
+  pruneSelection(appState, (sid) => sid === id);
   if (appState.editingId === id) appState.editingId = null;
-  if (appState.detailId === id) appState.detailId = null;
   if (appState.reviewId === id) appState.reviewId = null;
   if (appState.linkingDep?.itemId === id) appState.linkingDep = null;
   if (appState.hoveredDepId === id) appState.hoveredDepId = null;

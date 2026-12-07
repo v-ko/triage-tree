@@ -60,17 +60,16 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
     "Issue id: a — First (Proj)\n\nFolder id: b — Second"
   );
 
-  // Selection resolution prioritizes open DetailPane, then Review Mode, then visual tree order
+  // Selection resolution prioritizes Review Mode, then unified selection (visual tree order + Buffer/Archive)
   const existing = new Set(["r1", "r2", "r3", "buf1"]);
   const hasNode = (id: string) => existing.has(id);
 
   assert.deepEqual(
     resolveCopyTargetIds({
-      detailId: "buf1",
       reviewMode: false,
       reviewId: null,
-      selectedIds: ["r1", "r2"],
-      selectedId: "r1",
+      selectedIds: ["buf1"],
+      selectedId: "buf1",
       visibleRowIds: ["r1", "r2", "r3"],
       hasNode,
     }),
@@ -78,7 +77,6 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
   );
   assert.deepEqual(
     resolveCopyTargetIds({
-      detailId: null,
       reviewMode: true,
       reviewId: "r2",
       selectedIds: ["r1"],
@@ -90,7 +88,6 @@ test("item ref formatting, selection resolution, and Ctrl+C detection", () => {
   );
   assert.deepEqual(
     resolveCopyTargetIds({
-      detailId: null,
       reviewMode: false,
       reviewId: null,
       selectedIds: ["r3", "r1", "missing"],

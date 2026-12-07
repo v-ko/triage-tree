@@ -6,7 +6,6 @@
 export const LARGE_PASTE_CONFIRM_THRESHOLD = 100;
 
 export interface PasteTargetResolutionInput {
-  detailId: string | null;
   reviewMode: boolean;
   reviewId: string | null;
   selectedId: string | null;
@@ -37,9 +36,6 @@ export function resolvePasteTargetParentId(input: PasteTargetResolutionInput): s
   }
   if (input.selectedId && input.isValidTreeParent(input.selectedId)) {
     return input.selectedId;
-  }
-  if (input.detailId && input.isValidTreeParent(input.detailId)) {
-    return input.detailId;
   }
   return null;
 }

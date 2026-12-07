@@ -40,7 +40,6 @@ function nodeToRefInput(state: AppViewState, node: TreeNodeViewState): ItemRefIn
 
 export function getSelectedCopyIds(state: AppViewState): string[] {
   return resolveCopyTargetIds({
-    detailId: state.detailId,
     reviewMode: state.reviewMode,
     reviewId: state.reviewId,
     selectedIds: state.selectedIds,
@@ -53,7 +52,6 @@ export function getSelectedCopyIds(state: AppViewState): string[] {
 export function getContextMenuCopyIds(state: AppViewState, clickedItemId: string): string[] {
   if (state.selectedIds.has(clickedItemId) && state.selectedIds.size > 1) {
     const ids = resolveCopyTargetIds({
-      detailId: null,
       reviewMode: false,
       reviewId: null,
       selectedIds: state.selectedIds,
@@ -135,7 +133,6 @@ export async function copyItemRefsToClipboard(
 
 export function getPasteTargetParentId(state: AppViewState): string | null {
   return resolvePasteTargetParentId({
-    detailId: state.detailId,
     reviewMode: state.reviewMode,
     reviewId: state.reviewId,
     selectedId: state.selectedId,
