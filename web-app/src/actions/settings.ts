@@ -6,7 +6,6 @@ import {
   type ThreadOpenTarget,
   UserSettings,
 } from "../model/UserSettings";
-import { writeThemeHint } from "../services/ThemeManager";
 
 class SettingsActions {
   @action
@@ -23,12 +22,9 @@ class SettingsActions {
   }
 
   @action
-  setThemePreference(state: AppViewState, pref: ThemePreference): void {
+  setThemePreference(_state: AppViewState, pref: ThemePreference): void {
     const store = triage.configStorage.store;
     const existing = store.getUserSettings();
-    writeThemeHint(pref);
-    state.themePreference = pref;
-    state.themeResolvedMode = triage.theme.resolveMode(pref);
     if (existing) {
       if (existing.themePreference === pref) return;
       existing.replace({ theme_preference: pref });

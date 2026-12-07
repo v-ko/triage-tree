@@ -150,17 +150,17 @@ class TriageFacade {
   private _projectConfig(store: ConfigStore): void {
     if (!this._appViewState) return;
     const settings = store.getUserSettings();
-    if (settings) {
-      const pref = settings.themePreference;
-      const resolved = this.theme.resolveMode(pref);
-      writeThemeHint(pref);
-      runInAction(() => {
-        if (!this._appViewState) return;
+    const pref = settings ? settings.themePreference : "auto";
+    const resolved = this.theme.resolveMode(pref);
+    writeThemeHint(pref);
+    runInAction(() => {
+      if (!this._appViewState) return;
+      if (settings) {
         this._appViewState.threadOpenTarget = settings.threadOpenTarget;
-        this._appViewState.themePreference = pref;
-        this._appViewState.themeResolvedMode = resolved;
-      });
-    }
+      }
+      this._appViewState.themePreference = pref;
+      this._appViewState.themeResolvedMode = resolved;
+    });
   }
 }
 
