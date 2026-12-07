@@ -412,7 +412,7 @@ const ChatWindowSession: React.FC<ChatWindowSessionProps> = observer(
             <ChatThread
               key={threadId}
               messages={messages}
-              theme="light"
+              theme={state.themeResolvedMode}
               compact={false}
               autoScroll={true}
               isRunning={isRunning}

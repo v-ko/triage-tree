@@ -596,8 +596,9 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             settings_ent = next(e for e in init["entities"] if e["id"] == "user-settings")
             assert settings_ent["type_name"] == "UserSettings"
             assert settings_ent["thread_open_target"] == "triage-tree"
+            assert settings_ent["theme_preference"] == "auto"
 
-            # Apply a SivKit delta over /config/store/ws switching open target to "t3"
+            # Apply a SivKit delta over /config/store/ws switching open target to "t3" and theme to "dark"
             ws.send_json(
                 {
                     "type": "delta",
@@ -606,8 +607,8 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
                     "delta": {
                         "user-settings": [
                             "user-settings",
-                            {"thread_open_target": "triage-tree"},
-                            {"thread_open_target": "t3"},
+                            {"thread_open_target": "triage-tree", "theme_preference": "auto"},
+                            {"thread_open_target": "t3", "theme_preference": "dark"},
                         ]
                     },
                 }
@@ -618,6 +619,7 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
     # Lifespan shutdown flushes settings.json; verify persisted content and unknown field
     persisted = json.loads(settings_path.read_text(encoding="utf-8"))
     assert persisted["thread_open_target"] == "t3"
+    assert persisted["theme_preference"] == "dark"
     assert persisted["future_flag"] == 42
 
     # Fresh app instance reloads the persisted value into /config/store/ws
@@ -627,6 +629,7 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             init2 = ws2.receive_json()
             settings_ent2 = next(e for e in init2["entities"] if e["id"] == "user-settings")
             assert settings_ent2["thread_open_target"] == "t3"
+            assert settings_ent2["theme_preference"] == "dark"
 
 
 def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:

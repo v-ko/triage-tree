@@ -3,13 +3,22 @@ import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { settingsActions } from "../actions/settings";
-import type { ThreadOpenTarget } from "../model/UserSettings";
+import type { ThemePreference, ThreadOpenTarget } from "../model/UserSettings";
 
 interface SettingsModalProps {
   state: AppViewState;
   open: boolean;
   onClose: () => void;
 }
+
+const THEME_OPTIONS: ReadonlyArray<{
+  value: ThemePreference;
+  label: string;
+}> = [
+  { value: "auto", label: "Auto (System)" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 
 const OPEN_TARGET_OPTIONS: ReadonlyArray<{
   value: ThreadOpenTarget;
@@ -85,6 +94,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = observer(
           </div>
 
           <div className="settings-modal-body">
+            <div className="settings-field">
+              <div className="settings-field-label">Appearance</div>
+              <div className="settings-field-help">
+                Syncs across Triage Tree and the standalone Chat window.
+              </div>
+              <div
+                className="settings-segmented"
+                role="radiogroup"
+                aria-label="Appearance theme"
+              >
+                {THEME_OPTIONS.map((opt) => {
+                  const selected = state.themePreference === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-theme-option={opt.value}
+                      className={`settings-segment-btn ${selected ? "active" : ""}`}
+                      onClick={() => settingsActions.setThemePreference(state, opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="settings-field">
               <div className="settings-field-label">Open agent threads in</div>
               <div className="settings-field-help">

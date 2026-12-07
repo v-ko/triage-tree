@@ -86,7 +86,11 @@ import {
   worktreeSlotLabel,
 } from "./model/Worktree";
 import { EMPTY_T3_CATALOG, type T3Catalog } from "./services/T3Service";
-import { type ThreadOpenTarget } from "./model/UserSettings";
+import {
+  type ThemeMode,
+  type ThemePreference,
+  type ThreadOpenTarget,
+} from "./model/UserSettings";
 import {
   computePriorityScore,
   computeReferencePeriodDays,
@@ -1066,6 +1070,8 @@ export class AppViewState {
   connected: boolean = false;
   configConnected: boolean = false;
   threadOpenTarget: ThreadOpenTarget = "triage-tree";
+  themePreference: ThemePreference = "auto";
+  themeResolvedMode: ThemeMode = "light";
   foldersById: ObservableMap<string, FolderViewState> = observable.map();
   itemsById: ObservableMap<string, TaskItemViewState> = observable.map();
   notesById: ObservableMap<string, NoteViewState> = observable.map();
@@ -1146,6 +1152,8 @@ export class AppViewState {
       connected: observable,
       configConnected: observable,
       threadOpenTarget: observable,
+      themePreference: observable,
+      themeResolvedMode: observable,
       foldersById: observable,
       itemsById: observable,
       notesById: observable,

@@ -16,6 +16,11 @@ import { BlobService } from "./services/BlobService";
 import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
 import { T3Service } from "./services/T3Service";
+import {
+  readThemeHint,
+  ThemeManager,
+  writeThemeHint,
+} from "./services/ThemeManager";
 import { bindUiStatePersistence } from "./services/UiStatePersistence";
 import { WorktreeService } from "./services/WorktreeService";
 
@@ -26,6 +31,7 @@ class TriageFacade {
   docs = new DocsService();
   blobs = new BlobService();
   worktrees = new WorktreeService();
+  theme = new ThemeManager();
   storage = new TriageStorage(
     storeWsUrl(),
     (delta, store) => mainProjection(this.appViewState, delta, store),
@@ -102,6 +108,18 @@ class TriageFacade {
     this._disposeUiPersistence?.();
     this._disposeUiPersistence = null;
     this._appViewState = viewState;
+    const hintPref = readThemeHint();
+    runInAction(() => {
+      viewState.themePreference = hintPref;
+      viewState.themeResolvedMode = this.theme.resolveMode(hintPref);
+    });
+    this.theme.initialize(viewState, (resolved) => {
+      runInAction(() => {
+        if (this._appViewState && this._appViewState.themePreference === "auto") {
+          this._appViewState.themeResolvedMode = resolved;
+        }
+      });
+    });
     if (opts.persistUi !== false) {
       this._disposeUiPersistence = bindUiStatePersistence(viewState);
     }
@@ -133,7 +151,15 @@ class TriageFacade {
     if (!this._appViewState) return;
     const settings = store.getUserSettings();
     if (settings) {
-      this._appViewState.threadOpenTarget = settings.threadOpenTarget;
+      const pref = settings.themePreference;
+      const resolved = this.theme.resolveMode(pref);
+      writeThemeHint(pref);
+      runInAction(() => {
+        if (!this._appViewState) return;
+        this._appViewState.threadOpenTarget = settings.threadOpenTarget;
+        this._appViewState.themePreference = pref;
+        this._appViewState.themeResolvedMode = resolved;
+      });
     }
   }
 }
