@@ -7,7 +7,7 @@ export interface NormalizedRect {
   height: number;
 }
 
-export const DEFAULT_ROW_BANNER_ASPECT = 22; // ~968px x 44px typical tree row
+export const DEFAULT_ROW_BANNER_ASPECT = 27; // ~972px x 36px typical tree row
 
 /**
  * Compute the exact normalized [0, 1]^2 crop rectangle visible inside a container

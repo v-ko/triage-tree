@@ -3592,7 +3592,6 @@ button.agent-pill-state:disabled {
 }
 
 .row.has-bg {
-  min-height: 44px;
   background: var(--bg);
   isolation: isolate;
 }
@@ -3725,7 +3724,7 @@ button.agent-pill-state:disabled {
 .row.has-bg .row-title-cluster::before {
   content: "";
   position: absolute;
-  inset: -6px -18px -6px -12px;
+  inset: -5px -18px -5px -12px;
   border-radius: 999px;
   pointer-events: none;
   z-index: -1;
@@ -3757,6 +3756,7 @@ button.agent-pill-state:disabled {
 .row.has-bg .row-status-controls {
   border-radius: 8px;
   padding: 1px 2px;
+  margin: -1px -2px;
   transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 .row.has-bg:hover .row-status-controls,

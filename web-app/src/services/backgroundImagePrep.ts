@@ -168,7 +168,7 @@ export function measureTreeRowAspect(itemId?: string): number {
     const rowEl = document.querySelector(`#treePane .row[data-id="${escaped}"]`);
     if (rowEl instanceof HTMLElement) {
       const rect = rowEl.getBoundingClientRect();
-      const targetHeight = Math.max(44, rect.height);
+      const targetHeight = Math.max(36, rect.height);
       if (rect.width > 160) {
         return Math.max(6, Math.min(40, rect.width / targetHeight));
       }
@@ -176,7 +176,7 @@ export function measureTreeRowAspect(itemId?: string): number {
   }
   const pane = document.querySelector(".tree-pane");
   if (pane instanceof HTMLElement && pane.clientWidth > 160) {
-    return Math.max(6, Math.min(40, pane.clientWidth / 44));
+    return Math.max(6, Math.min(40, pane.clientWidth / 36));
   }
   return DEFAULT_ROW_BANNER_ASPECT;
 }
