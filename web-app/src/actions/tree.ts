@@ -254,13 +254,13 @@ function advanceReviewAfterMutation(state: AppViewState, prevRowIdx: number | nu
     return;
   }
   if (state.reviewId && reviewable.some((r) => r.id === state.reviewId)) {
-    setSingleSelection(state, state.reviewId, { openDetail: true });
+    setSingleSelection(state, state.reviewId);
     return;
   }
   const start = prevRowIdx !== null && prevRowIdx >= 0 ? Math.min(prevRowIdx, rows.length) : 0;
   const next = rows.slice(start).find((r) => r.reviewable) || reviewable[reviewable.length - 1];
   state.reviewId = next.id;
-  setSingleSelection(state, next.id, { openDetail: true });
+  setSingleSelection(state, next.id);
 }
 
 function selectAfterDelete(
@@ -2256,6 +2256,8 @@ class TreeActions {
   @action
   setReviewMode(state: AppViewState, on: boolean): void {
     state.reviewMode = on;
+    state.reviewId = null;
+    state.detailOpen = false;
     if (on) {
       const store = triage.storage.store;
       const expand = (parentId: string) => {
@@ -2269,17 +2271,7 @@ class TreeActions {
       };
       expand(TREE_ROOT_ID);
 
-      const rows = collectStoreTreeRows(store, state.hidePrivate, state.collapsedIds);
-      const selRow = state.selectedId ? rows.find((r) => r.id === state.selectedId) : null;
-      if (selRow && selRow.reviewable) {
-        state.reviewId = selRow.id;
-        setSingleSelection(state, selRow.id, { openDetail: true });
-      } else {
-        advanceReviewAfterMutation(state, 0);
-      }
-    } else {
-      state.reviewId = null;
-      state.detailOpen = false;
+      advanceReviewAfterMutation(state, 0);
     }
   }
 
@@ -2297,7 +2289,7 @@ class TreeActions {
       curIdx < 0 ? 0 : Math.max(0, Math.min(rev.length - 1, curIdx + delta));
     const nextId = rev[nextIdx].item.id;
     state.reviewId = nextId;
-    setSingleSelection(state, nextId, { openDetail: true });
+    setSingleSelection(state, nextId);
   }
 }
 

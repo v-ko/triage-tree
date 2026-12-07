@@ -1824,19 +1824,29 @@ async function run() {
     const unratedFrozen = await addReviewItem("Unrated indefinite freeze", { frozen: true });
     await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore + 2}`, "only eligible items increased the Unrated badge");
 
-    // A collapsed branch still contributes to the count and opens when Review starts.
-    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-main`);
+    // Review expands the branch and starts at its first eligible item, even with a later item selected.
+    await page.click(`#treePane .row[data-id="${unratedFrozen.id}"] .row-main`);
+    await page.press("e");
+    const propertiesOpen = () => page.evaluate(`Boolean(document.querySelector('.detail-pane'))`);
+    await waitFor(propertiesOpen, "properties opened for the selected item");
     await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
     assert.equal(await unratedBadge(), `Unrated ${unratedBefore + 2}`);
-    await page.click('.tree-header button[title="Toggle Review Mode (r)"]');
+    await page.press("r");
     const currentReviewId = () => page.evaluate(`document.querySelector('#treePane .review-current')?.dataset.id`);
-    await waitFor(async () => await currentReviewId() === unratedReady.id, "Review selected the unrated ready item");
+    await waitFor(async () => await currentReviewId() === taskC, "Review starts at the first eligible item");
+    assert.equal(await propertiesOpen(), false, "entering Review closes properties");
+
+    // Navigation and rating leave the properties pane closed.
+    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-main`);
+    await waitFor(async () => await currentReviewId() === unratedReady.id, "Review moved to the unrated ready item");
     await page.press(" ");
     await waitFor(async () => await currentReviewId() === unratedFrozen.id, "Review skips rated and timed freezes");
+    assert.equal(await propertiesOpen(), false, "stepping through Review leaves properties closed");
     await page.press("ArrowUp");
     await waitFor(async () => await currentReviewId() === unratedReady.id, "Review returned to the unrated ready item");
     await page.press("5");
     await waitFor(async () => await currentReviewId() === unratedFrozen.id, "rating advances to the next unrated item");
+    assert.equal(await propertiesOpen(), false, "advancing after rating leaves properties closed");
     assert.equal(await unratedBadge(), `Unrated ${unratedBefore + 1}`);
     await page.press("5");
     await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore}`, "rating an indefinite freeze clears it from the Unrated count");
