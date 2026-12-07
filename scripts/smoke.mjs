@@ -1034,6 +1034,27 @@ async function run() {
 
     // 6. Buffer Notes, Drag Agent to Issue, Dispatch Prompt, Agent Rename/State, Live Active T3 & Context Pie, Spawn New Agent
     await page.click(".buffer-add input");
+    await page.type("smoke project: Fix captured issue; Details from the Buffer");
+    await page.press("Enter");
+    await waitFor(async () => {
+      const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+      const project = snap.nodes.find((node) => node.id === projectId);
+      return project?.children?.some((child) => child.title === "Fix captured issue" &&
+        child.description === "Details from the Buffer");
+    }, "Buffer capture became a child of Smoke Project");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.buffer-add input').value === ''`),
+      "Buffer capture completed"
+    );
+    await page.press("Tab");
+    await page.press("z", { ctrl: true });
+    await waitFor(async () => {
+      const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+      const project = snap.nodes.find((node) => node.id === projectId);
+      return project && !project.children?.some((child) => child.title === "Fix captured issue");
+    }, "Undo removed the routed issue");
+
+    await page.click(".buffer-add input");
     await page.type("Investigate flaky reconnect");
     await page.press("Enter");
     const bufNoteId = await waitFor(

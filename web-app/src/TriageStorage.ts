@@ -328,6 +328,11 @@ export class TriageStorage {
     return this._syncService.initialize();
   }
 
+  @action({ issuer: "service" })
+  receiveServerDelta(delta: Delta): void {
+    this.store.applyDelta(delta, this._syncService.origin, true);
+  }
+
   private _push(delta: Delta, undoEntryId: string | null = null): void {
     this._syncService.pushDelta(delta).catch((err) => {
       log.error("Pushing changes failed, reverting", err);

@@ -27,6 +27,32 @@ from triage_tree_server.server import create_app
 from triage_tree_server.storage_service import StorageService
 
 
+def test_buffer_capture_routes_only_to_a_unique_project(tmp_path: Path) -> None:
+    app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app) as client:
+        # A plain folder and a Buffer project with the same title are ignored.
+        client.post("/api/folders", json={"title": "SivKit"}).raise_for_status()
+        buffer_project = client.post(
+            "/api/folders",
+            json={"title": "SivKit", "is_project": True, "parent_id": BUFFER_ROOT_ID},
+        ).raise_for_status().json()
+        project = client.post("/api/folders", json={"title": "SivKit", "is_project": True}).json()
+        capture = "sivkit: Fix sync; Keep the title intact; preserve this too."
+        item = client.post("/api/buffer", json={"text": capture}).json()
+        assert item["type_name"] == "TaskItem" and item["parent_id"] == project["id"]
+        assert item["title"] == "Fix sync"
+        assert item["description"] == "Keep the title intact; preserve this too."
+        assert item["status"] == ""
+        assert [node["id"] for node in client.get("/api/tree").json()["buffer"]] == [buffer_project["id"]]
+
+        # Unknown, ambiguous, and malformed captures keep their original text.
+        client.post("/api/folders", json={"title": "SIVKIT", "is_project": True}).raise_for_status()
+        for text in ("Unknown: Fix sync; Details", capture, "SivKit: fix sync"):
+            note = client.post("/api/buffer", json={"text": text}).json()
+            assert note["type_name"] == "Note" and note["parent_id"] == BUFFER_ROOT_ID
+            assert note["content"]["text"] == text
+
+
 def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> None:
     # 1. Start app with fresh SQLite DB and import a nested tree + buffer notes
     app = create_app(data_dir=tmp_path, enable_t3_bridge=False)

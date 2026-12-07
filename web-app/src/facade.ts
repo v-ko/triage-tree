@@ -1,7 +1,9 @@
 import { runInAction } from "mobx";
 import { action } from "sivkit/registries/Action";
 import { getLogger } from "sivkit/logging";
-import type { Delta } from "sivkit/model/Delta";
+import { Change } from "sivkit/model/Change";
+import { Delta } from "sivkit/model/Delta";
+import { loadFromDict, type SerializedEntityData } from "sivkit/model/Entity";
 import { AppViewState } from "./AppViewState";
 import { ConfigStorage, ConfigStore } from "./ConfigStorage";
 import { TriageStorage } from "./TriageStorage";
@@ -58,6 +60,13 @@ class TriageFacade {
 
   setNextUndoLabel(label: string | null): void {
     this._nextUndoLabel = label;
+  }
+
+  @action
+  recordBufferCapture(data: SerializedEntityData): void {
+    const delta = Delta.fromChanges([Change.create(loadFromDict(data))]);
+    this.storage.receiveServerDelta(delta);
+    this._recordUserDelta(data.type_name === "TaskItem" ? "addTreeItem" : "addBufferNote", delta);
   }
 
   private _recordUserDelta(actionName: string, delta: Delta): string | null {

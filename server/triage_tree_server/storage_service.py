@@ -795,6 +795,44 @@ class StorageService:
         self.store.insert_one(item)
         return item
 
+    def route_buffer_text(
+        self, text: str, *, metadata: dict[str, Any], prepend: bool
+    ) -> TaskItem | None:
+        project_name, colon, body = text.strip().partition(":")
+        title, semicolon, description = body.partition(";")
+        if not (colon and semicolon and project_name.strip() and title.strip() and description.strip()):
+            return None
+
+        name = project_name.strip().casefold()
+        projects = [
+            folder
+            for folder in self.store.find(type=Folder)
+            if folder.is_project and folder.title.strip().casefold() == name
+            and self._is_active_tree_destination(folder)
+        ]
+        if len(projects) != 1:
+            return None
+
+        return self.add_item(
+            parent_id=projects[0].id,
+            title=title.strip(),
+            description=description.strip(),
+            metadata=metadata,
+            prepend=prepend,
+        )
+
+    def _is_active_tree_destination(self, node: TreeNode) -> bool:
+        seen: set[str] = set()
+        while node.id not in seen and not getattr(node, "archived_at", None):
+            if node.parent_id == TREE_ROOT_ID:
+                return True
+            seen.add(node.id)
+            parent = self.store.find_one(id=node.parent_id)
+            if not isinstance(parent, TreeNode):
+                break
+            node = parent
+        return False
+
     @action("triage.add_note", issuer="service")
     def add_note(
         self,

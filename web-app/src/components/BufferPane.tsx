@@ -28,6 +28,7 @@ interface BufferPaneProps {
 export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef }) => {
   const listRef = useRef<HTMLDivElement | null>(null);
   const [input, setInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [dropOverPane, setDropOverPane] = useState<null | "move" | "fork">(null);
   const [cardDrop, setCardDrop] = useState<{ id: string; position: "before" | "after" } | null>(
     null
@@ -129,10 +130,18 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
     triage.linkOverlay.notifyLayoutChanged();
   }, [suggestions.length, bufferNotes.length, bufferAgents.length, state.bufferWidth]);
 
-  const submit = () => {
-    if (!input.trim()) return;
-    noteActions.addBufferNote(state, input);
-    setInput("");
+  const submit = async () => {
+    if (submitting || !input.trim()) return;
+    setSubmitting(true);
+    try {
+      await noteActions.addBufferNote(state, input);
+      setInput("");
+    } catch (error) {
+      console.error("Buffer capture failed", error);
+      noteActions.setStatusBanner(state, { kind: "error", message: "Could not add note." }, 4000);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const selectSuggestion = (sid: string) => {
@@ -249,6 +258,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         <input
           type="text"
           value={input}
+          readOnly={submitting}
           placeholder="Add note to buffer…"
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -258,7 +268,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
             }
           }}
         />
-        <button type="button" onClick={submit}>
+        <button type="button" onClick={submit} disabled={submitting}>
           Add
         </button>
       </div>

@@ -3,6 +3,7 @@ import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
+import { SERVER_BASE_URL } from "../config";
 import { triage } from "../facade";
 import { ensureTaskItemInStore } from "./tree";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
@@ -111,19 +112,19 @@ class NoteActions {
     }
   }
 
-  @action
-  addBufferNote(_state: AppViewState, text: string): Note | null {
-    const trimmed = text.trim();
-    if (!trimmed) return null;
-    const existing = triage.storage.store.notesOf(BUFFER_ROOT_ID);
-    const rank = TreeNode.getNewRankAt(existing, 0);
-    const note = Note.create({
-      parentId: BUFFER_ROOT_ID,
-      rank,
-      text: trimmed,
+  async addBufferNote(state: AppViewState, text: string): Promise<void> {
+    const response = await fetch(`${SERVER_BASE_URL}/api/buffer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
     });
-    triage.storage.store.insertOne(note);
-    return note;
+    if (!response.ok) throw new Error(`Could not add capture (${response.status}).`);
+
+    const { chain: _chain, ...created } = await response.json();
+    triage.recordBufferCapture(created);
+    if (created.type_name === "TaskItem") {
+      this.setStatusBanner(state, { kind: "info", message: `Added to tree: ${created.title}` }, 2500);
+    }
   }
 
   @action

@@ -425,6 +425,10 @@ def build_router(
             raw_text = req.notes
         raw_url = req.url or req.uri
         try:
+            if not raw_url.strip() and not req.style:
+                item = storage.route_buffer_text(raw_text, metadata=req.metadata, prepend=req.prepend)
+                if item is not None:
+                    return dump_to_dict(item)
             note = storage.add_note(
                 text=raw_text,
                 url=raw_url,
