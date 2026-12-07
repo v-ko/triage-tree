@@ -1093,7 +1093,7 @@ export class AppViewState {
 
   selectedId: string | null = null;
   selectedIds: Set<string> = new Set();
-  treeScrollRequest: { itemId: string } | null = null;
+  treeScrollRequest: { itemId: string; focusTree?: boolean } | null = null;
   rangeAnchorId: string | null = null;
   editingId: string | null = null;
 

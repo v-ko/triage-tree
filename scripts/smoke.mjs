@@ -1080,20 +1080,28 @@ async function run() {
     step("5. Gutter multi-select, statuses, tomatoes, importance + Σ10, Hot/Private, deps, collapse, phase/periodic, DetailPane discard & attachments");
 
     // 6. Buffer Notes, Drag Agent to Issue, Dispatch Prompt, Agent Rename/State, Live Active T3 & Context Pie, Spawn New Agent
+    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskA}"]')`),
+      "project collapsed before Buffer capture"
+    );
     await page.click(".buffer-add input");
     await page.type("smoke project: Fix captured issue; Details from the Buffer");
     await page.press("Enter");
-    await waitFor(async () => {
+    const capturedIssue = await waitFor(async () => {
       const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
       const project = snap.nodes.find((node) => node.id === projectId);
-      return project?.children?.some((child) => child.title === "Fix captured issue" &&
+      return project?.children?.find((child) => child.title === "Fix captured issue" &&
         child.description === "Details from the Buffer");
     }, "Buffer capture became a child of Smoke Project");
     await waitFor(
-      () => page.evaluate(`document.querySelector('.buffer-add input').value === ''`),
-      "Buffer capture completed"
+      () => page.evaluate(
+        `document.querySelector('.buffer-add input').value === '' &&
+         document.activeElement?.id === 'treePane' &&
+         document.querySelector('#treePane .row[data-id="${capturedIssue.id}"] .row-select-col')?.textContent === '✓'`
+      ),
+      "Buffer capture revealed and selected the issue and focused the tree"
     );
-    await page.press("Tab");
     await page.press("z", { ctrl: true });
     await waitFor(async () => {
       const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());

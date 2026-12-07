@@ -5,7 +5,7 @@ import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { SERVER_BASE_URL } from "../config";
 import { triage } from "../facade";
-import { ensureTaskItemInStore } from "./tree";
+import { ensureTaskItemInStore, treeActions } from "./tree";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
 import {
   isLocalT3Ref,
@@ -123,6 +123,7 @@ class NoteActions {
     const { chain: _chain, ...created } = await response.json();
     triage.recordBufferCapture(created);
     if (created.type_name === "TaskItem") {
+      treeActions.revealAndSelect(state, created.id, { focusTree: true });
       this.setStatusBanner(state, { kind: "info", message: `Added to tree: ${created.title}` }, 2500);
     }
   }

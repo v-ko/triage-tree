@@ -68,6 +68,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       `.row[data-id="${CSS.escape(scrollRequest.itemId)}"]`
     );
     if (!row) return;
+    if (scrollRequest.focusTree) pane.focus({ preventScroll: true });
 
     // Measure after ancestor expansion and any DetailPane resize have committed.
     const viewportTop = pane.getBoundingClientRect().top + pane.clientTop;

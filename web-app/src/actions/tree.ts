@@ -2236,7 +2236,7 @@ class TreeActions {
   revealAndSelect(
     state: AppViewState,
     id: string,
-    opts?: { openDetail?: boolean }
+    opts?: { openDetail?: boolean; focusTree?: boolean }
   ): void {
     let cur = state.getTreeNode(id);
     const seen = new Set<string>();
@@ -2248,6 +2248,7 @@ class TreeActions {
       cur = state.getTreeNode(parentId);
     }
     this.selectSingle(state, id, opts);
+    if (opts?.focusTree) state.treeScrollRequest = { itemId: id, focusTree: true };
   }
 
   @action
