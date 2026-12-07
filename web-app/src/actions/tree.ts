@@ -2223,24 +2223,6 @@ class TreeActions {
   }
 
   @action
-  skipPriorityItem(state: AppViewState, id: string): void {
-    const today = todayIso();
-    const prev = state.prioritySkips.get(id);
-    const count = prev && prev.day === today ? prev.count + 1 : 1;
-    state.prioritySkips.set(id, { count, day: today });
-  }
-
-  @action
-  unskipPriorityItem(state: AppViewState, id: string): void {
-    state.prioritySkips.delete(id);
-  }
-
-  @action
-  clearPrioritySkips(state: AppViewState): void {
-    state.prioritySkips.clear();
-  }
-
-  @action
   setPriorityHorizon(state: AppViewState, horizon: PriorityHorizon): void {
     state.priorityHorizon = horizon;
   }

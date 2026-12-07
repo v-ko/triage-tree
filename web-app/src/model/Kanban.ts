@@ -14,6 +14,18 @@ export function parseLinkedTaskId(notes: string | null | undefined): string | nu
   return id || null;
 }
 
+/**
+ * Resolve the target Kanban column for quick-adding from Priority:
+ * prefers a column titled "Selected" (case-insensitive), falling back to the first column.
+ */
+export function findSelectedKanbanColumn<T extends { title: string }>(
+  columns: readonly T[]
+): T | null {
+  if (columns.length === 0) return null;
+  const selected = columns.find((col) => col.title.trim().toLowerCase() === "selected");
+  return selected ?? columns[0];
+}
+
 export interface KanbanColumnData extends EntityData {
   id: string;
   parent_id: string;

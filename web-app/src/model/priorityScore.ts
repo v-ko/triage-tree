@@ -3,12 +3,8 @@ import { parsePeriodDays, parsePeriodSpec } from "./taskLogic";
 export type PriorityFormulaId = "z" | "h" | "w" | "e" | "c";
 
 export interface PriorityScoreInput {
-  /** Effective importance after daily skip penalties (typically 0..10, may dip below 0 on skips). */
-  effectiveImportance: number;
-  /** Base importance before daily skips (for tooltip transparency). */
-  baseImportance: number;
-  skipCount: number;
-  skipPenalty: number;
+  /** Task importance rating (0..10). */
+  importance: number;
   /** Days from today until start date (negative = past start date, 0 = today, null = unscheduled). */
   daysToStart: number | null;
   /** Reference deferral / cadence span in days (P >= 1), or null when unscheduled. */
@@ -261,24 +257,22 @@ export function computePriorityScore(
   input: PriorityScoreInput
 ): PriorityScoreResult {
   const spec = getPriorityFormula(formulaId);
-  const effImp = input.effectiveImportance;
-  const clampedImp = clamp(effImp, 0, 10);
-  const negDip = effImp < 0 ? Math.abs(effImp) : 0;
+  const clampedImp = clamp(input.importance, 0, 10);
 
   let rawScore: number;
   let tau: number | null = null;
 
   if (input.daysToStart !== null && input.periodDays !== null && input.periodDays > 0) {
     tau = input.daysToStart / input.periodDays;
-    rawScore = spec.evaluateScheduled(clampedImp, tau) - negDip;
+    rawScore = spec.evaluateScheduled(clampedImp, tau);
   } else {
-    // Unscheduled item: no start-date pressure, priority equals effective importance
-    rawScore = effImp;
+    // Unscheduled item: no start-date pressure, priority equals importance
+    rawScore = clampedImp;
   }
 
   const score = Math.round(rawScore * 10) / 10;
   const deltaLabel = formatDeltaDaysCompact(input.daysToStart);
-  const impLabel = effImp.toFixed(1);
+  const impLabel = clampedImp.toFixed(1);
   const scoreLabel = score.toFixed(1);
   const repr = `${spec.letter}(${deltaLabel}, ${impLabel})=${scoreLabel}`;
 
@@ -297,15 +291,9 @@ export function computePriorityScore(
       `Inputs: Δt = ${leewayDesc}, P = ${input.periodDays}d (${input.periodSource}) → τ = Δt/P = ${tau.toFixed(2)}`
     );
   } else {
-    lines.push("Inputs: no leeway → priority equals effective importance");
+    lines.push("Inputs: no leeway → priority equals importance");
   }
-  if (input.skipCount > 0) {
-    lines.push(
-      `Importance: I = ${impLabel} (base ${input.baseImportance.toFixed(1)} − ${input.skipPenalty.toFixed(1)} from ${input.skipCount} skip${input.skipCount === 1 ? "" : "s"})`
-    );
-  } else {
-    lines.push(`Importance: I = ${impLabel}`);
-  }
+  lines.push(`Importance: I = ${impLabel}`);
   lines.push(`Result: ${repr}`);
   lines.push("");
   lines.push(spec.reasoning);

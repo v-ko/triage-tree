@@ -1,7 +1,9 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
-import { AppViewState, PRIORITY_SKIP_PENALTY } from "../AppViewState";
+import { AppViewState } from "../AppViewState";
+import { kanbanActions } from "../actions/kanban";
 import { treeActions } from "../actions/tree";
+import { findSelectedKanbanColumn } from "../model/Kanban";
 import { PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
 import {
   formatFormulaTooltip,
@@ -9,6 +11,8 @@ import {
   PRIORITY_FORMULAS,
   type PriorityFormulaId,
 } from "../model/priorityScore";
+import { KanbanAddIcon } from "./Icons";
+import { StatusMenuButton } from "./StatusMenuButton";
 import { DragPayload } from "./TreePane";
 
 interface PriorityPaneProps {
@@ -24,8 +28,11 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
   const wasPreviewingRef = useRef<boolean>(false);
   const allEntries = state.priorityQueueAllItems;
   const entries = state.priorityQueueItems;
-  const skipCountTotal = state.activePrioritySkipCount;
   const kanbanCount = state.kanbanLinkedTaskIds.size;
+  const targetKanbanCol = findSelectedKanbanColumn(state.kanbanColumns);
+  const kanbanTargetTitle = targetKanbanCol
+    ? `Add to Kanban ("${targetKanbanCol.title}")`
+    : 'Add to Kanban ("Selected")';
   const activeFormula = getPriorityFormula(state.priorityFormula);
   const thresholdActive = state.priorityMinScore > 0;
   const bufferTotal = state.bufferTotalCount;
@@ -154,16 +161,6 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           {thresholdActive ? `${entries.length}/${allEntries.length}` : entries.length}
         </span>
         <div className="spacer" />
-        {skipCountTotal > 0 && (
-          <button
-            className="hdr-btn priority-reset-skips-btn"
-            type="button"
-            title="Clear all temporary skips for today"
-            onClick={() => treeActions.clearPrioritySkips(state)}
-          >
-            Reset skips ({skipCountTotal})
-          </button>
-        )}
         <button
           className={`hdr-btn icon-btn priority-info-btn ${showPolicy ? "active" : ""}`}
           type="button"
@@ -265,8 +262,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             <p className="priority-policy-text">
               Each card shows <code>f(Δt, I)=score</code> where <code>Δt</code> is days of leeway
               remaining (negative = past leeway), <code>P</code> is its period or leeway span, and{" "}
-              <code>I</code> is effective importance (0–10). Items with no leeway score{" "}
-              <code>I</code>.
+              <code>I</code> is importance (0–10). Items with no leeway score <code>I</code>.
             </p>
             <ul className="priority-policy-formulas">
               {PRIORITY_FORMULAS.map((f) => (
@@ -284,8 +280,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             <div className="priority-policy-heading">Sort Order</div>
             <ol className="priority-policy-list">
               <li>
-                <strong>Priority score</strong> (high → low) via the active formula; temporary skips
-                today subtract <code>{PRIORITY_SKIP_PENALTY.toFixed(1)}</code> from <code>I</code>.
+                <strong>Priority score</strong> (high → low) via the active formula.
               </li>
               <li>
                 <strong>Status / readiness</strong>: Review needed → QA needed → In progress → Ready → No leeway left → Leeway within horizon → Draft.
@@ -297,8 +292,8 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             </ol>
           </div>
           <div className="priority-policy-hint">
-            Drag any card onto Kanban to queue it for work (removes it from this list).
-            Use <strong>Skip</strong> (↓) for a temporary daily dip in importance.
+            Drag any card onto Kanban or click its Kanban button to queue it for work (removes it
+            from this list).
           </div>
         </div>
       )}
@@ -364,12 +359,10 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 dueUpcoming,
                 dependantCount,
                 agents,
-                skipCount,
                 priority,
               } = entry;
               const isSelected = state.selectedId === item.id;
               const isPreviewSource = showInsertLine && insertPreview?.itemId === item.id;
-              const penalty = skipCount * PRIORITY_SKIP_PENALTY;
               const assigneeLabel = item.humanAssignee
                 ? item.isAssigneeSelf
                   ? state.selfName
@@ -378,13 +371,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                   ? agents.map((a) => a.name).join(", ")
                   : "";
               const scoreTierClass =
-                skipCount > 0
-                  ? "dipped"
-                  : priority.score >= 7
-                    ? "high"
-                    : priority.score >= 4
-                      ? "mid"
-                      : "low";
+                priority.score >= 7 ? "high" : priority.score >= 4 ? "mid" : "low";
               const startArgClass =
                 priority.daysToStart === null
                   ? "empty"
@@ -393,18 +380,14 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                     : fromPeriodicHost
                       ? "periodic"
                       : "due";
-              const impArgClass =
-                skipCount > 0
-                  ? "dipped"
-                  : entry.effectiveImportance > 0
-                    ? "has-value"
-                    : "empty";
+              const impArgClass = item.importance > 0 ? "has-value" : "empty";
 
               return (
                 <React.Fragment key={item.id}>
                   {showInsertLine && insertPreview?.insertSlot === idx && renderInsertLine()}
                   <div
-                    className={`priority-card ${isSelected ? "selected" : ""} ${skipCount > 0 ? "is-skipped" : ""} ${hot ? "is-hot" : ""} ${isPreviewSource ? "is-preview-source" : ""}`}
+                    data-id={item.id}
+                    className={`priority-card ${isSelected ? "selected" : ""} ${hot ? "is-hot" : ""} ${isPreviewSource ? "is-preview-source" : ""}`}
                     draggable
                     onDragStart={(e) => {
                       dragRef.current = {
@@ -424,90 +407,90 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                     onDoubleClick={() => selectEntry(item.id, true)}
                     title="Click to select in tree, double-click for details, or drag onto Kanban"
                   >
-                    <div className="priority-card-top">
-                      <span className="priority-rank">#{idx + 1}</span>
-                      <span className="priority-card-title">{item.title || "Untitled"}</span>
-                      <span className="priority-formula-expr" title={priority.tooltip}>
-                        <span className="priority-formula-punct">{priority.letter}(</span>
-                        <span className={`priority-val-badge arg-start ${startArgClass}`}>
-                          {priority.deltaLabel}
+                    <div className="priority-card-main">
+                      <div className="priority-card-top">
+                        <span className="priority-rank">#{idx + 1}</span>
+                        <span className="priority-card-title">{item.title || "Untitled"}</span>
+                        <span className="priority-formula-expr" title={priority.tooltip}>
+                          <span className="priority-formula-punct">{priority.letter}(</span>
+                          <span className={`priority-val-badge arg-start ${startArgClass}`}>
+                            {priority.deltaLabel}
+                          </span>
+                          <span className="priority-formula-punct">,</span>
+                          <span className={`priority-val-badge arg-imp ${impArgClass}`}>
+                            {priority.impLabel}
+                          </span>
+                          <span className="priority-formula-punct">)=</span>
+                          <span className={`priority-val-badge arg-result ${scoreTierClass}`}>
+                            {priority.scoreLabel}
+                          </span>
                         </span>
-                        <span className="priority-formula-punct">,</span>
-                        <span className={`priority-val-badge arg-imp ${impArgClass}`}>
-                          {priority.impLabel}
-                        </span>
-                        <span className="priority-formula-punct">)=</span>
-                        <span className={`priority-val-badge arg-result ${scoreTierClass}`}>
-                          {priority.scoreLabel}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        className="priority-skip-btn"
-                        title={`Temporarily lower importance by ${PRIORITY_SKIP_PENALTY.toFixed(1)} for today`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          treeActions.skipPriorityItem(state, item.id);
-                        }}
-                      >
-                        ↓
-                      </button>
+                      </div>
+
+                      {chain.length > 0 && (
+                        <div className="priority-card-chain" title={chain.join(" / ")}>
+                          {chain.join(" / ")}
+                        </div>
+                      )}
+
+                      {(hot || reviewNeeded || qaNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel) && (
+                        <div className="priority-card-meta">
+                          {hot && <span className="priority-badge hot">🔥 Hot</span>}
+                          {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
+                          {!reviewNeeded && qaNeeded && <span className="priority-badge status-qa-needed">QA needed</span>}
+                          {!reviewNeeded && !qaNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
+                          {!reviewNeeded && !qaNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
+                          {dueNow && (
+                            <span
+                              className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
+                              title={`Leeway ended ${item.frozenUntil}`}
+                            >
+                              {fromPeriodicHost ? "↻ " : ""}Leeway {item.frozenUntil}
+                            </span>
+                          )}
+                          {dueUpcoming && (
+                            <span
+                              className="priority-badge upcoming"
+                              title={`Leeway until ${item.frozenUntil}`}
+                            >
+                              {fromPeriodicHost ? "↻ " : ""}Until {item.frozenUntil}
+                            </span>
+                          )}
+                          {dependantCount > 0 && (
+                            <span className="priority-badge unblocks">
+                              Unblocks {dependantCount}
+                            </span>
+                          )}
+                          {assigneeLabel && (
+                            <span className="priority-badge assignee" title={`Assigned: ${assigneeLabel}`}>
+                              {assigneeLabel}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    {chain.length > 0 && (
-                      <div className="priority-card-chain" title={chain.join(" / ")}>
-                        {chain.join(" / ")}
-                      </div>
-                    )}
-
-                    {(hot || reviewNeeded || qaNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel || skipCount > 0) && (
-                      <div className="priority-card-meta">
-                        {hot && <span className="priority-badge hot">🔥 Hot</span>}
-                        {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
-                        {!reviewNeeded && qaNeeded && <span className="priority-badge status-qa-needed">QA needed</span>}
-                        {!reviewNeeded && !qaNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
-                        {!reviewNeeded && !qaNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
-                        {dueNow && (
-                          <span
-                            className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
-                            title={`Leeway ended ${item.frozenUntil}`}
-                          >
-                            {fromPeriodicHost ? "↻ " : ""}Leeway {item.frozenUntil}
-                          </span>
-                        )}
-                        {dueUpcoming && (
-                          <span
-                            className="priority-badge upcoming"
-                            title={`Leeway until ${item.frozenUntil}`}
-                          >
-                            {fromPeriodicHost ? "↻ " : ""}Until {item.frozenUntil}
-                          </span>
-                        )}
-                        {dependantCount > 0 && (
-                          <span className="priority-badge unblocks">
-                            Unblocks {dependantCount}
-                          </span>
-                        )}
-                        {assigneeLabel && (
-                          <span className="priority-badge assignee" title={`Assigned: ${assigneeLabel}`}>
-                            {assigneeLabel}
-                          </span>
-                        )}
-                        {skipCount > 0 && (
-                          <button
-                            type="button"
-                            className="priority-badge skipped-chip"
-                            title="Click to restore base importance"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              treeActions.unskipPriorityItem(state, item.id);
-                            }}
-                          >
-                            −{penalty.toFixed(1)} ×
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    <div className="priority-card-actions">
+                      <button
+                        type="button"
+                        className="priority-kanban-btn"
+                        title={kanbanTargetTitle}
+                        aria-label={kanbanTargetTitle}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          kanbanActions.addTaskToSelectedColumn(state, item.id);
+                        }}
+                      >
+                        <KanbanAddIcon />
+                      </button>
+                      <StatusMenuButton
+                        state={state}
+                        item={item}
+                        reviewable={state.reviewableItemIds.has(item.id)}
+                      />
+                    </div>
                   </div>
                 </React.Fragment>
               );

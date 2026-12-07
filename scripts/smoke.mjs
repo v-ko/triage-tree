@@ -1555,7 +1555,7 @@ async function run() {
       "threshold reset restored all priority items"
     );
 
-    // Test Formula switcher, Policy box, Skip & Reset skips
+    // Test Formula switcher, Policy box, Priority card status menu, and absence of skip UI
     await page.evaluate(`(() => {
       const sel = document.getElementById('priority-formula-select');
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
@@ -1569,11 +1569,63 @@ async function run() {
       false,
       "Priority policy sort order must not claim Hot items sort first"
     );
+    assert.equal(
+      await page.evaluate(`document.querySelector('.priority-policy-box')?.textContent?.includes('Skip')`),
+      false,
+      "Priority policy box must not reference removed Skip functionality"
+    );
     await page.click(".priority-info-btn");
-    await page.click(".priority-card:first-child .priority-skip-btn");
-    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-reset-skips-btn'))`), "priority skip applied");
-    await page.click(".priority-reset-skips-btn");
-    await waitFor(() => page.evaluate(`!document.querySelector('.priority-reset-skips-btn')`), "priority skips reset");
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('.priority-skip-btn') || document.querySelector('.priority-reset-skips-btn'))`),
+      false,
+      "Lower-importance skip button and reset-skips button must be removed"
+    );
+
+    // Verify Priority card stacks add-to-selected-kanban button above the tree StatusMenuButton
+    const actionStackOk = await page.evaluate(`(() => {
+      const card = document.querySelector('.priority-card[data-id="${taskB}"]');
+      const kanbanBtn = card?.querySelector('.priority-kanban-btn');
+      const statusBtn = card?.querySelector('.status-menu-btn');
+      if (!kanbanBtn || !statusBtn) return false;
+      const kr = kanbanBtn.getBoundingClientRect();
+      const sr = statusBtn.getBoundingClientRect();
+      return kr.width > 0 && sr.width > 0 && sr.top >= kr.bottom - 1;
+    })()`);
+    assert.equal(actionStackOk, true, "Priority card must stack status button under add-to-Kanban button");
+
+    // Change taskB status via Priority card's status menu and verify tree + priority card stay in sync
+    await page.click(`.priority-card[data-id="${taskB}"] .status-menu-btn`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.status-menu'))`), "priority status menu opened");
+    await page.evaluate(`(() => {
+      const item = [...document.querySelectorAll('.status-menu .status-menu-item')].find(
+        (el) => el.querySelector('.status-menu-label')?.textContent?.trim() === 'In Progress'
+      );
+      item?.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.priority-card[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-in-progress') &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-in-progress')`
+        ),
+      "Priority card status menu updated taskB to In Progress"
+    );
+    await page.click(`.priority-card[data-id="${taskB}"] .status-menu-btn`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.status-menu'))`), "priority status menu reopened");
+    await page.evaluate(`(() => {
+      const item = [...document.querySelectorAll('.status-menu .status-menu-item')].find(
+        (el) => el.querySelector('.status-menu-label')?.textContent?.trim() === 'Ready'
+      );
+      item?.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.priority-card[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-ready') &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-ready')`
+        ),
+      "Priority card status menu restored taskB to Ready"
+    );
 
     // Verify clicking a Priority card scrolls the target row into view (validates .row[data-id] selector!)
     const priorityScrollWorked = await page.evaluate(`(async () => {
@@ -1629,6 +1681,31 @@ async function run() {
         ),
       "linked Kanban card created from Priority drag"
     );
+    // Add a 'Selected' Kanban column after 'Today' and click the Priority card Kanban button on taskB -> targets 'Selected' column
+    await page.click(".kanban-add-col button");
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.kanban-add-col-form input'))`), "Selected column input");
+    await page.type("Selected");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`[...document.querySelectorAll('.kanban-col-title')].some((el) => el.textContent === 'Selected')`),
+      "Kanban column 'Selected'"
+    );
+    await page.click(`.priority-card[data-id="${taskB}"] .priority-kanban-btn`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const cols = [...document.querySelectorAll('.kanban-col')];
+          const selectedCol = cols.find((c) => c.querySelector('.kanban-col-title')?.textContent === 'Selected');
+          const inSelected = Boolean(
+            selectedCol &&
+            [...selectedCol.querySelectorAll('.kanban-card.linked .kanban-card-title')].some((el) => el.textContent === 'Refine priority queue')
+          );
+          const goneFromPriority = !document.querySelector('.priority-card[data-id="${taskB}"]');
+          return inSelected && goneFromPriority;
+        })()`),
+      "Priority add-to-selected-kanban button moved taskB into Selected column"
+    );
+
     // Clicking linked Kanban card scrolls its TreeRow into view too
     const kanbanScrollWorked = await page.evaluate(`(async () => {
       const row = document.querySelector('#treePane .row[data-id="${taskA}"]');

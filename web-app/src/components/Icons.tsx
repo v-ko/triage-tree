@@ -421,6 +421,22 @@ export const PasteIcon: React.FC = () => (
   </svg>
 );
 
+export const KanbanAddIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <rect x="3" y="3.5" width="5.5" height="16" rx="1.2" fill="currentColor" fillOpacity="0.14" />
+    <rect x="11.5" y="3.5" width="5.5" height="9.5" rx="1.2" />
+    <line x1="17.5" y1="14.5" x2="17.5" y2="21.5" />
+    <line x1="14" y1="18" x2="21" y2="18" />
+  </svg>
+);
+
 export const TomatoIcon: React.FC<{ className?: string; style?: React.CSSProperties }> = ({
   className,
   style,

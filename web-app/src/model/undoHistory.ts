@@ -67,6 +67,7 @@ const ACTION_LABELS: Record<string, string> = {
   deleteColumn: "Delete Kanban column",
   addCard: "Add Kanban card",
   addOrMoveTaskCard: "Move Kanban card",
+  addTaskToSelectedColumn: "Add to Kanban",
   renameCard: "Rename Kanban card",
   moveCard: "Move Kanban card",
   deleteCard: "Delete Kanban card",

@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
-import { AppViewState, VisibleTreeRow } from "../AppViewState";
+import { AppViewState, TreeNodeViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
 import type { IssueStatus } from "../model/TaskItem";
 import {
@@ -66,9 +66,9 @@ function statusCssKey(status: IssueStatus): string {
 
 export const StatusMenuButton: React.FC<{
   state: AppViewState;
-  row: VisibleTreeRow;
-}> = observer(({ state, row }) => {
-  const { item } = row;
+  item: TreeNodeViewState;
+  reviewable?: boolean;
+}> = observer(({ state, item, reviewable = false }) => {
   const isFolder = item.nodeKind === "folder";
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -119,7 +119,7 @@ export const StatusMenuButton: React.FC<{
   const currentStatus: IssueStatus = isFolder ? (item.isDone ? "done" : "") : item.status;
   const isSubtle = isFolder
     ? !item.isDone
-    : currentStatus === "" && !row.reviewable;
+    : currentStatus === "" && !reviewable;
 
   const currentLabel = isFolder
     ? item.isDone

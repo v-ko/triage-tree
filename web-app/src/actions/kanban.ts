@@ -1,7 +1,13 @@
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
-import { formatLinkedTaskNote, KanbanCard, KanbanColumn, parseLinkedTaskId } from "../model/Kanban";
+import {
+  findSelectedKanbanColumn,
+  formatLinkedTaskNote,
+  KanbanCard,
+  KanbanColumn,
+  parseLinkedTaskId,
+} from "../model/Kanban";
 import { TaskItem } from "../model/TaskItem";
 
 class KanbanActions {
@@ -161,6 +167,18 @@ class KanbanActions {
       return;
     }
     store.insertOne(KanbanCard.create(destColId, title, rank, notes));
+  }
+
+  @action
+  addTaskToSelectedColumn(state: AppViewState, taskItemId: string): void {
+    const store = triage.storage.store;
+    if (!store.getNode(taskItemId)) return;
+    let targetCol = findSelectedKanbanColumn(store.kanbanColumns());
+    if (!targetCol) {
+      targetCol = KanbanColumn.create("Selected", 1);
+      store.insertOne(targetCol);
+    }
+    this.addOrMoveTaskCard(state, taskItemId, targetCol.id, null, "after");
   }
 
   @action

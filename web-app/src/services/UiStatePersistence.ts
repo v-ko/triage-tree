@@ -15,11 +15,6 @@ const LEGACY_PHASE_SCALE_KEY = "triage-tree:phaseScale";
 
 export type RightPaneMode = "buffer" | "priority" | null;
 
-export interface PrioritySkipEntry {
-  count: number;
-  day: string;
-}
-
 export interface PersistedUiState {
   hidePrivate: boolean;
   showArchive: boolean;
@@ -30,7 +25,6 @@ export interface PersistedUiState {
   bufferWidth: number;
   selfName: string;
   collapsedIds: string[];
-  prioritySkips: Record<string, PrioritySkipEntry>;
   priorityHorizon: PriorityHorizon;
   priorityFormula: PriorityFormulaId;
   priorityMinScore: number;
@@ -86,24 +80,6 @@ export function loadUiState(): LoadedUiState {
         values.collapsedIds = parsed.collapsedIds.filter((x): x is string => typeof x === "string");
         hasCollapsedIds = true;
       }
-      if (parsed.prioritySkips && typeof parsed.prioritySkips === "object") {
-        const skips: Record<string, PrioritySkipEntry> = {};
-        for (const [k, rawEntry] of Object.entries(parsed.prioritySkips as Record<string, unknown>)) {
-          if (
-            rawEntry &&
-            typeof rawEntry === "object" &&
-            typeof (rawEntry as PrioritySkipEntry).count === "number" &&
-            (rawEntry as PrioritySkipEntry).count > 0 &&
-            typeof (rawEntry as PrioritySkipEntry).day === "string"
-          ) {
-            skips[k] = {
-              count: Math.round((rawEntry as PrioritySkipEntry).count),
-              day: (rawEntry as PrioritySkipEntry).day,
-            };
-          }
-        }
-        values.prioritySkips = skips;
-      }
       const horizon =
         parsePriorityHorizon(parsed.priorityHorizon) ?? parsePriorityHorizon(parsed.phaseScale);
       if (horizon) values.priorityHorizon = horizon;
@@ -145,7 +121,6 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     bufferWidth: state.bufferWidth,
     selfName: state.selfName,
     collapsedIds: Array.from(state.collapsedIds).sort(),
-    prioritySkips: Object.fromEntries(state.prioritySkips.entries()),
     priorityHorizon: state.priorityHorizon,
     priorityFormula: state.priorityFormula,
     priorityMinScore: state.priorityMinScore,

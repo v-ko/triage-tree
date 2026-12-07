@@ -94,11 +94,10 @@ import {
   type PriorityFormulaId,
   type PriorityScoreResult,
 } from "./model/priorityScore";
-import { loadUiState, type PrioritySkipEntry, type RightPaneMode } from "./services/UiStatePersistence";
+import { loadUiState, type RightPaneMode } from "./services/UiStatePersistence";
 import type { UndoEntry } from "./model/undoHistory";
 
 export type { RightPaneMode, UndoEntry };
-export const PRIORITY_SKIP_PENALTY = 2.0;
 export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewState;
 
 export interface PriorityQueueSortable {
@@ -120,8 +119,6 @@ export interface PriorityQueueEntry extends PriorityQueueSortable {
   fromPeriodicHost: boolean;
   hot: boolean;
   agents: AgentViewState[];
-  skipCount: number;
-  effectiveImportance: number;
 }
 
 export interface ImportancePreviewState {
@@ -1105,7 +1102,6 @@ export class AppViewState {
   selfName: string = "Me";
   collapsedIds: ObservableSet<string> = observable.set();
   hasPersistedCollapsedIds: boolean = false;
-  prioritySkips: ObservableMap<string, PrioritySkipEntry> = observable.map();
   priorityHorizon: PriorityHorizon = "2w";
   priorityFormula: PriorityFormulaId = "z";
   priorityMinScore: number = 0;
@@ -1137,14 +1133,6 @@ export class AppViewState {
     if (v.selfName !== undefined) this.selfName = v.selfName;
     if (v.collapsedIds) {
       for (const id of v.collapsedIds) this.collapsedIds.add(id);
-    }
-    if (v.prioritySkips) {
-      const today = todayIso();
-      for (const [id, entry] of Object.entries(v.prioritySkips)) {
-        if (entry.day === today && entry.count > 0) {
-          this.prioritySkips.set(id, entry);
-        }
-      }
     }
     if (v.priorityHorizon !== undefined) this.priorityHorizon = v.priorityHorizon;
     if (v.priorityFormula !== undefined) this.priorityFormula = v.priorityFormula;
@@ -1191,7 +1179,6 @@ export class AppViewState {
       sidePaneCollapsed: computed,
       selfName: observable,
       collapsedIds: observable,
-      prioritySkips: observable,
       priorityHorizon: observable,
       priorityFormula: observable,
       priorityMinScore: observable,
@@ -1217,7 +1204,6 @@ export class AppViewState {
       priorityQueueAllItems: computed,
       priorityQueueItems: computed,
       priorityInsertPreview: computed,
-      activePrioritySkipCount: computed,
       kanbanLinkedTaskIds: computed,
       archivableSettledItems: computed,
       archivableSettledAgents: computed,
@@ -1829,23 +1815,8 @@ export class AppViewState {
     return ids;
   }
 
-  getPrioritySkipCount(itemId: string): number {
-    const entry = this.prioritySkips.get(itemId);
-    if (!entry || entry.day !== todayIso()) return 0;
-    return entry.count;
-  }
-
-  get activePrioritySkipCount(): number {
-    const today = todayIso();
-    let count = 0;
-    for (const entry of this.prioritySkips.values()) {
-      if (entry.day === today && entry.count > 0) count += 1;
-    }
-    return count;
-  }
-
   /**
-   * Compute a node's live priority score using the active formula, daily skips,
+   * Compute a node's live priority score using the active formula,
    * start/periodic date, and unified Planning Horizon.
    */
   computeNodePriority(
@@ -1855,7 +1826,7 @@ export class AppViewState {
   ): PriorityScoreResult {
     const spanDays = horizonSpanDays(this.priorityHorizon);
     const hLabel = horizonLabel(this.priorityHorizon);
-    const baseImportance =
+    const importance =
       override?.importance !== undefined ? clampImportance(override.importance) : node.importance;
     const startDateStr =
       override?.startDate !== undefined
@@ -1863,9 +1834,6 @@ export class AppViewState {
         : node.isPeriodicSelf
           ? node.nextDue
           : node.frozenUntil;
-    const skipCount = this.getPrioritySkipCount(node.id);
-    const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
-    const effectiveImportance = Math.round((baseImportance - skipPenalty) * 10) / 10;
     const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
     const periodicHost = node.isPeriodicSelf ? null : this.getPeriodicHostForNode(node);
     const hasPeriodicOrigin = Boolean(
@@ -1883,10 +1851,7 @@ export class AppViewState {
       fallbackDays: spanDays,
     });
     return computePriorityScore(this.priorityFormula, {
-      effectiveImportance,
-      baseImportance,
-      skipCount,
-      skipPenalty,
+      importance,
       daysToStart,
       periodDays: refPeriod.days,
       periodSource: refPeriod.source,
@@ -1895,7 +1860,7 @@ export class AppViewState {
 
   /**
    * Unfiltered active Priority Queue entries ranked by:
-   * computed priority score (selected formula of start date, horizon/period, and effective importance)
+   * computed priority score (selected formula of start date, horizon/period, and importance)
    * -> status tier -> earliest start date -> unblocks count (desc) -> tree order.
    */
   get priorityQueueAllItems(): PriorityQueueEntry[] {
@@ -1939,10 +1904,6 @@ export class AppViewState {
             return Boolean(dep && !this.isEffectivelyDone(depId));
           });
           if (openBlockers.length === 0) {
-            const skipCount = this.getPrioritySkipCount(node.id);
-            const skipPenalty = skipCount * PRIORITY_SKIP_PENALTY;
-            const effectiveImportance =
-              Math.round((node.importance - skipPenalty) * 10) / 10;
             const priority = this.computeNodePriority(node, today);
             const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
             entries.push({
@@ -1958,8 +1919,6 @@ export class AppViewState {
               dueUpcoming,
               dependantCount: (dependants.get(node.id) || []).length,
               agents: this.getAgentsForNode(node.id),
-              skipCount,
-              effectiveImportance,
               startDate: startDateStr || "",
               priority,
               treeOrder: order++,
