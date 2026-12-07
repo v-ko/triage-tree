@@ -8,4 +8,8 @@
 @import "./styles/archive.css";
 @import "./styles/project-bg.css";
 @import "./styles/kanban.css";
-@import "./styles/panels.css";
+@import "./styles/buffer.css";
+@import "./styles/detail-pane.css";
+@import "./styles/doc-pane.css";
+@import "./styles/chat-window.css";
+@import "./styles/modals.css";
