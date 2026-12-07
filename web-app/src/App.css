@@ -1,5 +1,8 @@
 @import "./styles/tokens.css";
 @import "./styles/base.css";
+@import "./styles/tree-rows.css";
+@import "./styles/agent-pills.css";
+@import "./styles/menus.css";
 @import "./styles/tree.css";
 @import "./styles/kanban.css";
 @import "./styles/panels.css";
