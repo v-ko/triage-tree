@@ -1627,19 +1627,43 @@ async function run() {
       "Priority card status menu restored taskB to Ready"
     );
 
-    // Verify clicking a Priority card scrolls the target row into view (validates .row[data-id] selector!)
-    const priorityScrollWorked = await page.evaluate(`(async () => {
-      const row = document.querySelector('#treePane .row[data-id="${taskA}"]');
-      let called = false;
-      const orig = row.scrollIntoView.bind(row);
-      row.scrollIntoView = (...args) => { called = true; return orig(...args); };
-      const card = [...document.querySelectorAll('.priority-card')].find((c) => c.textContent.includes('Build smoke runner'));
-      card.click();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      row.scrollIntoView = orig;
-      return called;
+    // Select a card whose tree row has yet to mount because its parent is collapsed.
+    const priorityRow = `#treePane .row[data-id="${taskB}"]`;
+    const priorityCard = `.priority-card[data-id="${taskB}"] .priority-card-title`;
+    const priorityRowIsVisible = () => page.evaluate(`(() => {
+      const pane = document.querySelector('#treePane');
+      const row = document.querySelector('${priorityRow}.selected');
+      if (!row) return false;
+      const rect = row.getBoundingClientRect();
+      const addTop = pane.querySelector('.tree-add-row').getBoundingClientRect().top;
+      return rect.top >= pane.getBoundingClientRect().top - 1 && rect.bottom <= addTop + 1;
     })()`);
-    assert.equal(priorityScrollWorked, true, "Clicking Priority card must scroll its TreeRow into view");
+    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
+    await waitFor(() => page.evaluate(`!document.querySelector('${priorityRow}')`), "priority target collapsed");
+    await page.click(priorityCard);
+    await waitFor(priorityRowIsVisible, "priority card expanded its parent and revealed the selected row");
+
+    // In a short tree viewport, put the still-selected row behind the sticky add row.
+    assert.equal(await page.evaluate(`(() => {
+      const pane = document.querySelector('#treePane');
+      const row = document.querySelector('${priorityRow}');
+      const add = pane.querySelector('.tree-add-row');
+      pane.style.maxHeight = (row.offsetHeight + add.offsetHeight) + 'px';
+      pane.scrollTop += row.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+      const rect = row.getBoundingClientRect();
+      return rect.bottom <= pane.getBoundingClientRect().bottom + 1 &&
+        rect.bottom > add.getBoundingClientRect().top;
+    })()`), true, "selected tree row lies inside the scrollport but behind the add row");
+    await page.click(priorityCard);
+    await waitFor(priorityRowIsVisible, "reselecting the same card revealed the row above the sticky add row");
+    await page.evaluate(`document.querySelector('#treePane').style.removeProperty('max-height')`);
+
+    // Opening details changes the tree viewport. The selected row should stay visible.
+    await page.dblclick(priorityCard);
+    await waitFor(async () =>
+      await page.evaluate(`document.getElementById('detailTitle')?.value === 'Refine priority queue'`) &&
+      await priorityRowIsVisible(), "priority card opened details with its tree row visible");
+    await page.click('.detail-pane button[title="Close panel (Esc)"]');
 
     // Kanban board starts open by default; verify toggle collapse -> reopen works cleanly
     assert.equal(

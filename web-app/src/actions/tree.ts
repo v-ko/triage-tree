@@ -2223,6 +2223,12 @@ class TreeActions {
   }
 
   @action
+  selectPriorityEntry(state: AppViewState, id: string, openDetail?: boolean): void {
+    this.revealAndSelect(state, id, { openDetail });
+    state.treeScrollRequest = { itemId: id };
+  }
+
+  @action
   setPriorityHorizon(state: AppViewState, horizon: PriorityHorizon): void {
     state.priorityHorizon = horizon;
   }

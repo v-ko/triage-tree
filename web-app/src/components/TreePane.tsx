@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { DropPosition, treeActions } from "../actions/tree";
@@ -44,6 +44,7 @@ interface TreeSlotInfo {
 export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
+  const addRowRef = useRef<HTMLDivElement>(null);
   const archiveRef = useRef<HTMLElement>(null);
   const prevShowArchiveRef = useRef<boolean>(state.showArchive);
   const rangeSelectingRef = useRef(false);
@@ -58,6 +59,28 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [wtPopover, setWtPopover] = useState<WorktreePopoverState | null>(null);
+  const scrollRequest = state.treeScrollRequest;
+
+  useLayoutEffect(() => {
+    const pane = paneRef.current;
+    if (!pane || !scrollRequest) return;
+    const row = pane.querySelector<HTMLElement>(
+      `.row[data-id="${CSS.escape(scrollRequest.itemId)}"]`
+    );
+    if (!row) return;
+
+    // Measure after ancestor expansion and any DetailPane resize have committed.
+    const viewportTop = pane.getBoundingClientRect().top + pane.clientTop;
+    const viewportHeight = pane.clientHeight - (addRowRef.current?.offsetHeight ?? 0);
+    if (viewportHeight <= 0) return;
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= viewportTop && rect.bottom <= viewportTop + viewportHeight) return;
+
+    // Center clipped rows in the space above the sticky add row. For an
+    // oversized row, align its top so the start of the row is visible.
+    const offset = Math.max(0, (viewportHeight - rect.height) / 2);
+    pane.scrollTo({ top: pane.scrollTop + rect.top - viewportTop - offset, behavior: "instant" });
+  }, [scrollRequest]);
 
   useEffect(() => {
     const onUp = () => {
@@ -493,7 +516,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         {rootSlots.map((slot) => renderSlot(slot, `root-slot-${slot.suggestionId}`))}
 
         {/* Quiet inline add row */}
-        <div className="tree-add-row">
+        <div ref={addRowRef} className="tree-add-row">
           <div className="tree-add-gutter">+</div>
           <input
             className="tree-add-input"
