@@ -568,11 +568,23 @@ export const TomatoesCell: React.FC<{
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key === "ArrowRight" || e.key === "+" || e.key === "=") {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (
+          e.key === "ArrowRight" ||
+          e.key === "+" ||
+          e.key === "=" ||
+          e.code === "Equal" ||
+          e.code === "NumpadAdd"
+        ) {
           e.preventDefault();
           e.stopPropagation();
           treeActions.stepTomatoes(state, itemId, 1);
-        } else if (e.key === "ArrowLeft" || e.key === "-") {
+        } else if (
+          e.key === "ArrowLeft" ||
+          e.key === "-" ||
+          e.code === "Minus" ||
+          e.code === "NumpadSubtract"
+        ) {
           e.preventDefault();
           e.stopPropagation();
           treeActions.stepTomatoes(state, itemId, -1);

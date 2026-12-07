@@ -7,6 +7,7 @@ import { noteActions } from "../actions/notes";
 import { t3ChatWsUrl } from "../config";
 import { triage } from "../facade";
 import { parseT3ThreadUri, t3ThreadWebUrl } from "../model/Note";
+import { isSaveShortcut } from "../model/shortcuts";
 import type { T3PendingRequest, T3ThreadLiveState } from "../services/T3Service";
 import { CheckCircleIcon, ExternalLinkIcon, SnowflakeIcon } from "./Icons";
 
@@ -61,10 +62,15 @@ export const ChatWindowApp: React.FC<{ state: AppViewState }> = observer(({ stat
     const onPopState = () => {
       noteActions.setActiveChatThread(state, parseChatThreadIdFromLocation());
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isSaveShortcut(e)) e.preventDefault();
+    };
     window.addEventListener("popstate", onPopState);
+    document.addEventListener("keydown", onKeyDown);
     return () => {
       delete window.__triageSetChatThread;
       window.removeEventListener("popstate", onPopState);
+      document.removeEventListener("keydown", onKeyDown);
     };
   }, [state]);
 

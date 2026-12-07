@@ -6,6 +6,7 @@ import { noteActions } from "../actions/notes";
 import { triage } from "../facade";
 import { extractDroppedResourceUris } from "../model/Note";
 import { buildRowBgImageStyle } from "../model/folderBackground";
+import { isSaveShortcut } from "../model/shortcuts";
 import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
@@ -51,7 +52,7 @@ const InlineTitleInput: React.FC<InlineTitleInputProps> = ({
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") {
+        if (e.key === "Enter" || isSaveShortcut(e)) {
           e.preventDefault();
           e.stopPropagation();
           commit(false);

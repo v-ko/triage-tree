@@ -3,6 +3,7 @@ import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
 import { treeActions } from "../actions/tree";
+import { isSaveShortcut } from "../model/shortcuts";
 import { DragPayload } from "./TreePane";
 
 type KanbanDrag =
@@ -167,8 +168,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => setEditingColTitle(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") {
+                      if (e.key === "Enter" || isSaveShortcut(e)) {
                         e.preventDefault();
+                        e.stopPropagation();
                         commitColRename(col.id);
                       } else if (e.key === "Escape") {
                         e.preventDefault();
@@ -287,8 +289,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => setEditingCardTitle(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                            if (e.key === "Enter" || isSaveShortcut(e)) {
                               e.preventDefault();
+                              e.stopPropagation();
                               commitCardRename(card.id);
                             } else if (e.key === "Escape") {
                               e.preventDefault();
@@ -383,8 +386,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                 placeholder="Column name…"
                 onChange={(e) => setNewColTitle(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" || isSaveShortcut(e)) {
                     e.preventDefault();
+                    e.stopPropagation();
                     commitNewCol();
                   } else if (e.key === "Escape") {
                     e.preventDefault();

@@ -12,7 +12,12 @@ import {
   pasteTextAsChildItems,
 } from "./actions/clipboard";
 import { isCopyShortcut } from "./model/itemRef";
-import { isNewItemShortcut } from "./model/shortcuts";
+import {
+  isNewItemShortcut,
+  isSaveShortcut,
+  matchesLetterKey,
+  parseDigitShortcut,
+} from "./model/shortcuts";
 import { isRedoShortcut, isUndoShortcut } from "./model/undoHistory";
 import { triage } from "./facade";
 import { TreeHeader } from "./components/TreeHeader";
@@ -58,6 +63,12 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Never let browser native Save Page (Ctrl+S / Cmd+S) trigger anywhere on the page
+      if (isSaveShortcut(e)) {
+        e.preventDefault();
+        return;
+      }
+
       const activeEl = document.activeElement as HTMLElement | null;
       const tag = activeEl?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable) {
@@ -90,7 +101,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
       // Never intercept browser/OS modifier shortcuts (Ctrl+F, Ctrl+P, Ctrl+R, Alt+Arrow, etc.)
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      if (e.key === "r") {
+      if (matchesLetterKey(e, "r")) {
         e.preventDefault();
         treeActions.setReviewMode(state, !state.reviewMode);
         return;
@@ -124,11 +135,11 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           e.preventDefault();
           treeActions.stepReview(state, e.shiftKey ? -1 : 1);
           return;
-        } else if (e.key === "ArrowDown" || e.key === "j") {
+        } else if (e.key === "ArrowDown" || matchesLetterKey(e, "j")) {
           e.preventDefault();
           treeActions.stepReview(state, 1);
           return;
-        } else if (e.key === "ArrowUp" || e.key === "k") {
+        } else if (e.key === "ArrowUp" || matchesLetterKey(e, "k")) {
           e.preventDefault();
           treeActions.stepReview(state, -1);
           return;
@@ -138,8 +149,9 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
       const rows = state.visibleTreeRows;
       const idx = rows.findIndex((r) => r.item.id === state.selectedId);
       const current = idx >= 0 ? rows[idx] : null;
+      const digit = parseDigitShortcut(e);
 
-      if (e.key === "ArrowDown" || e.key === "j") {
+      if (e.key === "ArrowDown" || matchesLetterKey(e, "j")) {
         e.preventDefault();
         const next = rows[Math.min(idx + 1, rows.length - 1)];
         if (next) {
@@ -149,7 +161,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
             treeActions.selectSingle(state, next.item.id, Boolean(state.detailId));
           }
         }
-      } else if (e.key === "ArrowUp" || e.key === "k") {
+      } else if (e.key === "ArrowUp" || matchesLetterKey(e, "k")) {
         e.preventDefault();
         const prev = rows[Math.max(idx - 1, 0)];
         if (prev) {
@@ -181,7 +193,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           Boolean(current),
           true
         );
-      } else if (e.key === "e" && current) {
+      } else if (matchesLetterKey(e, "e") && current) {
         e.preventDefault();
         treeActions.openDetail(state, current.item.id);
         setTimeout(() => {
@@ -189,19 +201,19 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           el?.focus();
           el?.select();
         }, 0);
-      } else if (e.key === "a" && current) {
+      } else if (matchesLetterKey(e, "a") && current) {
         e.preventDefault();
         treeActions.togglePeriodicSelected(state);
-      } else if (e.key === "f" && current) {
+      } else if (matchesLetterKey(e, "f") && current) {
         e.preventDefault();
         treeActions.toggleFreezeSelected(state);
-      } else if (e.key === "h" && current) {
+      } else if (matchesLetterKey(e, "h") && current) {
         e.preventDefault();
         treeActions.toggleHotSelected(state);
-      } else if (e.key === "p" && current) {
+      } else if (matchesLetterKey(e, "p") && current) {
         e.preventDefault();
         treeActions.togglePrivateSelected(state);
-      } else if (e.key === "b" && current) {
+      } else if (matchesLetterKey(e, "b") && current) {
         e.preventDefault();
         const targetId = state.reviewMode && state.reviewId ? state.reviewId : current.item.id;
         if (state.linkingDep?.itemId === targetId) {
@@ -209,9 +221,9 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         } else {
           treeActions.startLinkingDep(state, targetId, "depends-on");
         }
-      } else if (/^[0-9]$/.test(e.key) && current) {
+      } else if (digit !== null && current) {
         e.preventDefault();
-        treeActions.setImportanceSelected(state, Number(e.key));
+        treeActions.setImportanceSelected(state, digit);
       } else if (
         (e.key === "Delete" || e.key === "Backspace") &&
         (state.selectedIds.size > 0 || (state.reviewMode && Boolean(state.reviewId)))

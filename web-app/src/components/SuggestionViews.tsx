@@ -1,6 +1,7 @@
 import React from "react";
 import { AppViewState, ResolvedSuggestion } from "../AppViewState";
 import { tandemActions } from "../actions/tandem";
+import { isSaveShortcut } from "../model/shortcuts";
 import { TREE_ROOT_ID } from "../model/TaskItem";
 
 export interface SuggestionEditDraft {
@@ -57,7 +58,17 @@ export const SuggestionEntityEditor: React.FC<SuggestionEntityEditorProps> = ({
   onCommit,
   rows = 3,
 }) => (
-  <div className="sugg-inline-editor" onClick={(e) => e.stopPropagation()}>
+  <div
+    className="sugg-inline-editor"
+    onClick={(e) => e.stopPropagation()}
+    onKeyDown={(e) => {
+      if (isSaveShortcut(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCommit();
+      }
+    }}
+  >
     <input
       type="text"
       className="sugg-edit-input"

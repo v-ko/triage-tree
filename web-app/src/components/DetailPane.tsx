@@ -17,6 +17,7 @@ import {
 } from "../model/Folder";
 import { buildRowBgImageStyle } from "../model/folderBackground";
 import { extractDroppedResourceUris, parseFileUri, splitNoteTitleAndBody } from "../model/Note";
+import { isSaveShortcut } from "../model/shortcuts";
 import {
   measureTreeRowAspect,
   prepareBannerImageForUpload,
@@ -313,8 +314,24 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   useEffect(() => {
     if (!item) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (bgModalOpenRef.current) return;
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+      if (
+        bgModalOpenRef.current ||
+        document.querySelector(".settings-modal-backdrop, .archive-modal-backdrop, .modal-backdrop")
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const insidePane = Boolean(paneRef.current && target && paneRef.current.contains(target));
+      const tag = target?.tagName;
+      const inExternalInput =
+        !insidePane &&
+        (tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          Boolean(target?.isContentEditable));
+
+      if (isSaveShortcut(e)) {
+        if (inExternalInput) return;
         e.preventDefault();
         e.stopPropagation();
         saveRef.current();
@@ -322,11 +339,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       }
       if (e.key === "Escape") {
         if (state.linkingDep) return;
-        const target = e.target as HTMLElement | null;
-        const insidePane = Boolean(paneRef.current && target && paneRef.current.contains(target));
-        const tag = target?.tagName;
-        const inExternalInput =
-          !insidePane && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT");
         if (inExternalInput) return;
         const inPaneInput =
           insidePane &&

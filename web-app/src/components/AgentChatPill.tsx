@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { T3TargetState } from "../actions/notes";
+import { isSaveShortcut } from "../model/shortcuts";
 import type { T3DisplayState } from "../services/T3Service";
 import {
   CheckMarkIcon,
@@ -450,8 +451,9 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setRenameDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" || isSaveShortcut(e)) {
                       e.preventDefault();
+                      e.stopPropagation();
                       void runRename({ title: renameDraft });
                     } else if (e.key === "Escape") {
                       e.preventDefault();

@@ -606,16 +606,45 @@ async function run() {
       "Escape cancelled blank child creation"
     );
 
-    // Inline rename on already-selected item, then undo & redo
+    // Non-Latin E opens DetailPane & focuses Title, non-Latin Ctrl+S saves & closes, and Ctrl+S is suppressed globally on the page
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
+    await page.press("у", { code: "KeyE" });
+    await waitFor(
+      () => page.evaluate(`document.activeElement?.id === 'detailTitle'`),
+      "DetailPane opened and title focused via Cyrillic KeyE"
+    );
+    await page.click("#detailNotes");
+    await page.type("Saved with Cyrillic Ctrl+S");
+    await page.press("с", { ctrl: true, code: "KeyS" });
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.detail-pane')`),
+      "DetailPane saved & closed via Cyrillic Ctrl+S"
+    );
+    await waitFor(async () => {
+      const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+      const node = snap.nodes[0]?.children?.find((n) => n.id === taskA);
+      return Boolean(node?.text?.includes("Saved with Cyrillic Ctrl+S"));
+    }, "Cyrillic Ctrl+S edit persisted to server");
+
+    const ctrlSPreventedOnPage = await page.evaluate(`(() => {
+      const evLatin = new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true });
+      const evCyr = new KeyboardEvent('keydown', { key: 'с', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(evLatin);
+      document.body.dispatchEvent(evCyr);
+      return evLatin.defaultPrevented && evCyr.defaultPrevented;
+    })()`);
+    assert.equal(ctrlSPreventedOnPage, true, "Ctrl+S must be prevented globally on the page across layouts");
+
+    // Inline rename on already-selected item (saved via Ctrl+S), then undo & redo
     await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
     await page.click(`#treePane .row[data-id="${taskB}"] .row-title`);
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane input.inline-input'))`), "rename inline input");
     await page.press("a", { ctrl: true });
     await page.type("Refine priority queue");
-    await page.press("Enter");
+    await page.press("с", { ctrl: true, code: "KeyS" });
     await waitFor(
       () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"] .row-title')?.textContent === 'Refine priority queue'`),
-      "renamed taskB"
+      "renamed taskB via Cyrillic Ctrl+S"
     );
     await page.press("z", { ctrl: true });
     await waitFor(
