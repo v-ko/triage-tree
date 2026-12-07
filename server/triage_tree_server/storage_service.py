@@ -799,8 +799,8 @@ class StorageService:
         self, text: str, *, metadata: dict[str, Any], prepend: bool
     ) -> TaskItem | None:
         project_name, colon, body = text.strip().partition(":")
-        title, semicolon, description = body.partition(";")
-        if not (colon and semicolon and project_name.strip() and title.strip() and description.strip()):
+        title, _, description = body.partition(";")
+        if not (colon and project_name.strip() and title.strip()):
             return None
 
         name = project_name.strip().casefold()

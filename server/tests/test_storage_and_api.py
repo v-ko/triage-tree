@@ -43,11 +43,14 @@ def test_buffer_capture_routes_only_to_a_unique_project(tmp_path: Path) -> None:
         assert item["title"] == "Fix sync"
         assert item["description"] == "Keep the title intact; preserve this too."
         assert item["status"] == ""
+        title_only = client.post("/api/buffer", json={"text": "SivKit: test"}).json()
+        assert title_only["type_name"] == "TaskItem" and title_only["parent_id"] == project["id"]
+        assert title_only["title"] == "test" and title_only["description"] == ""
         assert [node["id"] for node in client.get("/api/tree").json()["buffer"]] == [buffer_project["id"]]
 
         # Unknown, ambiguous, and malformed captures keep their original text.
         client.post("/api/folders", json={"title": "SIVKIT", "is_project": True}).raise_for_status()
-        for text in ("Unknown: Fix sync; Details", capture, "SivKit: fix sync"):
+        for text in ("Unknown: Fix sync; Details", capture, "SivKit: ; Missing title"):
             note = client.post("/api/buffer", json={"text": text}).json()
             assert note["type_name"] == "Note" and note["parent_id"] == BUFFER_ROOT_ID
             assert note["content"]["text"] == text
