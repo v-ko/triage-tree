@@ -30,7 +30,32 @@ import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { PeriodicControl } from "./PeriodicControl";
 import { ProjectBackgroundModal } from "./ProjectBackgroundModal";
 
-function draftFromItem(item: TreeNodeViewState): DetailDraft {
+function getWorkspaceRepoCandidates(
+  state: AppViewState,
+  workspaceId: string | null
+): { name: string; path: string }[] {
+  if (!workspaceId) return [];
+  const proj = state.t3Catalog.projects.find((p) => p.id === workspaceId);
+  if (!proj) return [];
+  const out: { name: string; path: string }[] = [];
+  const seen = new Set<string>();
+  const isScratchProject =
+    proj.title.trim().toLowerCase() === "no project" ||
+    proj.workspace_root.includes("/scratch");
+  if (proj.workspace_root && !isScratchProject && !seen.has(proj.workspace_root)) {
+    seen.add(proj.workspace_root);
+    out.push({ name: proj.title, path: proj.workspace_root });
+  }
+  for (const tf of proj.tracked_folders ?? []) {
+    if (tf.path && !seen.has(tf.path)) {
+      seen.add(tf.path);
+      out.push({ name: tf.name, path: tf.path });
+    }
+  }
+  return out;
+}
+
+function draftFromItem(item: TreeNodeViewState, state: AppViewState): DetailDraft {
   const isFolder = item.nodeKind === "folder";
   const isPeriodic = isFolder && item.isPeriodicSelf;
   const isProject = isFolder && item.isProject && !isPeriodic;
@@ -52,6 +77,7 @@ function draftFromItem(item: TreeNodeViewState): DetailDraft {
     periodDays: item.periodDays,
     periodAnchor: item.periodAnchor,
     t3ProjectId: item.t3ProjectId,
+    repoPath: isProject ? (state.getProjectWorkspace(item.id)?.repoPath ?? "") : "",
     background: item.background ? { ...item.background } : null,
     isPrivate: item.isPrivateSelf,
     metadata: { ...item.metadata },
@@ -84,6 +110,7 @@ function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
     a.periodDays === b.periodDays &&
     a.periodAnchor === b.periodAnchor &&
     a.t3ProjectId === b.t3ProjectId &&
+    a.repoPath === b.repoPath &&
     areFolderBackgroundsEqual(a.background, b.background) &&
     a.isPrivate === b.isPrivate &&
     isMetaEqual(a.metadata, b.metadata)
@@ -100,7 +127,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const [linksDropActive, setLinksDropActive] = useState(false);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [blockerQuery, setBlockerQuery] = useState("");
-  const [repoInput, setRepoInput] = useState("");
   const [wtBusy, setWtBusy] = useState(false);
   const [showNewWt, setShowNewWt] = useState(false);
   const [newWtBranch, setNewWtBranch] = useState("");
@@ -155,7 +181,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   }, [state]);
 
   const item = state.detailItem;
-  const baseline = item ? draftFromItem(item) : null;
+  const baseline = item ? draftFromItem(item, state) : null;
 
   // Resolve current draft synchronously so switching items or external updates while clean never flicker
   let activeDraft: DetailDraft | null = null;
@@ -185,7 +211,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
       setAttachTitle("");
       setLinksDropActive(false);
       setLinkCtxMenu(null);
-      setRepoInput("");
       setWtBusy(false);
       setShowNewWt(false);
       setNewWtBranch("");
@@ -473,55 +498,19 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     ? state.getProjectWorkspace(enclosingProjectId)
     : null;
   const explicitIssueWt = isStoredIssue ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
-  const projectWs = isStoredFolder && item.isProject ? state.getProjectWorkspace(item.id) : null;
-  const trackedRepoCandidates = (() => {
-    const out: { name: string; path: string }[] = [];
-    const seen = new Set<string>();
-    const preferredT3Id = activeDraft.t3ProjectId;
-    const ordered = [...state.t3Catalog.projects].sort((a, b) =>
-      a.id === preferredT3Id ? -1 : b.id === preferredT3Id ? 1 : 0
-    );
-    for (const p of ordered) {
-      if (p.workspace_root && !seen.has(p.workspace_root)) {
-        seen.add(p.workspace_root);
-        out.push({ name: p.title, path: p.workspace_root });
-      }
-      for (const tf of p.tracked_folders ?? []) {
-        if (tf.path && !seen.has(tf.path)) {
-          seen.add(tf.path);
-          out.push({ name: tf.name, path: tf.path });
-        }
-      }
-    }
-    return out;
-  })();
-
-  const handleBindProjectRepo = async (nextRepoPath: string | null) => {
-    if (!isStoredFolder || wtBusy) return;
-    setWtBusy(true);
-    setWtError(null);
-    try {
-      await triage.worktrees.setProjectWorkspace(item.id, nextRepoPath);
-      setRepoInput("");
-    } catch (err) {
-      setWtError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setWtBusy(false);
-    }
-  };
-
-  const handleRefreshProjectWorktrees = async () => {
-    if (!isStoredFolder || wtBusy) return;
-    setWtBusy(true);
-    setWtError(null);
-    try {
-      await triage.worktrees.refreshProjectWorktrees(item.id);
-    } catch (err) {
-      setWtError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setWtBusy(false);
-    }
-  };
+  const effectiveDefaultT3Id = state.getEffectiveDefaultT3ProjectId();
+  const effectiveDefaultT3Proj = effectiveDefaultT3Id
+    ? (state.t3Catalog.projects.find((p) => p.id === effectiveDefaultT3Id) ?? null)
+    : null;
+  const effectiveT3Id = activeDraft.t3ProjectId || effectiveDefaultT3Id;
+  const repoCandidates = getWorkspaceRepoCandidates(state, effectiveT3Id);
+  const savedT3Missing = Boolean(
+    activeDraft.t3ProjectId &&
+      !state.t3Catalog.projects.some((p) => p.id === activeDraft.t3ProjectId)
+  );
+  const savedRepoMissing = Boolean(
+    activeDraft.repoPath && !repoCandidates.some((c) => c.path === activeDraft.repoPath)
+  );
 
   const handleBindIssueWorktree = async (slotId: string) => {
     if (!isStoredIssue || wtBusy) return;
@@ -1437,100 +1426,72 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               </button>
             ))}
           </div>
-          {draftIsProject && state.t3Catalog.projects.length > 0 && (
-            <div className="detail-t3-project-row">
-              <span className="detail-t3-project-label">T3 Workspace</span>
-              <select
-                className="gcal-repeat-select"
-                value={activeDraft.t3ProjectId}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  updateDraft((cur) => ({ ...cur, t3ProjectId: val }));
-                }}
-              >
-                <option value="">Default (inherit)</option>
-                {state.t3Catalog.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {isStoredFolder && item.isProject && draftIsProject && (
-            <div className="detail-wt-repo-block">
+          {draftIsProject && (
+            <>
               <div className="detail-t3-project-row">
-                <span className="detail-t3-project-label">Local Git Repo</span>
+                <span className="detail-t3-project-label">T3 Workspace</span>
                 <select
                   className="gcal-repeat-select"
-                  value={
-                    projectWs?.repoPath &&
-                    trackedRepoCandidates.some((c) => c.path === projectWs.repoPath)
-                      ? projectWs.repoPath
-                      : ""
-                  }
-                  disabled={wtBusy}
+                  data-detail-field="t3-workspace"
+                  value={activeDraft.t3ProjectId}
                   onChange={(e) => {
                     const val = e.target.value;
-                    void handleBindProjectRepo(val || null);
+                    const nextEffWsId = val || effectiveDefaultT3Id;
+                    const nextCandidates = getWorkspaceRepoCandidates(state, nextEffWsId);
+                    const catalogHasWs = Boolean(
+                      nextEffWsId && state.t3Catalog.projects.some((p) => p.id === nextEffWsId)
+                    );
+                    updateDraft((cur) => ({
+                      ...cur,
+                      t3ProjectId: val,
+                      ...(catalogHasWs &&
+                      cur.repoPath &&
+                      !nextCandidates.some((c) => c.path === cur.repoPath)
+                        ? { repoPath: "" }
+                        : {}),
+                    }));
                   }}
                 >
                   <option value="">
-                    {projectWs?.repoPath
-                      ? `Custom: ${projectWs.repoPath}`
-                      : "None (virtual main slot)"}
+                    {effectiveDefaultT3Proj
+                      ? `Default (${effectiveDefaultT3Proj.title})`
+                      : "Default (T3 default)"}
                   </option>
-                  {trackedRepoCandidates.map((c) => (
+                  {savedT3Missing && (
+                    <option value={activeDraft.t3ProjectId}>
+                      Saved ({activeDraft.t3ProjectId})
+                    </option>
+                  )}
+                  {state.t3Catalog.projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="detail-t3-project-row">
+                <span className="detail-t3-project-label">Git Repo</span>
+                <select
+                  className="gcal-repeat-select"
+                  data-detail-field="git-repo"
+                  value={activeDraft.repoPath}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateDraft((cur) => ({ ...cur, repoPath: val }));
+                  }}
+                >
+                  <option value="">None</option>
+                  {savedRepoMissing && (
+                    <option value={activeDraft.repoPath}>{activeDraft.repoPath}</option>
+                  )}
+                  {repoCandidates.map((c) => (
                     <option key={c.path} value={c.path}>
                       {c.name} — {c.path}
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="detail-chip"
-                  disabled={wtBusy}
-                  title="Refresh worktrees from git & T3"
-                  onClick={() => void handleRefreshProjectWorktrees()}
-                >
-                  ↻
-                </button>
               </div>
-              <div className="detail-meta-add" style={{ marginTop: 6 }}>
-                <input
-                  type="text"
-                  value={repoInput}
-                  placeholder={projectWs?.repoPath || "/abs/path/to/git/repo"}
-                  disabled={wtBusy}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && repoInput.trim()) {
-                      e.preventDefault();
-                      void handleBindProjectRepo(repoInput.trim());
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="detail-chip"
-                  disabled={wtBusy || !repoInput.trim()}
-                  onClick={() => void handleBindProjectRepo(repoInput.trim())}
-                >
-                  Bind
-                </button>
-                {projectWs?.repoPath && (
-                  <button
-                    type="button"
-                    className="detail-chip"
-                    disabled={wtBusy}
-                    onClick={() => void handleBindProjectRepo(null)}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              {wtError && <div className="item-ctx-error">{wtError}</div>}
-            </div>
+            </>
           )}
           {draftIsProject && (
             <div

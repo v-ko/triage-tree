@@ -1138,6 +1138,18 @@ class T3BridgeService:
         await conn.request("orchestration.dispatchCommand", cmd)
         return {"ok": True, "thread_id": thread_id, "title": clean_title}
 
+    def _configured_default_project_id(self) -> str | None:
+        if self._storage is None:
+            return None
+        getter = getattr(self._storage, "get_default_t3_project_id", None)
+        if not callable(getter):
+            return None
+        configured = getter()
+        if not configured:
+            return None
+        valid_ids = {p["id"] for p in self._ordered_projects()}
+        return configured if configured in valid_ids else None
+
     async def create_thread(
         self,
         *,
@@ -1149,7 +1161,11 @@ class T3BridgeService:
     ) -> dict[str, Any]:
         """Create a new local T3 thread, using a random Bulgarian name as title by default."""
         conn = self._require_connection()
-        resolved_project_id = (project_id or "").strip() or self._default_project_id()
+        resolved_project_id = (
+            (project_id or "").strip()
+            or self._configured_default_project_id()
+            or self._default_project_id()
+        )
         if not resolved_project_id:
             raise ValueError("No T3 project is available for creating a new agent thread")
 

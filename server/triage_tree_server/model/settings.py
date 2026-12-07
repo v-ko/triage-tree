@@ -15,3 +15,4 @@ ThemePreference = Literal["light", "dark", "auto"]
 class UserSettings(Entity):
     thread_open_target: ThreadOpenTarget = "triage-tree"
     theme_preference: ThemePreference = "auto"
+    default_t3_project_id: str | None = None

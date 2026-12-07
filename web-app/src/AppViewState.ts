@@ -1072,6 +1072,7 @@ export class AppViewState {
   threadOpenTarget: ThreadOpenTarget = "triage-tree";
   themePreference: ThemePreference = "auto";
   themeResolvedMode: ThemeMode = "light";
+  defaultT3ProjectId: string | null = null;
   foldersById: ObservableMap<string, FolderViewState> = observable.map();
   itemsById: ObservableMap<string, TaskItemViewState> = observable.map();
   notesById: ObservableMap<string, NoteViewState> = observable.map();
@@ -1155,6 +1156,7 @@ export class AppViewState {
       threadOpenTarget: observable,
       themePreference: observable,
       themeResolvedMode: observable,
+      defaultT3ProjectId: observable,
       foldersById: observable,
       itemsById: observable,
       notesById: observable,
@@ -1463,20 +1465,39 @@ export class AppViewState {
     return false;
   }
 
-  /** Nearest enclosing Folder's bound T3 workspace/project ID, if any. */
+  /** Explicit T3 workspace override on the nearest enclosing Project (no grandparent inheritance). */
   getBoundT3ProjectId(nodeId: string): string | null {
-    let cur = this.getTreeNode(nodeId);
-    const seen = new Set<string>();
-    while (cur && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      if (cur.nodeKind === "folder" && cur.isProject && cur.t3ProjectId) return cur.t3ProjectId;
-      cur = this.getTreeNode(cur.parentId);
+    const projectId = this.getEnclosingProjectId(nodeId);
+    if (!projectId) return null;
+    const folder = this.foldersById.get(projectId);
+    return folder?.t3ProjectId || null;
+  }
+
+  /** T3 Code's own automatic default workspace ID (ignoring UserSettings override). */
+  getAutoDefaultT3ProjectId(): string | null {
+    const projects = this.t3Catalog.projects;
+    if (
+      this.t3Catalog.default_project_id &&
+      projects.some((p) => p.id === this.t3Catalog.default_project_id)
+    ) {
+      return this.t3Catalog.default_project_id;
     }
-    return null;
+    return projects[0]?.id ?? null;
+  }
+
+  /** App-level default T3 workspace ID: UserSettings override -> T3 automatic default. */
+  getEffectiveDefaultT3ProjectId(): string | null {
+    const projects = this.t3Catalog.projects;
+    if (this.defaultT3ProjectId) {
+      if (projects.length === 0 || projects.some((p) => p.id === this.defaultT3ProjectId)) {
+        return this.defaultT3ProjectId;
+      }
+    }
+    return this.getAutoDefaultT3ProjectId();
   }
 
   getBoundT3WorkspaceRoot(nodeId: string): string | null {
-    const projectId = this.getBoundT3ProjectId(nodeId);
+    const projectId = this.getBoundT3ProjectId(nodeId) ?? this.getEffectiveDefaultT3ProjectId();
     if (!projectId) return null;
     const proj = this.t3Catalog.projects.find((p) => p.id === projectId);
     const root = proj?.workspace_root?.trim();

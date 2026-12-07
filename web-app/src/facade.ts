@@ -166,6 +166,7 @@ class TriageFacade {
       if (!this._appViewState) return;
       if (settings) {
         this._appViewState.threadOpenTarget = settings.threadOpenTarget;
+        this._appViewState.defaultT3ProjectId = settings.defaultT3ProjectId;
       }
       this._appViewState.themePreference = pref;
       this._appViewState.themeResolvedMode = resolved;

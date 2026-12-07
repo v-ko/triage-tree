@@ -626,8 +626,9 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             assert settings_ent["type_name"] == "UserSettings"
             assert settings_ent["thread_open_target"] == "triage-tree"
             assert settings_ent["theme_preference"] == "auto"
+            assert settings_ent["default_t3_project_id"] is None
 
-            # Apply a SivKit delta over /config/store/ws switching open target to "t3" and theme to "dark"
+            # Apply a SivKit delta over /config/store/ws updating open target, theme, and default T3 workspace
             ws.send_json(
                 {
                     "type": "delta",
@@ -636,8 +637,16 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
                     "delta": {
                         "user-settings": [
                             "user-settings",
-                            {"thread_open_target": "triage-tree", "theme_preference": "auto"},
-                            {"thread_open_target": "t3", "theme_preference": "dark"},
+                            {
+                                "thread_open_target": "triage-tree",
+                                "theme_preference": "auto",
+                                "default_t3_project_id": None,
+                            },
+                            {
+                                "thread_open_target": "t3",
+                                "theme_preference": "dark",
+                                "default_t3_project_id": "t3-proj-1",
+                            },
                         ]
                     },
                 }
@@ -649,6 +658,7 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
     persisted = json.loads(settings_path.read_text(encoding="utf-8"))
     assert persisted["thread_open_target"] == "t3"
     assert persisted["theme_preference"] == "dark"
+    assert persisted["default_t3_project_id"] == "t3-proj-1"
     assert persisted["future_flag"] == 42
 
     # Fresh app instance reloads the persisted value into /config/store/ws
@@ -659,6 +669,7 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             settings_ent2 = next(e for e in init2["entities"] if e["id"] == "user-settings")
             assert settings_ent2["thread_open_target"] == "t3"
             assert settings_ent2["theme_preference"] == "dark"
+            assert settings_ent2["default_t3_project_id"] == "t3-proj-1"
 
 
 def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:

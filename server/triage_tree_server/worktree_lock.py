@@ -24,6 +24,7 @@ from triage_tree_server.model import (
     Agent,
     Folder,
     IssueWorktreeBinding,
+    ProjectWorkspace,
     QueuedAction,
     T3Thread,
     TaskItem,
@@ -253,7 +254,8 @@ class WorktreeLockService:
         self._drain_errors: dict[str, str] = {}
         # `(slot_id, issue_id)` pairs explicitly unlocked by the user so reconciliation won't reclaim them
         self._manually_released: set[tuple[str, str]] = set()
-        self._pending_refresh_projects: set[str] = set()
+        # `project_id -> prune_missing`
+        self._pending_refresh_projects: dict[str, bool] = {}
         self._started = False
 
     def _slot_lock(self, slot_id: str) -> asyncio.Lock:
@@ -342,6 +344,13 @@ class WorktreeLockService:
         relevant = False
         for change in delta.changes():
             ent = store.find_one(id=change.entity_id)
+            if change.entity_id.startswith("ws:"):
+                pid = change.entity_id[3:]
+                proj = store.find_one(id=pid)
+                if isinstance(proj, Folder) and proj.is_project and not proj.archived_at:
+                    self._pending_refresh_projects[pid] = True
+                relevant = True
+                continue
             if change.is_delete():
                 relevant = True
                 continue
@@ -353,9 +362,12 @@ class WorktreeLockService:
                     }
             elif isinstance(
                 ent,
-                (Folder, WorktreeSlot, IssueWorktreeBinding, QueuedAction, Agent),
+                (Folder, ProjectWorkspace, WorktreeSlot, IssueWorktreeBinding, QueuedAction, Agent),
             ):
                 relevant = True
+                if isinstance(ent, Folder) and ent.is_project and not ent.archived_at:
+                    if not any(store.find(type=WorktreeSlot, parent_id=ent.id)):
+                        self._pending_refresh_projects.setdefault(ent.id, False)
                 if isinstance(ent, T3Thread) and ent.worktree_path:
                     pid = find_enclosing_project_id(store, ent.parent_id)
                     if pid:
@@ -368,7 +380,7 @@ class WorktreeLockService:
                             if isinstance(s, WorktreeSlot) and s.worktree_path
                         }
                         if norm_wt and norm_wt != norm_repo and norm_wt not in known:
-                            self._pending_refresh_projects.add(pid)
+                            self._pending_refresh_projects.setdefault(pid, False)
         if not relevant:
             return
         self.schedule_reconcile()
@@ -389,13 +401,13 @@ class WorktreeLockService:
         while (self._reconcile_pending or self._pending_refresh_projects) and self._started:
             self._reconcile_pending = False
             if self._pending_refresh_projects:
-                refresh_ids = list(self._pending_refresh_projects)
+                refresh_items = list(self._pending_refresh_projects.items())
                 self._pending_refresh_projects.clear()
-                for pid in refresh_ids:
+                for pid, prune in refresh_items:
                     if not self._started:
                         return
                     try:
-                        await self._worktrees.refresh_project(pid)
+                        await self._worktrees.refresh_project(pid, prune_missing=prune)
                     except (KeyError, ValueError):
                         pass
             await self.reconcile_and_drain()

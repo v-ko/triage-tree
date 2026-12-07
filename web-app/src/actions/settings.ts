@@ -33,6 +33,20 @@ class SettingsActions {
       store.insertOne(UserSettings.create({ theme_preference: pref }));
     }
   }
+
+  @action
+  setDefaultT3ProjectId(_state: AppViewState, projectId: string | null): void {
+    const clean = (projectId || "").trim() || null;
+    const store = triage.configStorage.store;
+    const existing = store.getUserSettings();
+    if (existing) {
+      if (existing.defaultT3ProjectId === clean) return;
+      existing.replace({ default_t3_project_id: clean });
+      store.updateOne(existing);
+    } else {
+      store.insertOne(UserSettings.create({ default_t3_project_id: clean }));
+    }
+  }
 }
 
 export const settingsActions = new SettingsActions();

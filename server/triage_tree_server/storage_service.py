@@ -24,6 +24,7 @@ from triage_tree_server.model import (
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
     UNPLACED_AGENTS_ROOT_ID,
+    USER_SETTINGS_ID,
     Agent,
     Folder,
     Note,
@@ -31,6 +32,7 @@ from triage_tree_server.model import (
     T3Thread,
     TaskItem,
     TreeNode,
+    UserSettings,
 )
 from triage_tree_server.model.periodic import (
     compute_periodic_current_due,
@@ -126,6 +128,13 @@ class StorageService:
         self.config_store.bind_to_current_thread()
         self.settings_adapter.load_into_store()
         self.config_store.add_on_changes_callback(self.settings_adapter.on_changes)
+
+    def get_default_t3_project_id(self) -> str | None:
+        settings = self.config_store.find_one(id=USER_SETTINGS_ID)
+        if isinstance(settings, UserSettings) and settings.default_t3_project_id:
+            clean = settings.default_t3_project_id.strip()
+            return clean or None
+        return None
 
     def _is_periodic_host_active_in_tree(self, folder: Folder) -> bool:
         """True iff `folder` sits under TREE_ROOT_ID with no frozen, archived, or periodic ancestor."""

@@ -592,6 +592,9 @@
   color: var(--text-muted);
   white-space: nowrap;
 }
+.detail-t3-project-row .detail-t3-project-label {
+  min-width: 82px;
+}
 .row.review-current .row-title {
   font-size: 24px;
   font-weight: 600;

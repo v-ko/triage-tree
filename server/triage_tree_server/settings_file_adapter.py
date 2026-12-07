@@ -74,6 +74,7 @@ class SettingsFileAdapter:
                 raw.setdefault("type_name", "UserSettings")
                 raw.setdefault("thread_open_target", "triage-tree")
                 raw.setdefault("theme_preference", "auto")
+                raw.setdefault("default_t3_project_id", None)
                 loaded = self._unknown_fields.load(raw)
                 if not isinstance(loaded, UserSettings):
                     raise ValueError(f"Unexpected settings entity type: {type(loaded).__name__}")

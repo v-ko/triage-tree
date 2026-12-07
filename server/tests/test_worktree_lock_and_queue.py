@@ -600,3 +600,109 @@ def test_guided_review_prompt_ssot_and_status_pending_dispatch_workflow(tmp_path
 
         client.patch(f"/api/items/{issue['id']}/status", json={"status": "done"})
         assert _agent_pending(new_tid) is False
+
+
+def test_project_workspace_sivkit_delta_triggers_worktree_refresh(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "delta-repo"
+    _init_temp_git_repo(repo_dir)
+    app = create_app(data_dir=tmp_path / "db", enable_t3_bridge=False)
+
+    with TestClient(app) as client:
+        proj = client.post(
+            "/api/folders",
+            json={"title": "Delta Project", "is_project": True},
+        ).json()
+        pid = proj["id"]
+        ws_id = f"ws:{pid}"
+        slot_id = f"wt:{pid}:primary"
+
+        # 1. Creating ProjectWorkspace via SivKit WS delta (DetailPane Save path) auto-discovers branch `main`
+        with client.websocket_connect("/store/ws") as ws:
+            init = ws.receive_json()
+            ws.send_json(
+                {
+                    "type": "delta",
+                    "seq": 1,
+                    "base_seq": init["seq"],
+                    "delta": {
+                        ws_id: [
+                            ws_id,
+                            {},
+                            {
+                                "id": ws_id,
+                                "parent_id": pid,
+                                "type_name": "ProjectWorkspace",
+                                "repo_path": str(repo_dir),
+                                "worktrees_base_dir": None,
+                                "created_at": "2026-12-07T00:00:00Z",
+                            },
+                        ]
+                    },
+                }
+            )
+            def _wait_ack(expected_seq: int) -> dict[str, Any]:
+                for _ in range(10):
+                    msg = ws.receive_json()
+                    if msg.get("type") == "ack" and msg.get("seq") == expected_seq:
+                        return msg
+                raise AssertionError(f"Did not receive ack for seq={expected_seq}")
+
+            ack = _wait_ack(1)
+
+            def _read_primary() -> WorktreeSlot | None:
+                found = client.portal.call(
+                    lambda: app.state.storage.store.find_one(id=slot_id)
+                )
+                return found if isinstance(found, WorktreeSlot) else None
+
+            deadline = time.monotonic() + 5.0
+            slot = _read_primary()
+            while time.monotonic() < deadline and not (
+                slot is not None and slot.branch == "main"
+            ):
+                time.sleep(0.05)
+                slot = _read_primary()
+            assert slot is not None
+            assert slot.branch == "main"
+            assert slot.worktree_path == str(repo_dir)
+
+            # Drain server-pushed WorktreeSlot refresh delta so we have the latest server_seq
+            latest_seq = ack["server_seq"]
+            ws_push = ws.receive_json()
+            assert ws_push["type"] == "delta"
+            latest_seq = ws_push["seq"]
+
+            # 2. Deleting ProjectWorkspace via SivKit WS delta resets primary slot back to virtual `main`
+            ws.send_json(
+                {
+                    "type": "delta",
+                    "seq": 2,
+                    "base_seq": latest_seq,
+                    "delta": {
+                        ws_id: [
+                            ws_id,
+                            {
+                                "id": ws_id,
+                                "parent_id": pid,
+                                "type_name": "ProjectWorkspace",
+                                "repo_path": str(repo_dir),
+                                "worktrees_base_dir": None,
+                                "created_at": "2026-12-07T00:00:00Z",
+                            },
+                            {},
+                        ]
+                    },
+                }
+            )
+            _wait_ack(2)
+
+        deadline = time.monotonic() + 5.0
+        slot = _read_primary()
+        while time.monotonic() < deadline and not (
+            slot is not None and slot.worktree_path is None and slot.branch is None
+        ):
+            time.sleep(0.05)
+            slot = _read_primary()
+        assert slot is not None
+        assert slot.worktree_path is None
+        assert slot.branch is None

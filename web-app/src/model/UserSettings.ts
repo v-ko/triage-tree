@@ -9,11 +9,18 @@ export function normalizeThemePreference(raw: unknown): ThemePreference {
   return "auto";
 }
 
+export function normalizeOptionalId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim();
+  return clean || null;
+}
+
 export const USER_SETTINGS_ID = "user-settings";
 
 export interface UserSettingsData extends EntityData {
   thread_open_target: ThreadOpenTarget;
   theme_preference: ThemePreference;
+  default_t3_project_id: string | null;
 }
 
 @entityType("UserSettings")
@@ -24,6 +31,7 @@ export class UserSettings extends Entity<UserSettingsData> {
       parent_id: opts?.parent_id ?? "",
       thread_open_target: opts?.thread_open_target ?? "triage-tree",
       theme_preference: normalizeThemePreference(opts?.theme_preference),
+      default_t3_project_id: normalizeOptionalId(opts?.default_t3_project_id),
     });
   }
 
@@ -33,5 +41,9 @@ export class UserSettings extends Entity<UserSettingsData> {
 
   get themePreference(): ThemePreference {
     return normalizeThemePreference(this._data.theme_preference);
+  }
+
+  get defaultT3ProjectId(): string | null {
+    return normalizeOptionalId(this._data.default_t3_project_id);
   }
 }

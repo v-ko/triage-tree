@@ -72,7 +72,8 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
 
       const boundProjId = state.getBoundT3ProjectId(menu.itemId);
       const validBound = boundProjId && projects.some((p) => p.id === boundProjId) ? boundProjId : "";
-      const defProjId = validBound || catalog.default_project_id || projects[0]?.id || "";
+      const effDefaultId = state.getEffectiveDefaultT3ProjectId() ?? "";
+      const defProjId = validBound || effDefaultId || projects[0]?.id || "";
       const defProj = projects.find((p) => p.id === defProjId) ?? null;
       const defSel = defProj?.default_model_selection ?? catalog.default_model_selection;
       const initProv = resolveProvider(providers, defSel?.instanceId ?? "");
@@ -142,6 +143,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
     if (!menu || !pos) return null;
 
     const boundProjId = state.getBoundT3ProjectId(menu.itemId);
+    const effDefaultId = state.getEffectiveDefaultT3ProjectId();
     const issueWorktreeSlot = !menu.isFolder
       ? state.getEffectiveWorktreeSlotForIssue(menu.itemId)
       : null;
@@ -149,7 +151,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
       issueWorktreeSlot && !issueWorktreeSlot.isPrimary ? issueWorktreeSlot : null;
     const defaultProject =
       (boundProjId ? projects.find((p) => p.id === boundProjId) : undefined) ??
-      projects.find((p) => p.id === catalog.default_project_id) ??
+      (effDefaultId ? projects.find((p) => p.id === effDefaultId) : undefined) ??
       projects[0] ??
       null;
     const defaultSel =
@@ -226,8 +228,13 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
           if (customName.trim()) {
             title = customName.trim();
           }
-        } else if (boundProjId && projects.some((p) => p.id === boundProjId)) {
-          chosenProjectId = boundProjId;
+        } else {
+          const fallbackProjId =
+            (boundProjId && projects.some((p) => p.id === boundProjId) ? boundProjId : "") ||
+            (effDefaultId && projects.some((p) => p.id === effDefaultId) ? effDefaultId : "");
+          if (fallbackProjId) {
+            chosenProjectId = fallbackProjId;
+          }
         }
 
         const res = await triage.t3.assignNewAgent(menu.itemId, {

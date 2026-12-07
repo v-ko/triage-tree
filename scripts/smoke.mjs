@@ -500,15 +500,38 @@ async function run() {
       chip.click();
     })()`);
     await waitFor(
-      () => page.evaluate(`Boolean(document.querySelector('.detail-t3-project-row select'))`),
-      "T3 Workspace selector"
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.detail-pane [data-detail-field="t3-workspace"]')) &&
+           Boolean(document.querySelector('.detail-pane [data-detail-field="git-repo"]'))`
+        ),
+      "T3 Workspace & Git Repo selectors"
+    );
+    // Verify legacy custom-path input / Bind / Clear / refresh controls are removed
+    assert.equal(
+      await page.evaluate(
+        `Boolean(document.querySelector('.detail-wt-repo-block')) ||
+         [...document.querySelectorAll('.detail-pane button')].some((b) => b.textContent.trim() === 'Bind')`
+      ),
+      false,
+      "Legacy custom-path repo block and Bind button should be removed"
     );
     await page.evaluate(`(() => {
-      const sel = document.querySelector('.detail-t3-project-row select');
+      const sel = document.querySelector('.detail-pane [data-detail-field="t3-workspace"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
       setter.call(sel, 'proj-smoke-1');
       sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const repoSel = document.querySelector('.detail-pane [data-detail-field="git-repo"]');
+      setter.call(repoSel, '/tmp/smoke-misli');
+      repoSel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
+    // Save-only check: selecting Git Repo must NOT persist ProjectWorkspace before Ctrl+S
+    const beforeSaveTree = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+    assert.equal(
+      beforeSaveTree.nodes[0]?.type_name,
+      "Note",
+      "Unsaved Project & Git Repo edits must not persist before Save"
+    );
     await page.click("#detailNotes");
     await page.type("Top-level smoke project description");
     await page.click('.detail-meta-add input[placeholder*="key"]');
@@ -518,13 +541,37 @@ async function run() {
     await page.press("s", { ctrl: true });
     await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane saved & closed via Ctrl+S");
 
-    // Verify project binding synced over SivKit WS to server
+    // Verify project binding + Git Repo synced over SivKit WS to server
     const treeSnap1 = await waitFor(async () => {
       const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
       return snap.nodes[0]?.type_name === "Folder" ? snap : null;
     }, "Smoke Project Folder synced to server");
     assert.equal(treeSnap1.nodes[0].t3_project_id, "proj-smoke-1");
     assert.equal(treeSnap1.nodes[0].metadata.repo, "triage-tree");
+    const wtSnap1 = await waitFor(async () => {
+      const data = await fetch(`${baseUrl}/api/projects/${projectId}/worktrees`).then((r) => r.json());
+      return data.worktrees?.some((s) => s.worktree_path === "/tmp/smoke-misli") ? data : null;
+    }, "ProjectWorkspace repo_path synced on Save");
+    assert.equal(wtSnap1.worktrees[0].worktree_path, "/tmp/smoke-misli");
+
+    // Reopen DetailPane, clear Git Repo back to None via Save, and verify worktree resets to virtual main
+    await page.dblclick(`#treePane .row[data-id="${projectId}"]`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.detail-pane [data-detail-field="git-repo"]')?.value === '/tmp/smoke-misli'`),
+      "DetailPane reopened with saved Git Repo"
+    );
+    await page.evaluate(`(() => {
+      const repoSel = document.querySelector('.detail-pane [data-detail-field="git-repo"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(repoSel, '');
+      repoSel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.press("s", { ctrl: true });
+    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane saved cleared Git Repo");
+    await waitFor(async () => {
+      const data = await fetch(`${baseUrl}/api/projects/${projectId}/worktrees`).then((r) => r.json());
+      return data.worktrees?.[0]?.worktree_path === null ? data : null;
+    }, "ProjectWorkspace cleared on Save");
 
     // 3. Bug fciit8e0 regression test: pulling unplaced chats while a Project bound to the same
     //    t3_project_id is BOTH present and selected MUST import them into Buffer, NOT the folder lobby!
@@ -1935,11 +1982,16 @@ async function run() {
     await page.evaluate(`(() => {
       const card = [...document.querySelectorAll('.settings-choice-card')].find((c) => c.textContent.includes('T3 Code'));
       card.click();
+      const wsSel = document.querySelector('#settings-default-t3-workspace');
+      if (!wsSel) throw new Error('Default T3 Workspace select missing');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(wsSel, 'proj-smoke-1');
+      wsSel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await waitFor(async () => {
       const raw = await fs.readFile(path.join(dataDir, "settings.json"), "utf8").catch(() => "");
-      return raw.includes('"t3"');
-    }, "settings.json persisted thread_open_target=t3");
+      return raw.includes('"t3"') && raw.includes('"proj-smoke-1"');
+    }, "settings.json persisted thread_open_target=t3 and default_t3_project_id=proj-smoke-1");
     await page.press("Escape");
     await waitFor(() => page.evaluate(`!document.querySelector('.settings-modal')`), "Settings modal closed");
 

@@ -7,6 +7,7 @@ import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
 import { T3Thread } from "../model/Agent";
 import { Folder, type FolderBackground, normalizeFolderBackground } from "../model/Folder";
+import { ProjectWorkspace, projectWorkspaceId } from "../model/Worktree";
 import {
   joinNoteTitleAndBody,
   normalizeResourceUri,
@@ -92,6 +93,7 @@ export interface DetailDraft {
   periodDays: string;
   periodAnchor: string;
   t3ProjectId: string;
+  repoPath: string;
   background: FolderBackground | null;
   isPrivate: boolean;
   metadata: Record<string, string>;
@@ -1499,6 +1501,32 @@ class TreeActions {
           }
         }
       }
+    }
+
+    const wsId = projectWorkspaceId(existing.id);
+    const existingWsRaw = store.findOne({ id: wsId });
+    const existingWs = existingWsRaw instanceof ProjectWorkspace ? existingWsRaw : null;
+    const nextRepoPath = draft.kind === "project" ? draft.repoPath.trim() || null : null;
+    if (nextRepoPath === null) {
+      if (existingWs) {
+        if (!existingWs.worktreesBaseDir) {
+          changes.push(Change.delete(existingWs));
+        } else if (existingWs.repoPath !== null) {
+          const updatedWs = existingWs.copy();
+          updatedWs.replace({ repo_path: null });
+          changes.push(existingWs.changeFrom(updatedWs));
+        }
+      }
+    } else if (existingWs) {
+      if (existingWs.repoPath !== nextRepoPath) {
+        const updatedWs = existingWs.copy();
+        updatedWs.replace({ repo_path: nextRepoPath });
+        changes.push(existingWs.changeFrom(updatedWs));
+      }
+    } else {
+      changes.push(
+        Change.create(ProjectWorkspace.create({ projectId: existing.id, repoPath: nextRepoPath }))
+      );
     }
 
     if (changes.length > 0) {

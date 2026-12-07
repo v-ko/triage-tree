@@ -54,6 +54,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = observer(
 
     if (!open) return null;
 
+    const autoDefaultId = state.getAutoDefaultT3ProjectId();
+    const autoDefaultProj = autoDefaultId
+      ? state.t3Catalog.projects.find((p) => p.id === autoDefaultId)
+      : null;
+    const savedDefaultId = state.defaultT3ProjectId ?? "";
+    const savedDefaultMissing = Boolean(
+      savedDefaultId && !state.t3Catalog.projects.some((p) => p.id === savedDefaultId)
+    );
+
     return createPortal(
       <div
         className="settings-modal-backdrop"
@@ -149,6 +158,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = observer(
                   );
                 })}
               </div>
+            </div>
+
+            <div className="settings-field">
+              <label className="settings-field-label" htmlFor="settings-default-t3-workspace">
+                Default T3 Workspace
+              </label>
+              <div className="settings-field-help">
+                Used when spawning new agents unless a Project overrides it.
+              </div>
+              <select
+                id="settings-default-t3-workspace"
+                className="settings-select"
+                value={savedDefaultId}
+                onChange={(e) =>
+                  settingsActions.setDefaultT3ProjectId(state, e.target.value || null)
+                }
+              >
+                <option value="">
+                  {autoDefaultProj ? `Auto (${autoDefaultProj.title})` : "Auto (T3 default)"}
+                </option>
+                {savedDefaultMissing && (
+                  <option value={savedDefaultId}>Saved ({savedDefaultId})</option>
+                )}
+                {state.t3Catalog.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
