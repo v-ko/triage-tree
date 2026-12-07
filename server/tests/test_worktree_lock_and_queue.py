@@ -666,13 +666,31 @@ def test_project_workspace_sivkit_delta_triggers_worktree_refresh(tmp_path: Path
             assert slot.branch == "main"
             assert slot.worktree_path == str(repo_dir)
 
+            # 1b. T3 scratch folders under a repo-bound project are ignored (never become WorktreeSlots)
+            scratch_tid = "th-scratch-ignored"
+            client.post(
+                f"/api/items/{pid}/assign",
+                json={"assignee": f"t3-thread://v2/env-test/{scratch_tid}"},
+            )
+            client.portal.call(
+                lambda: app.state.storage.store.update_one(
+                    attrs.evolve(
+                        app.state.storage.store.find_one(id=scratch_tid),
+                        worktree_path="/home/test/.t3/scratch/2026-12-01-random-chat-1234",
+                    )
+                )
+            )
+            slots_after_scratch = client.get(f"/api/projects/{pid}/worktrees").json()["worktrees"]
+            assert len(slots_after_scratch) == 1
+            assert slots_after_scratch[0]["id"] == slot_id
+
             # Drain server-pushed WorktreeSlot refresh delta so we have the latest server_seq
             latest_seq = ack["server_seq"]
             ws_push = ws.receive_json()
             assert ws_push["type"] == "delta"
             latest_seq = ws_push["seq"]
 
-            # 2. Deleting ProjectWorkspace via SivKit WS delta resets primary slot back to virtual `main`
+            # 2. Deleting ProjectWorkspace via SivKit WS delta removes all WorktreeSlots (no virtual main)
             ws.send_json(
                 {
                     "type": "delta",
@@ -698,11 +716,7 @@ def test_project_workspace_sivkit_delta_triggers_worktree_refresh(tmp_path: Path
 
         deadline = time.monotonic() + 5.0
         slot = _read_primary()
-        while time.monotonic() < deadline and not (
-            slot is not None and slot.worktree_path is None and slot.branch is None
-        ):
+        while time.monotonic() < deadline and slot is not None:
             time.sleep(0.05)
             slot = _read_primary()
-        assert slot is not None
-        assert slot.worktree_path is None
-        assert slot.branch is None
+        assert slot is None

@@ -171,7 +171,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const projectBg = isProjectFolder ? item.background : null;
     const isPeriodicFolder = item.nodeKind === "folder" && item.isPeriodicSelf;
     const inPeriodicTemplate = row.inPeriodicTemplate;
-    const projectWorktrees = isProjectFolder ? state.getWorktreeSlotsForProject(item.id) : [];
+    const projectHasRepo = isProjectFolder && Boolean(state.getProjectWorkspace(item.id)?.repoPath);
+    const projectWorktrees = projectHasRepo ? state.getWorktreeSlotsForProject(item.id) : [];
     const explicitIssueWorktree =
       item.nodeKind === "issue" ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
 
@@ -721,8 +722,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               </span>
             </div>
 
-            {/* Project worktree / branch badges */}
-            {isProjectFolder && (
+            {/* Project worktree / branch badges (only when bound to a Git Repo) */}
+            {projectHasRepo && (
               <div className="project-worktree-badges">
                 {projectWorktrees.length > 0 ? (
                   projectWorktrees.map((slot) => {

@@ -13,7 +13,9 @@ from sivkit.storage.in_memory_store import InMemoryStore
 
 from triage_tree_server.actions.worktrees import (
     bind_issue_to_worktree,
+    clear_project_worktrees,
     ensure_primary_worktree_slot,
+    is_t3_scratch_path,
     normalize_fs_path,
     reconcile_project_worktrees,
     set_project_workspace,
@@ -80,9 +82,12 @@ def get_effective_worktree_slot(
     *,
     ensure_primary: bool = True,
 ) -> tuple[str | None, WorktreeSlot | None]:
-    """Return `(project_id, effective_slot)` for an issue, or `(None, None)` if outside any Project."""
+    """Return `(project_id, effective_slot)` for an issue, or `(None, None)` if outside a repo-bound Project."""
     project_id = find_enclosing_project_id(store, issue_id)
     if not project_id:
+        return None, None
+    ws = get_project_workspace(store, project_id)
+    if ws is None or not ws.repo_path:
         return None, None
 
     binding = store.find_one(id=issue_worktree_binding_id(issue_id))
@@ -95,11 +100,10 @@ def get_effective_worktree_slot(
     if isinstance(primary, WorktreeSlot):
         return project_id, primary
     if ensure_primary:
-        ws = get_project_workspace(store, project_id)
         return project_id, ensure_primary_worktree_slot(
             store,
             project_id,
-            worktree_path=ws.repo_path if ws else None,
+            worktree_path=ws.repo_path,
         )
     return project_id, None
 
@@ -288,16 +292,18 @@ class WorktreeService:
     def _collect_t3_worktrees_for_project(
         self, project_id: str, repo_path: str | None
     ) -> list[dict[str, Any]]:
-        """Find non-primary worktrees reported by T3Threads placed under `project_id`."""
-        found: dict[str, dict[str, Any]] = {}
+        """Find non-primary git worktrees reported by T3Threads placed under `project_id`."""
         norm_repo = normalize_fs_path(repo_path)
+        if not norm_repo:
+            return []
+        found: dict[str, dict[str, Any]] = {}
         for agent in self._store.find(type=T3Thread):
             if not isinstance(agent, T3Thread) or not agent.worktree_path:
                 continue
             if find_enclosing_project_id(self._store, agent.parent_id) != project_id:
                 continue
             norm_wt = normalize_fs_path(agent.worktree_path)
-            if not norm_wt or (norm_repo and norm_wt == norm_repo):
+            if not norm_wt or norm_wt == norm_repo or is_t3_scratch_path(norm_wt):
                 continue
             found.setdefault(
                 norm_wt,
@@ -316,25 +322,27 @@ class WorktreeService:
         ws = get_project_workspace(self._store, project_id)
         repo_path = ws.repo_path if ws else None
 
-        discovered: list[dict[str, Any]] = []
-        if repo_path:
-            discovered = await discover_git_worktrees(repo_path)
-            # Re-verify project and workspace binding did not change during async git call
-            cur_folder = self._store.find_one(id=project_id)
-            cur_ws = get_project_workspace(self._store, project_id)
-            cur_repo = cur_ws.repo_path if cur_ws else None
-            if (
-                not isinstance(cur_folder, Folder)
-                or not cur_folder.is_project
-                or cur_repo != repo_path
-            ):
-                existing = [
-                    e
-                    for e in self._store.find(type=WorktreeSlot, parent_id=project_id)
-                    if isinstance(e, WorktreeSlot)
-                ]
-                existing.sort(key=lambda s: (0 if s.is_primary else 1, s.rank, s.id))
-                return existing
+        if not repo_path:
+            clear_project_worktrees(self._store, project_id)
+            return []
+
+        discovered = await discover_git_worktrees(repo_path)
+        # Re-verify project and workspace binding did not change during async git call
+        cur_folder = self._store.find_one(id=project_id)
+        cur_ws = get_project_workspace(self._store, project_id)
+        cur_repo = cur_ws.repo_path if cur_ws else None
+        if (
+            not isinstance(cur_folder, Folder)
+            or not cur_folder.is_project
+            or cur_repo != repo_path
+        ):
+            existing = [
+                e
+                for e in self._store.find(type=WorktreeSlot, parent_id=project_id)
+                if isinstance(e, WorktreeSlot)
+            ]
+            existing.sort(key=lambda s: (0 if s.is_primary else 1, s.rank, s.id))
+            return existing
         if not any(d.get("is_primary") for d in discovered):
             discovered.insert(
                 0,

@@ -14,7 +14,9 @@ from sivkit.storage.origin import Origin
 
 from triage_tree_server.actions.worktrees import (
     claim_worktree_slot,
+    clear_project_worktrees,
     enqueue_worktree_action,
+    is_t3_scratch_path,
     release_worktree_slot,
     remove_queued_action,
     reorder_queued_action,
@@ -346,9 +348,7 @@ class WorktreeLockService:
             ent = store.find_one(id=change.entity_id)
             if change.entity_id.startswith("ws:"):
                 pid = change.entity_id[3:]
-                proj = store.find_one(id=pid)
-                if isinstance(proj, Folder) and proj.is_project and not proj.archived_at:
-                    self._pending_refresh_projects[pid] = True
+                self._pending_refresh_projects[pid] = True
                 relevant = True
                 continue
             if change.is_delete():
@@ -365,9 +365,9 @@ class WorktreeLockService:
                 (Folder, ProjectWorkspace, WorktreeSlot, IssueWorktreeBinding, QueuedAction, Agent),
             ):
                 relevant = True
-                if isinstance(ent, Folder) and ent.is_project and not ent.archived_at:
-                    if not any(store.find(type=WorktreeSlot, parent_id=ent.id)):
-                        self._pending_refresh_projects.setdefault(ent.id, False)
+                if isinstance(ent, Folder) and not ent.is_project:
+                    if any(store.find(type=WorktreeSlot, parent_id=ent.id)):
+                        self._pending_refresh_projects[ent.id] = True
                 if isinstance(ent, T3Thread) and ent.worktree_path:
                     pid = find_enclosing_project_id(store, ent.parent_id)
                     if pid:
@@ -379,7 +379,13 @@ class WorktreeLockService:
                             for s in store.find(type=WorktreeSlot, parent_id=pid)
                             if isinstance(s, WorktreeSlot) and s.worktree_path
                         }
-                        if norm_wt and norm_wt != norm_repo and norm_wt not in known:
+                        if (
+                            norm_repo
+                            and norm_wt
+                            and not is_t3_scratch_path(norm_wt)
+                            and norm_wt != norm_repo
+                            and norm_wt not in known
+                        ):
                             self._pending_refresh_projects.setdefault(pid, False)
         if not relevant:
             return
@@ -409,7 +415,7 @@ class WorktreeLockService:
                     try:
                         await self._worktrees.refresh_project(pid, prune_missing=prune)
                     except (KeyError, ValueError):
-                        pass
+                        clear_project_worktrees(self._storage.store, pid)
             await self.reconcile_and_drain()
 
     def _reconcile_locks_sync(self) -> list[str]:
@@ -417,15 +423,18 @@ class WorktreeLockService:
         store = self._storage.store
         self._reconciling = True
         try:
-            # 1. Prune stale IssueWorktreeBindings (deleted issue or moved to a different project)
+            # 1. Prune stale IssueWorktreeBindings (deleted issue, unbound repo, or moved to another project)
             for binding in list(store.find(type=IssueWorktreeBinding)):
                 if not isinstance(binding, IssueWorktreeBinding):
                     continue
                 item = store.find_one(id=binding.issue_id)
                 slot = store.find_one(id=binding.parent_id)
+                ws = get_project_workspace(store, slot.parent_id) if isinstance(slot, WorktreeSlot) else None
                 if (
                     not isinstance(item, TaskItem)
                     or not isinstance(slot, WorktreeSlot)
+                    or ws is None
+                    or not ws.repo_path
                     or find_enclosing_project_id(store, item.id) != slot.parent_id
                 ):
                     _remove_stale_binding(store, binding.id)

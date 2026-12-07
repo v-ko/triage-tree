@@ -35,6 +35,44 @@ def normalize_fs_path(path: str | None) -> str | None:
     return os.path.normpath(os.path.expanduser(path.strip()))
 
 
+def is_t3_scratch_path(path: str | None) -> bool:
+    """Return True if `path` is a T3 Code 'No project' scratch directory (not a git worktree)."""
+    norm = normalize_fs_path(path)
+    if not norm:
+        return False
+    t3_home = normalize_fs_path(os.environ.get("T3CODE_HOME") or os.path.expanduser("~/.t3"))
+    if t3_home:
+        scratch_root = os.path.normpath(os.path.join(t3_home, "scratch"))
+        if norm == scratch_root or norm.startswith(scratch_root + os.sep):
+            return True
+    parts = [p.lower() for p in norm.split(os.sep) if p]
+    for idx in range(len(parts) - 1):
+        if parts[idx] == ".t3" and parts[idx + 1] == "scratch":
+            return True
+    return False
+
+
+@action("triage.clear_project_worktrees", issuer="service")
+def clear_project_worktrees(store: InMemoryStore, project_id: str) -> None:
+    """Remove all WorktreeSlots, IssueWorktreeBindings, and QueuedActions owned by `project_id`."""
+    changes: list[Change] = []
+    slots = [
+        e
+        for e in store.find(type=WorktreeSlot, parent_id=project_id)
+        if isinstance(e, WorktreeSlot)
+    ]
+    for slot in slots:
+        for qa in list(store.find(type=QueuedAction, parent_id=slot.id)):
+            if isinstance(qa, QueuedAction):
+                changes.append(Change.delete(qa))
+        for binding in list(store.find(type=IssueWorktreeBinding, parent_id=slot.id)):
+            if isinstance(binding, IssueWorktreeBinding):
+                changes.append(Change.delete(binding))
+        changes.append(Change.delete(slot))
+    if changes:
+        store.apply_delta(Delta.from_changes(changes))
+
+
 @action("triage.set_project_workspace", issuer="service")
 def set_project_workspace(
     store: InMemoryStore,
@@ -205,17 +243,19 @@ def reconcile_project_worktrees(
             by_path[norm_path] = new_slot
             seen_slot_ids.add(new_slot.id)
 
-    if prune_missing:
-        for slot_id, slot in list(existing_slots.items()):
-            if slot_id in seen_slot_ids or slot.is_primary:
-                continue
-            if slot.active_issue_id:
-                continue
-            has_queue = any(store.find(type=QueuedAction, parent_id=slot_id))
-            has_binding = any(store.find(type=IssueWorktreeBinding, parent_id=slot_id))
-            if not has_queue and not has_binding:
-                changes.append(Change.delete(slot))
-                existing_slots.pop(slot_id, None)
+    for slot_id, slot in list(existing_slots.items()):
+        if slot_id in seen_slot_ids or slot.is_primary:
+            continue
+        is_scratch = is_t3_scratch_path(slot.worktree_path)
+        if not prune_missing and not is_scratch:
+            continue
+        if slot.active_issue_id:
+            continue
+        has_queue = any(store.find(type=QueuedAction, parent_id=slot_id))
+        has_binding = any(store.find(type=IssueWorktreeBinding, parent_id=slot_id))
+        if not has_queue and not has_binding:
+            changes.append(Change.delete(slot))
+            existing_slots.pop(slot_id, None)
 
     if changes:
         store.apply_delta(Delta.from_changes(changes))

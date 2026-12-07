@@ -803,8 +803,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         )}
 
-        {/* Issue Worktree selector (local state, separate from issue model) */}
-        {isStoredIssue && enclosingProjectId && (
+        {/* Issue Worktree selector (local state, only when enclosing Project has a Git Repo) */}
+        {isStoredIssue && enclosingProjectId && Boolean(enclosingProjectWs?.repoPath) && (
           <div>
             <span className="detail-label">Worktree</span>
             <div className="detail-wt-row">

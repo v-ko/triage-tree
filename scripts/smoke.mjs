@@ -570,8 +570,13 @@ async function run() {
     await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane saved cleared Git Repo");
     await waitFor(async () => {
       const data = await fetch(`${baseUrl}/api/projects/${projectId}/worktrees`).then((r) => r.json());
-      return data.worktrees?.[0]?.worktree_path === null ? data : null;
-    }, "ProjectWorkspace cleared on Save");
+      return Array.isArray(data.worktrees) && data.worktrees.length === 0 ? data : null;
+    }, "ProjectWorkspace & WorktreeSlots cleared on Save");
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${projectId}"] .project-wt-badge'))`),
+      false,
+      "Unbound Project must not display any worktree badge"
+    );
 
     // 3. Bug fciit8e0 regression test: pulling unplaced chats while a Project bound to the same
     //    t3_project_id is BOTH present and selected MUST import them into Buffer, NOT the folder lobby!
@@ -2065,6 +2070,8 @@ async function run() {
     step("12. Full server restart + browser reload SQLite & settings.json persistence");
 
     // 12b. Project Worktree Lock, Next-Action Queue UI, Popover & Arced SVG Overlay
+    const wtRepoDir = path.join(tmpDir, "wt-lock-repo");
+    await fs.mkdir(wtRepoDir, { recursive: true });
     const wtProj = await apiJson("/api/folders", {
       method: "POST",
       body: JSON.stringify({ title: "WT Lock Project", is_project: true }),
@@ -2084,6 +2091,22 @@ async function run() {
     await apiJson(`/api/items/${wtIssue2.id}/assign-new-agent`, {
       method: "POST",
       body: JSON.stringify({ title: "WtBeta", notify: false }),
+    });
+
+    // Without a bound repo, WT Lock Project must NOT render a fake worktree badge
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${wtProj.id}"]')) &&
+           !document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-badge')`
+        ),
+      "unbound WT Lock Project rendered with no worktree badge"
+    );
+
+    // Bind a local repo path -> worktree badge & locking activate
+    await apiJson(`/api/projects/${wtProj.id}/workspace`, {
+      method: "PUT",
+      body: JSON.stringify({ repo_path: wtRepoDir }),
     });
 
     await waitFor(

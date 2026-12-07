@@ -1521,6 +1521,7 @@ export class AppViewState {
   }
 
   getWorktreeSlotsForProject(projectId: string): WorktreeSlotViewState[] {
+    if (!this.getProjectWorkspace(projectId)?.repoPath) return [];
     const list: WorktreeSlotViewState[] = [];
     for (const slot of this.worktreeSlotsById.values()) {
       if (slot.projectId === projectId) list.push(slot);
@@ -1533,6 +1534,7 @@ export class AppViewState {
   }
 
   getPrimaryWorktreeSlot(projectId: string): WorktreeSlotViewState | null {
+    if (!this.getProjectWorkspace(projectId)?.repoPath) return null;
     const byId = this.worktreeSlotsById.get(primaryWorktreeSlotId(projectId));
     if (byId) return byId;
     for (const slot of this.worktreeSlotsById.values()) {
@@ -1543,17 +1545,17 @@ export class AppViewState {
 
   getExplicitWorktreeSlotForIssue(issueId: string): WorktreeSlotViewState | null {
     const projectId = this.getEnclosingProjectId(issueId);
-    if (!projectId) return null;
+    if (!projectId || !this.getProjectWorkspace(projectId)?.repoPath) return null;
     const binding = this.issueWorktreeBindingsById.get(issueWorktreeBindingId(issueId));
     if (!binding) return null;
     const slot = this.worktreeSlotsById.get(binding.slotId) ?? null;
     return slot && slot.projectId === projectId ? slot : null;
   }
 
-  /** Effective WorktreeSlot for an issue (explicit binding, or enclosing Project's primary slot). */
+  /** Effective WorktreeSlot for an issue (explicit binding, or enclosing repo-bound Project's primary slot). */
   getEffectiveWorktreeSlotForIssue(issueId: string): WorktreeSlotViewState | null {
     const projectId = this.getEnclosingProjectId(issueId);
-    if (!projectId) return null;
+    if (!projectId || !this.getProjectWorkspace(projectId)?.repoPath) return null;
     const explicit = this.getExplicitWorktreeSlotForIssue(issueId);
     if (explicit && explicit.projectId === projectId) return explicit;
     return this.getPrimaryWorktreeSlot(projectId);
