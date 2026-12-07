@@ -1,29 +1,3 @@
-:root {
-  --bg: #ffffff;
-  --bg-subtle: #f7f8fa;
-  --bg-muted: #eceeef;
-  --bg-hover: #f0f3f7;
-  --bg-selected: #dde6f4;
-  --border: #dcdfe4;
-  --border-light: #e7e9ee;
-  --text: #272b30;
-  --text-muted: #5f6773;
-  --text-faded: #9aa2ae;
-  --accent: #3d9970;
-  --drop: #4f83cc;
-  --frozen-text: #8599b0;
-  --frozen-pill-bg: #f3f6fa;
-  --frozen-pill-border: #e5ecf4;
-  --frozen-pill-text: #8fa3ba;
-  --ripened-pill-bg: #faf2ef;
-  --ripened-pill-border: #eed8d0;
-  --ripened-pill-text: #b36b54;
-  --row-bg-cloud-rgb: 255, 255, 255;
-  --row-bg-divider: rgba(15, 23, 42, 0.12);
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 * { box-sizing: border-box; }
 html, body, #root {
   margin: 0;
@@ -35,6 +9,10 @@ html, body, #root {
   font-size: 13px;
   line-height: 1.4;
   overflow: hidden;
+}
+
+input, textarea, select, button {
+  font-family: inherit;
 }
 
 .app { display: flex; flex-direction: column; height: 100%; }
@@ -70,7 +48,7 @@ html, body, #root {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #d4a72c;
+  background: var(--amber);
 }
 .conn-dot.online { background: var(--accent); }
 .tree-header .spacer,
@@ -86,7 +64,7 @@ html, body, #root {
   color: var(--text);
   height: 26px;
   padding: 0 10px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -108,9 +86,9 @@ html, body, #root {
   flex-shrink: 0;
 }
 .hdr-btn.active {
-  background: #dceaf8;
-  border-color: #9ec0e4;
-  color: #214e82;
+  background: var(--blue-bg-hover);
+  border-color: var(--border-selected);
+  color: var(--blue-text);
   font-weight: 600;
 }
 .review-progress {
@@ -128,7 +106,7 @@ html, body, #root {
   height: 26px;
   padding: 0 5px 0 8px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text-muted);
   font-size: 11.5px;
@@ -137,7 +115,7 @@ html, body, #root {
   flex-shrink: 0;
 }
 .hdr-horizon-control:hover {
-  border-color: #b8c2d0;
+  border-color: var(--border-strong);
 }
 .hdr-horizon-label {
   font-size: 11px;
@@ -149,7 +127,7 @@ html, body, #root {
   height: 20px;
   padding: 0 4px;
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text);
   font-family: var(--mono);
@@ -186,7 +164,7 @@ html, body, #root {
   flex-shrink: 0;
   transition: background 0.12s ease;
 }
-.resizer:hover { background: #d6e2f3; }
+.resizer:hover { background: var(--blue-bg-hover); }
 .resizer.collapsed { display: none; }
 
 .h-resizer {
@@ -197,4 +175,4 @@ html, body, #root {
   flex-shrink: 0;
   transition: background 0.12s ease;
 }
-.h-resizer:hover { background: #d6e2f3; }
+.h-resizer:hover { background: var(--blue-bg-hover); }

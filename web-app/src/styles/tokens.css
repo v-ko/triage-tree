@@ -1,0 +1,352 @@
+/* ==========================================================================
+   Triage Tree Design Tokens — Light (default) & Cool-Slate Dark Theme
+   Mode is controlled by `<html data-theme="light|dark">` via ThemeManager.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* --- Typography --------------------------------------------------------- */
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* --- Scale: Radius, Shadows, Motion, Z-Index ---------------------------- */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --transition-fast: 100ms ease;
+  --transition-normal: 150ms ease;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.1);
+  --shadow-md: 0 8px 24px rgba(18, 32, 54, 0.16), 0 1px 3px rgba(18, 32, 54, 0.08);
+  --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.24);
+
+  --z-row-active: 2;
+  --z-sticky: 5;
+  --z-overlay: 15;
+  --z-tooltip: 40;
+  --z-drawer: 100;
+  --z-popover: 500;
+  --z-modal: 900;
+  --z-menu: 2000;
+
+  /* --- Surface & Neutral Ladder (Light) ----------------------------------- */
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f7f8fa;
+  --bg-chrome: #fafbfc;
+  --bg-muted: #eceeef;
+  --bg-hover: #f0f3f7;
+  --bg-active: #e6ecf4;
+  --bg-selected: #dde6f4;
+  --bg-selected-gutter: #c8d8f0;
+  --bg-selected-soft: #f4f8fe;
+  --bg-input: #ffffff;
+  --bg-code: #f4f6f9;
+  --bg-backdrop: rgba(15, 20, 28, 0.42);
+  --bg-stage-dark: #0f172a;
+  --bg-tooltip: #1f242c;
+
+  /* --- Borders ------------------------------------------------------------ */
+  --border: #dcdfe4;
+  --border-light: #e7e9ee;
+  --border-subtle: #eef1f5;
+  --border-strong: #b8c2d0;
+  --border-selected: #9ec0e4;
+
+  /* --- Text --------------------------------------------------------------- */
+  --text: #272b30;
+  --text-strong: #181c22;
+  --text-muted: #5f6773;
+  --text-faded: #9aa2ae;
+  --text-disabled: #c2cad4;
+  --text-on-solid: #ffffff;
+  --text-tooltip: #f8fafc;
+
+  /* --- Core Accents ------------------------------------------------------- */
+  --accent: #3d9970;
+  --drop: #4f83cc;
+  --focus-ring: 2px solid var(--drop);
+
+  /* --- 8 Semantic Color Families (Light) ---------------------------------- */
+  /* Blue: primary action, links, running, T3, selection */
+  --blue: #2563eb;
+  --blue-strong: #1d4ed8;
+  --blue-text: #1f5ca8;
+  --blue-text-strong: #183a66;
+  --blue-bg: #eef4fc;
+  --blue-bg-hover: #dceaf8;
+  --blue-border: #b8d1ee;
+  --blue-border-strong: #8fb7e8;
+
+  /* Green: ready, done, settled, periodic, next-dep, online */
+  --green: #2a9460;
+  --green-strong: #1f7a49;
+  --green-text: #1e5e40;
+  --green-bg: #eaf7f0;
+  --green-bg-soft: #edf8f1;
+  --green-bg-hover: #dcf2e6;
+  --green-border: #b1dfc6;
+  --green-border-strong: #8cc9ab;
+
+  /* Red: blocked, blocker-dep, rejected, error, destructive */
+  --red: #d94848;
+  --red-strong: #b83232;
+  --red-text: #a63232;
+  --red-bg: #fdf0ef;
+  --red-bg-soft: #fff7f7;
+  --red-bg-hover: #fae2e0;
+  --red-border: #ecc0bc;
+  --red-border-strong: #e2a29c;
+
+  /* Amber: in-progress, waiting, importance, worktree lock */
+  --amber: #d97706;
+  --amber-strong: #b45309;
+  --amber-text: #a65219;
+  --amber-bg: #fef5e7;
+  --amber-bg-hover: #fdecd3;
+  --amber-border: #f0ce99;
+  --amber-border-strong: #e6b86e;
+
+  /* Yellow: draft dot, search/attention highlights */
+  --yellow: #eab308;
+  --yellow-text: #854d0e;
+  --yellow-bg: #fef9e7;
+  --yellow-bg-hover: #fcf1c7;
+  --yellow-border: #eed47a;
+
+  /* Hot / Terracotta: hot tag, ripened, destructive hover */
+  --hot: #d05828;
+  --hot-text: #b84218;
+  --hot-bg: #fdf0ec;
+  --hot-bg-hover: #fae2d9;
+  --hot-border: #ecc2b3;
+  --hot-border-strong: #e3a892;
+
+  /* Purple: review-needed, fork, move tandem, info banner, suggestions */
+  --purple: #7c4dff;
+  --purple-strong: #6b45a8;
+  --purple-text: #6236a8;
+  --purple-bg: #f1eafd;
+  --purple-bg-hover: #e7dbfb;
+  --purple-border: #ccb4f3;
+  --purple-border-strong: #b592eb;
+
+  /* Magenta: qa-needed */
+  --magenta: #c026d3;
+  --magenta-text: #a21caf;
+  --magenta-bg: #fae8ff;
+  --magenta-bg-hover: #f5d0fe;
+  --magenta-border: #e8b4f8;
+  --magenta-border-strong: #d88ef0;
+
+  /* --- Legacy & Specialized Domain Tokens (Light) ------------------------- */
+  --frozen-text: #8599b0;
+  --frozen-icon: #5378a1;
+  --frozen-pill-bg: #f3f6fa;
+  --frozen-pill-border: #e5ecf4;
+  --frozen-pill-text: #8fa3ba;
+
+  --ripened-pill-bg: #faf2ef;
+  --ripened-pill-border: #eed8d0;
+  --ripened-pill-text: #b36b54;
+
+  /* Phase / Start, Importance & Priority Track Fills */
+  --phase-bg: #f4f7fc;
+  --phase-fill: #c6dcf7;
+  --phase-fill-strong: #a7cbf4;
+  --phase-text: #2c5b8f;
+  --phase-overdue-bg: #fdf2f2;
+  --phase-overdue-fill: #f7c7c7;
+  --phase-overdue-text: #a63232;
+
+  --imp-bg: #fdf8f3;
+  --imp-fill: #f1c396;
+  --imp-fill-strong: #ebb076;
+  --imp-text: #8a4314;
+
+  --prio-low-fill: #e2e8f0;
+  --prio-low-text: #475569;
+  --prio-mid-fill: #f6d49b;
+  --prio-mid-text: #8a5210;
+  --prio-high-fill: #f5b38c;
+  --prio-high-text: #9c3d14;
+  --prio-top-fill: #f29d9d;
+  --prio-top-text: #992222;
+
+  /* Project Row Full-Bleed Background Cloud & Divider */
+  --row-bg-cloud-rgb: 255, 255, 255;
+  --row-bg-divider: rgba(15, 23, 42, 0.12);
+
+  /* Worktree SVG Arc Palette */
+  --wt-arc-0: #d97706;
+  --wt-arc-1: #0284c7;
+  --wt-arc-2: #7c3aed;
+  --wt-arc-3: #059669;
+  --wt-arc-4: #db2777;
+}
+
+/* ==========================================================================
+   Cool-Slate Dark Theme (cohesive with @misli/chat-ui dark mode)
+   ========================================================================== */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* --- Shadows ------------------------------------------------------------ */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.56), 0 1px 3px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.68);
+
+  /* --- Surface & Neutral Ladder (Dark Cool Slate) ------------------------- */
+  --bg: #13161c;
+  --bg-elevated: #1c212b;
+  --bg-subtle: #181c24;
+  --bg-chrome: #161a22;
+  --bg-muted: #222835;
+  --bg-hover: #1e2430;
+  --bg-active: #272f40;
+  --bg-selected: #1c2d48;
+  --bg-selected-gutter: #243a5e;
+  --bg-selected-soft: #172338;
+  --bg-input: #0e1116;
+  --bg-code: #0d1016;
+  --bg-backdrop: rgba(4, 7, 12, 0.72);
+  --bg-stage-dark: #090c11;
+  --bg-tooltip: #2a3242;
+
+  /* --- Borders ------------------------------------------------------------ */
+  --border: #2a3140;
+  --border-light: #202633;
+  --border-subtle: #1c212c;
+  --border-strong: #3d475c;
+  --border-selected: #3f6db3;
+
+  /* --- Text --------------------------------------------------------------- */
+  --text: #e6ebf4;
+  --text-strong: #f4f7fc;
+  --text-muted: #98a4b8;
+  --text-faded: #68748a;
+  --text-disabled: #495367;
+  --text-on-solid: #ffffff;
+  --text-tooltip: #f1f5f9;
+
+  /* --- Core Accents ------------------------------------------------------- */
+  --accent: #3fb682;
+  --drop: #5c9bff;
+  --focus-ring: 2px solid var(--drop);
+
+  /* --- 8 Semantic Color Families (Dark) ----------------------------------- */
+  --blue: #5c9bff;
+  --blue-strong: #3b82f6;
+  --blue-text: #8ab8ff;
+  --blue-text-strong: #bdd7ff;
+  --blue-bg: rgba(59, 130, 246, 0.16);
+  --blue-bg-hover: rgba(59, 130, 246, 0.25);
+  --blue-border: rgba(96, 165, 250, 0.34);
+  --blue-border-strong: rgba(96, 165, 250, 0.54);
+
+  --green: #3ecf8e;
+  --green-strong: #2ea96c;
+  --green-text: #7ee3b0;
+  --green-bg: rgba(46, 169, 108, 0.16);
+  --green-bg-soft: rgba(46, 169, 108, 0.1);
+  --green-bg-hover: rgba(46, 169, 108, 0.24);
+  --green-border: rgba(62, 207, 142, 0.34);
+  --green-border-strong: rgba(62, 207, 142, 0.52);
+
+  --red: #f87171;
+  --red-strong: #ef4444;
+  --red-text: #fca5a5;
+  --red-bg: rgba(239, 68, 68, 0.16);
+  --red-bg-soft: rgba(239, 68, 68, 0.1);
+  --red-bg-hover: rgba(239, 68, 68, 0.25);
+  --red-border: rgba(248, 113, 113, 0.36);
+  --red-border-strong: rgba(248, 113, 113, 0.54);
+
+  --amber: #f59e0b;
+  --amber-strong: #d97706;
+  --amber-text: #fcd34d;
+  --amber-bg: rgba(245, 158, 11, 0.16);
+  --amber-bg-hover: rgba(245, 158, 11, 0.25);
+  --amber-border: rgba(251, 191, 36, 0.34);
+  --amber-border-strong: rgba(251, 191, 36, 0.52);
+
+  --yellow: #facc15;
+  --yellow-text: #fde047;
+  --yellow-bg: rgba(234, 179, 8, 0.16);
+  --yellow-bg-hover: rgba(234, 179, 8, 0.24);
+  --yellow-border: rgba(250, 204, 21, 0.34);
+
+  --hot: #fb923c;
+  --hot-text: #fdba74;
+  --hot-bg: rgba(249, 115, 22, 0.17);
+  --hot-bg-hover: rgba(249, 115, 22, 0.26);
+  --hot-border: rgba(251, 146, 60, 0.36);
+  --hot-border-strong: rgba(251, 146, 60, 0.55);
+
+  --purple: #a78bfa;
+  --purple-strong: #8b5cf6;
+  --purple-text: #c4b5fd;
+  --purple-bg: rgba(139, 92, 246, 0.18);
+  --purple-bg-hover: rgba(139, 92, 246, 0.28);
+  --purple-border: rgba(167, 139, 250, 0.36);
+  --purple-border-strong: rgba(167, 139, 250, 0.54);
+
+  --magenta: #e879f9;
+  --magenta-text: #f0abfc;
+  --magenta-bg: rgba(217, 70, 239, 0.16);
+  --magenta-bg-hover: rgba(217, 70, 239, 0.26);
+  --magenta-border: rgba(232, 121, 249, 0.36);
+  --magenta-border-strong: rgba(232, 121, 249, 0.54);
+
+  /* --- Legacy & Specialized Domain Tokens (Dark) -------------------------- */
+  --frozen-text: #839ab8;
+  --frozen-icon: #7ea3cc;
+  --frozen-pill-bg: rgba(126, 163, 204, 0.13);
+  --frozen-pill-border: rgba(126, 163, 204, 0.28);
+  --frozen-pill-text: #94b2d4;
+
+  --ripened-pill-bg: rgba(249, 115, 22, 0.15);
+  --ripened-pill-border: rgba(251, 146, 60, 0.32);
+  --ripened-pill-text: #fdba74;
+
+  /* Phase / Start, Importance & Priority Track Fills (Dark) */
+  --phase-bg: rgba(59, 130, 246, 0.08);
+  --phase-fill: rgba(59, 130, 246, 0.28);
+  --phase-fill-strong: rgba(59, 130, 246, 0.42);
+  --phase-text: #93c5fd;
+  --phase-overdue-bg: rgba(239, 68, 68, 0.1);
+  --phase-overdue-fill: rgba(239, 68, 68, 0.32);
+  --phase-overdue-text: #fca5a5;
+
+  --imp-bg: rgba(245, 158, 11, 0.08);
+  --imp-fill: rgba(245, 158, 11, 0.3);
+  --imp-fill-strong: rgba(245, 158, 11, 0.44);
+  --imp-text: #fcd34d;
+
+  --prio-low-fill: rgba(148, 163, 184, 0.24);
+  --prio-low-text: #cbd5e1;
+  --prio-mid-fill: rgba(245, 158, 11, 0.32);
+  --prio-mid-text: #fcd34d;
+  --prio-high-fill: rgba(249, 115, 22, 0.36);
+  --prio-high-text: #fdba74;
+  --prio-top-fill: rgba(239, 68, 68, 0.38);
+  --prio-top-text: #fca5a5;
+
+  /* Project Row Full-Bleed Background Cloud & Divider (Dark) */
+  --row-bg-cloud-rgb: 19, 22, 28;
+  --row-bg-divider: rgba(226, 232, 240, 0.14);
+
+  /* Worktree SVG Arc Palette (brightened for dark surfaces) */
+  --wt-arc-0: #fbbf24;
+  --wt-arc-1: #38bdf8;
+  --wt-arc-2: #a78bfa;
+  --wt-arc-3: #34d399;
+  --wt-arc-4: #f472b6;
+}
