@@ -21,11 +21,12 @@ class Folder(TreeNode):
     period: str | None = None
     period_days: str | None = None
     period_anchor: str | None = None
+    period_leeway: str | None = None
     done: bool = False
     importance: float = 0.0
     frozen: bool = False
-    frozen_until: str | None = None
-    frozen_since: str | None = None
+    leeway_until: str | None = None
+    leeway_since: str | None = None
     depends_on: list[str] = attrs.Factory(list)
     t3_project_id: str | None = None
     background: dict[str, Any] | None = None

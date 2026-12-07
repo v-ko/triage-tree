@@ -667,7 +667,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         {items.map((item) => {
           const dropCls =
             cardDrop && cardDrop.id === item.id ? `drop-${cardDrop.position}` : "";
-          const frozenUntil = item.frozenUntil;
+          const leewayUntil = item.leewayUntil;
 
           return (
             <div
@@ -746,7 +746,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                 </button>
               </div>
               {item.description && <div className="buf-card-notes">{item.description}</div>}
-              {(item.isFrozenSelf || item.isHotSelf || frozenUntil) && (
+              {(item.isFrozenSelf || item.isHotSelf || leewayUntil) && (
                 <div className="buf-card-meta">
                   {item.isFrozenSelf && (
                     <span className="freeze-toggle active">❄</span>
@@ -754,9 +754,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   {item.isHotSelf && (
                     <span className="hot-toggle active">🔥</span>
                   )}
-                  {frozenUntil && (
-                    <span className={`buf-due-badge ${item.isFrozenRipened ? "ripened" : ""}`}>
-                      Leeway {frozenUntil}
+                  {leewayUntil && (
+                    <span className={`buf-due-badge ${item.isLeewayRipened ? "ripened" : ""}`}>
+                      Leeway {leewayUntil}
                     </span>
                   )}
                 </div>

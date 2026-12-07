@@ -747,7 +747,7 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             continue
         if str(meta.get("periodic-occ") or "").strip():
             continue
-        occ = str(old.get("frozen_until") or "").strip()
+        occ = str(old.get("leeway_until") or old.get("frozen_until") or "").strip()
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", occ):
             m = re.search(r"\((\d{4}-\d{2}-\d{2})\)\s*$", str(old.get("title") or ""))
             occ = m.group(1) if m else ""
@@ -764,6 +764,88 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             "Migrated %d Folders (next_due -> period_anchor) and backfilled periodic-occ on %d spawned items in %s",
             migrated_anchors,
             backfilled_occ,
+            db_path,
+        )
+
+    # 9. Rename `frozen_until`/`frozen_since` -> `leeway_until`/`leeway_since` on TaskItem and Folder
+    migrated_leeway_fields = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name IN ('TaskItem', 'Folder')"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(old, dict):
+            continue
+        changed = False
+        if "frozen_until" in old:
+            legacy_until = old.pop("frozen_until")
+            if "leeway_until" not in old:
+                old["leeway_until"] = legacy_until
+            changed = True
+        if "frozen_since" in old:
+            legacy_since = old.pop("frozen_since")
+            if "leeway_since" not in old:
+                old["leeway_since"] = legacy_since
+            changed = True
+        if changed:
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            migrated_leeway_fields += 1
+    if migrated_leeway_fields:
+        log.info(
+            "Migrated %d TaskItem/Folder rows (frozen_until/since -> leeway_until/since) in %s",
+            migrated_leeway_fields,
+            db_path,
+        )
+
+    # 9b. Rewrite pending Suggestion `delta_json` payloads that still carry legacy `frozen_until`/`frozen_since`
+    migrated_sugg_leeway = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Suggestion'"
+    ).fetchall():
+        try:
+            sugg = json.loads(raw_json)
+            delta_raw = sugg.get("delta_json")
+            delta = json.loads(delta_raw) if isinstance(delta_raw, str) else None
+        except Exception:
+            continue
+        if not isinstance(delta, dict):
+            continue
+        sugg_changed = False
+        for change_val in delta.values():
+            if not (isinstance(change_val, list) and len(change_val) == 3):
+                continue
+            for side in (change_val[1], change_val[2]):
+                if not isinstance(side, dict):
+                    continue
+                if "frozen_until" in side:
+                    legacy_u = side.pop("frozen_until")
+                    if "leeway_until" not in side:
+                        side["leeway_until"] = legacy_u
+                    sugg_changed = True
+                if "frozen_since" in side:
+                    legacy_s = side.pop("frozen_since")
+                    if "leeway_since" not in side:
+                        side["leeway_since"] = legacy_s
+                    sugg_changed = True
+                if side.get("type_name") == "Folder" and "period_leeway" not in side:
+                    side["period_leeway"] = None
+                    sugg_changed = True
+        if sugg_changed:
+            sugg["delta_json"] = json.dumps(delta, ensure_ascii=False)
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(sugg, ensure_ascii=False), ent_id),
+            )
+            migrated_sugg_leeway += 1
+    if migrated_sugg_leeway:
+        log.info(
+            "Migrated %d pending Suggestion deltas (frozen_until/since -> leeway_until/since) in %s",
+            migrated_sugg_leeway,
             db_path,
         )
 

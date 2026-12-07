@@ -52,14 +52,16 @@ import {
   horizonCutoffIso,
   horizonLabel,
   horizonSpanDays,
-  isFrozenRipenedTask,
   isFrozenTask,
+  isLeewayRipenedTask,
   isPeriodicTask,
   isReviewableNode,
+  isReviewEligibleIgnoringImportance,
   isSelfAssigneeUri,
   IssueStatus,
   ItemKind,
   ItemMetadata,
+  normalizeLeewaySpec,
   normalizePeriodSpec,
   PeriodPhaseInfo,
   PhaseScale,
@@ -179,8 +181,8 @@ export interface VisibleTreeRow {
   effSettled: boolean;
   effPrivate: boolean;
   inPeriodicTemplate: boolean;
-  derivedFrozenUntil?: string | null;
-  derivedFrozenSince?: string;
+  derivedLeewayUntil?: string | null;
+  derivedLeewaySince?: string;
   isBlocked: boolean;
   blockerCount: number;
   dependantCount: number;
@@ -308,19 +310,18 @@ export class FolderViewState extends ProjectedViewState {
   get isFrozenSelf(): boolean {
     return isFrozenTask({
       frozen: Boolean(this._data.frozen),
-      frozenUntil: this._data.frozen_until ?? null,
     });
   }
-  get frozenUntil(): string {
-    return this._data.frozen_until || "";
+  get leewayUntil(): string {
+    return this._data.leeway_until || "";
   }
-  get frozenSince(): string {
-    return this._data.frozen_since || "";
+  get leewaySince(): string {
+    return this._data.leeway_since || "";
   }
-  get isFrozenRipened(): boolean {
-    return isFrozenRipenedTask({
+  get isLeewayRipened(): boolean {
+    return isLeewayRipenedTask({
       status: this.status,
-      frozenUntil: this._data.frozen_until ?? null,
+      leewayUntil: this._data.leeway_until ?? null,
     });
   }
   get isHotSelf(): boolean {
@@ -337,6 +338,9 @@ export class FolderViewState extends ProjectedViewState {
   }
   get periodAnchor(): string {
     return this._data.period_anchor || "";
+  }
+  get periodLeeway(): string {
+    return normalizeLeewaySpec(this._data.period_leeway, false);
   }
   get nextDue(): string {
     if (!this.isPeriodicSelf) return "";
@@ -368,8 +372,8 @@ export class FolderViewState extends ProjectedViewState {
       {
         status: this.status,
         frozen: Boolean(this._data.frozen),
-        frozenUntil: this._data.frozen_until ?? null,
-        frozenSince: this._data.frozen_since ?? null,
+        leewayUntil: this._data.leeway_until ?? null,
+        leewaySince: this._data.leeway_since ?? null,
         period: this.isPeriodicSelf ? this._data.period : null,
         periodDays: this.isPeriodicSelf ? this._data.period_days : null,
         periodAnchor: this.isPeriodicSelf ? this._data.period_anchor : null,
@@ -431,18 +435,18 @@ export class TaskItemViewState extends ProjectedViewState {
     return null;
   }
   get isFrozenSelf(): boolean {
-    return isFrozenTask({ frozen: this._data.frozen, frozenUntil: this._data.frozen_until });
+    return isFrozenTask({ frozen: this._data.frozen });
   }
-  get frozenUntil(): string {
-    return this._data.frozen_until || "";
+  get leewayUntil(): string {
+    return this._data.leeway_until || "";
   }
-  get frozenSince(): string {
-    return this._data.frozen_since || "";
+  get leewaySince(): string {
+    return this._data.leeway_since || "";
   }
-  get isFrozenRipened(): boolean {
-    return isFrozenRipenedTask({
+  get isLeewayRipened(): boolean {
+    return isLeewayRipenedTask({
       status: this.status,
-      frozenUntil: this._data.frozen_until,
+      leewayUntil: this._data.leeway_until,
     });
   }
   get isHotSelf(): boolean {
@@ -458,6 +462,9 @@ export class TaskItemViewState extends ProjectedViewState {
     return "";
   }
   get periodAnchor(): string {
+    return "";
+  }
+  get periodLeeway(): string {
     return "";
   }
   get nextDue(): string {
@@ -516,8 +523,8 @@ export class TaskItemViewState extends ProjectedViewState {
       {
         status: this.status,
         frozen: this._data.frozen,
-        frozenUntil: this._data.frozen_until,
-        frozenSince: this._data.frozen_since,
+        leewayUntil: this._data.leeway_until,
+        leewaySince: this._data.leeway_since,
         period: null,
         periodDays: null,
         periodAnchor: null,
@@ -648,13 +655,13 @@ export class NoteViewState extends ProjectedViewState {
   get isFrozenSelf(): boolean {
     return false;
   }
-  get frozenUntil(): string {
+  get leewayUntil(): string {
     return "";
   }
-  get frozenSince(): string {
+  get leewaySince(): string {
     return "";
   }
-  get isFrozenRipened(): boolean {
+  get isLeewayRipened(): boolean {
     return false;
   }
   get isHotSelf(): boolean {
@@ -670,6 +677,9 @@ export class NoteViewState extends ProjectedViewState {
     return "";
   }
   get periodAnchor(): string {
+    return "";
+  }
+  get periodLeeway(): string {
     return "";
   }
   get nextDue(): string {
@@ -1099,6 +1109,7 @@ export class AppViewState {
 
   reviewMode: boolean = false;
   reviewId: string | null = null;
+  reviewSessionIds: string[] = [];
 
   // Locally persisted UI/layout & tree-folding state (never synced as entity mutations)
   hidePrivate: boolean = false;
@@ -1180,6 +1191,7 @@ export class AppViewState {
       editingId: observable,
       reviewMode: observable,
       reviewId: observable,
+      reviewSessionIds: observable.ref,
       hidePrivate: observable,
       showArchive: observable,
       kanbanCollapsed: observable,
@@ -1226,6 +1238,8 @@ export class AppViewState {
       bufferTotalCount: computed,
       unplacedAgents: computed,
       reviewableRows: computed,
+      reviewSessionItemIds: computed,
+      reviewSessionRows: computed,
       detailId: computed,
       detailItem: computed,
       activeChatContext: computed,
@@ -1380,8 +1394,8 @@ export class AppViewState {
         nodeKind: node.nodeKind as ItemKind,
         status: node.status,
         frozen: node.isFrozenSelf,
-        frozenUntil: node.frozenUntil || null,
-        frozenSince: node.frozenSince || null,
+        leewayUntil: node.leewayUntil || null,
+        leewaySince: node.leewaySince || null,
         period: node.periodSpec || null,
         periodDays: node.periodDays || null,
         periodAnchor: node.periodAnchor || null,
@@ -1768,8 +1782,8 @@ export class AppViewState {
           effSettled,
           effPrivate,
           inPeriodicTemplate: ancInPeriodic,
-          derivedFrozenUntil: derived?.derivedFrozenUntil,
-          derivedFrozenSince: derived?.derivedFrozenSince,
+          derivedLeewayUntil: derived?.derivedLeewayUntil,
+          derivedLeewaySince: derived?.derivedLeewaySince,
           isBlocked,
           blockerCount,
           dependantCount,
@@ -1793,20 +1807,25 @@ export class AppViewState {
     return rows;
   }
 
-  /** True iff `nodeId` lives inside a Periodic template host's subtree. */
-  isInsidePeriodicTemplate(nodeId: string): boolean {
+  /** Nearest enclosing Periodic template host Folder, or null if outside any Periodic template. */
+  getEnclosingPeriodicHost(nodeId: string): FolderViewState | null {
     const start = this.getTreeNode(nodeId);
-    if (!start) return false;
+    if (!start) return null;
     let curId = start.parentId;
     const seen = new Set<string>([nodeId]);
     while (curId && curId !== TREE_ROOT_ID && curId !== BUFFER_ROOT_ID && !seen.has(curId)) {
       seen.add(curId);
       const anc = this.getTreeNode(curId);
       if (!anc) break;
-      if (anc.isPeriodicSelf) return true;
+      if (anc.nodeKind === "folder" && anc.isPeriodicSelf) return anc;
       curId = anc.parentId;
     }
-    return false;
+    return null;
+  }
+
+  /** True iff `nodeId` lives inside a Periodic template host's subtree. */
+  isInsidePeriodicTemplate(nodeId: string): boolean {
+    return this.getEnclosingPeriodicHost(nodeId) !== null;
   }
 
   /** Periodic host Folder referenced by a spawned item's `periodic-host` metadata, if still live. */
@@ -1828,7 +1847,7 @@ export class AppViewState {
     const check = (node: TreeNodeViewState) => {
       if (node.id === hostId) return;
       if ((node.metadata["periodic-host"] || "").trim() !== hostId) return;
-      const occ = (node.metadata["periodic-occ"] || "").trim() || node.frozenUntil;
+      const occ = (node.metadata["periodic-occ"] || "").trim() || node.leewayUntil;
       if (occ !== occIso) return;
       matching.push(node);
       matchIds.add(node.id);
@@ -1850,7 +1869,7 @@ export class AppViewState {
 
   /**
    * Compute a node's live priority score using the active formula,
-   * start/periodic date, and unified Planning Horizon.
+   * leeway/periodic date, and unified Planning Horizon.
    */
   computeNodePriority(
     node: TreeNodeViewState,
@@ -1866,7 +1885,15 @@ export class AppViewState {
         ? override.startDate
         : node.isPeriodicSelf
           ? node.nextDue
-          : node.frozenUntil;
+          : node.leewayUntil;
+    const effectiveLeewaySince =
+      override?.startDate !== undefined
+        ? override.startDate
+          ? override.startDate === node.leewayUntil && node.leewaySince
+            ? node.leewaySince
+            : today
+          : null
+        : node.leewaySince;
     const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
     const periodicHost = node.isPeriodicSelf ? null : this.getPeriodicHostForNode(node);
     const hasPeriodicOrigin = Boolean(
@@ -1877,7 +1904,7 @@ export class AppViewState {
       periodSpec: node.isPeriodicSelf ? node.periodSpec : (periodicHost?.periodSpec ?? null),
       periodDaysRaw: node.isPeriodicSelf ? node.periodDays : (periodicHost?.periodDays ?? null),
       startDate: startDateStr,
-      deferredSince: node.frozenSince,
+      leewaySince: effectiveLeewaySince,
       createdAt: node.createdAt,
       horizonDays: spanDays,
       horizonLabel: hLabel,
@@ -1928,7 +1955,7 @@ export class AppViewState {
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
 
         if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
-          const startDateStr = node.frozenUntil;
+          const startDateStr = node.leewayUntil;
           const dueNow = Boolean(startDateStr && startDateStr <= today);
           const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
 
@@ -2025,7 +2052,7 @@ export class AppViewState {
       eligibleForQueue = inActiveUnfrozenTree;
 
       const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
-      const startDateStr = node.isPeriodicSelf ? node.nextDue : node.frozenUntil;
+      const startDateStr = node.isPeriodicSelf ? node.nextDue : node.leewayUntil;
       const dueNow = Boolean(startDateStr && startDateStr <= today);
       const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
 
@@ -2279,8 +2306,8 @@ export class AppViewState {
         }
         visited.add(item.id);
         if (item.isPeriodicSelf) continue;
-        // A date on an unfrozen item schedules its start. A timed freeze also defers its children.
-        const hasTimedFreeze = item.isFrozenSelf && Boolean(item.frozenUntil);
+        // A date on an unfrozen item sets leeway. A timed freeze also defers its children.
+        const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
         if (isReviewableNode(item, hasTimedFreeze)) ids.add(item.id);
         if (!hasTimedFreeze) walk(item.id);
       }
@@ -2291,6 +2318,46 @@ export class AppViewState {
 
   get reviewableRows(): VisibleTreeRow[] {
     return this.visibleTreeRows.filter((r) => r.reviewable);
+  }
+
+  /**
+   * Active Review Mode session set: includes all currently unrated (`reviewable`) items
+   * plus any items that were in the Review session when it started and were rated during
+   * this session (so `↑`/`↓` can revisit them until Review Mode exits).
+   */
+  get reviewSessionItemIds(): ReadonlySet<string> {
+    if (!this.reviewMode || this.reviewSessionIds.length === 0) {
+      return this.reviewableItemIds;
+    }
+    const sessionSet = new Set(this.reviewSessionIds);
+    const childrenByParent = this.childrenByParentId;
+    const ids = new Set<string>();
+    const visited = new Set<string>();
+    const walk = (parentId: string) => {
+      for (const item of childrenByParent.get(parentId) || []) {
+        if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
+          continue;
+        }
+        visited.add(item.id);
+        if (item.isPeriodicSelf) continue;
+        const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
+        if (
+          isReviewableNode(item, hasTimedFreeze) ||
+          (sessionSet.has(item.id) && isReviewEligibleIgnoringImportance(item, hasTimedFreeze))
+        ) {
+          ids.add(item.id);
+        }
+        if (!hasTimedFreeze) walk(item.id);
+      }
+    };
+    walk(TREE_ROOT_ID);
+    return ids;
+  }
+
+  get reviewSessionRows(): VisibleTreeRow[] {
+    if (!this.reviewMode) return this.reviewableRows;
+    const sessionIds = this.reviewSessionItemIds;
+    return this.visibleTreeRows.filter((r) => sessionIds.has(r.item.id));
   }
 
   get detailId(): string | null {

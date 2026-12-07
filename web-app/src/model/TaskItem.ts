@@ -13,8 +13,8 @@ export interface TaskItemData extends TreeNodeData {
   importance: number;
   tomatoes: number;
   frozen: boolean;
-  frozen_until: string | null;
-  frozen_since: string | null;
+  leeway_until: string | null;
+  leeway_since: string | null;
   depends_on: string[];
   human_assignee: string | null;
   last_assignee_name: string | null;
@@ -45,8 +45,8 @@ export class TaskItem extends TreeNode<TaskItemData> {
       importance: opts?.importance ?? 0,
       tomatoes: opts?.tomatoes ?? 0,
       frozen: opts?.frozen ?? false,
-      frozen_until: opts?.frozen_until ?? null,
-      frozen_since: opts?.frozen_since ?? null,
+      leeway_until: opts?.leeway_until ?? null,
+      leeway_since: opts?.leeway_since ?? null,
       depends_on: opts?.depends_on ? [...opts.depends_on] : [],
       human_assignee: opts?.human_assignee ?? null,
       last_assignee_name: opts?.last_assignee_name ?? null,
@@ -75,11 +75,11 @@ export class TaskItem extends TreeNode<TaskItemData> {
   get frozen(): boolean {
     return this._data.frozen;
   }
-  get frozenUntil(): string | null {
-    return this._data.frozen_until;
+  get leewayUntil(): string | null {
+    return this._data.leeway_until;
   }
-  get frozenSince(): string | null {
-    return this._data.frozen_since;
+  get leewaySince(): string | null {
+    return this._data.leeway_since;
   }
   get dependsOn(): string[] {
     return this._data.depends_on || [];

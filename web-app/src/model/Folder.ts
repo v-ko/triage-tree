@@ -84,11 +84,12 @@ export interface FolderData extends TreeNodeData {
   period: string | null;
   period_days: string | null;
   period_anchor: string | null;
+  period_leeway: string | null;
   done: boolean;
   importance: number;
   frozen: boolean;
-  frozen_until: string | null;
-  frozen_since: string | null;
+  leeway_until: string | null;
+  leeway_since: string | null;
   depends_on: string[];
   t3_project_id: string | null;
   background: FolderBackground | null;
@@ -109,11 +110,12 @@ export class Folder extends TreeNode<FolderData> {
     period?: string | null;
     periodDays?: string | null;
     periodAnchor?: string | null;
+    periodLeeway?: string | null;
     done?: boolean;
     importance?: number;
     frozen?: boolean;
-    frozenUntil?: string | null;
-    frozenSince?: string | null;
+    leewayUntil?: string | null;
+    leewaySince?: string | null;
     dependsOn?: string[];
     t3ProjectId?: string | null;
     background?: FolderBackground | null;
@@ -137,11 +139,12 @@ export class Folder extends TreeNode<FolderData> {
       period: periodicFlag ? (opts.period ?? "1w") : null,
       period_days: periodicFlag ? (opts.periodDays ?? null) : null,
       period_anchor: periodicFlag ? (opts.periodAnchor ?? null) : null,
+      period_leeway: periodicFlag ? (opts.periodLeeway ?? null) : null,
       done: opts.done ?? false,
       importance: opts.importance ?? 0,
-      frozen: opts.frozen ?? Boolean(opts.frozenUntil),
-      frozen_until: opts.frozenUntil ?? null,
-      frozen_since: opts.frozenSince ?? null,
+      frozen: opts.frozen ?? false,
+      leeway_until: periodicFlag ? null : (opts.leewayUntil ?? null),
+      leeway_since: periodicFlag ? null : (opts.leewaySince ?? null),
       depends_on: opts.dependsOn ? [...opts.dependsOn] : [],
       t3_project_id: opts.t3ProjectId ?? null,
       background: projectFlag ? normalizeFolderBackground(opts.background) : null,
@@ -172,6 +175,9 @@ export class Folder extends TreeNode<FolderData> {
   get periodAnchor(): string | null {
     return this._data.period_anchor ?? null;
   }
+  get periodLeeway(): string | null {
+    return this._data.period_leeway ?? null;
+  }
   get done(): boolean {
     return Boolean(this._data.done);
   }
@@ -181,11 +187,11 @@ export class Folder extends TreeNode<FolderData> {
   get frozen(): boolean {
     return Boolean(this._data.frozen);
   }
-  get frozenUntil(): string | null {
-    return this._data.frozen_until ?? null;
+  get leewayUntil(): string | null {
+    return this._data.leeway_until ?? null;
   }
-  get frozenSince(): string | null {
-    return this._data.frozen_since ?? null;
+  get leewaySince(): string | null {
+    return this._data.leeway_since ?? null;
   }
   get dependsOn(): string[] {
     return this._data.depends_on ?? [];

@@ -344,7 +344,8 @@ def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> N
         assert act["status"] == "ready"
         assert act["importance"] == 7.5
         assert act["frozen"] is True
-        assert act["frozen_until"] == "2027-01-01"
+        assert act["leeway_until"] == "2027-01-01"
+        assert "frozen_until" not in act
         assert act["depends_on"] == ["c1", "other"]
         assert act["metadata"] == {"custom": "keepme"}
 
@@ -774,14 +775,72 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             ),
         ),
     )
+    conn.execute(
+        "INSERT INTO entities (id, type_name, data_json) VALUES (?, 'Suggestion', ?)",
+        (
+            "sugg-legacy-leeway",
+            json.dumps(
+                {
+                    "id": "sugg-legacy-leeway",
+                    "parent_id": SUGGESTIONS_ROOT_ID,
+                    "delta_json": json.dumps(
+                        {
+                            "sugg-new-item": [
+                                "sugg-new-item",
+                                {},
+                                {
+                                    "id": "sugg-new-item",
+                                    "parent_id": proj.id,
+                                    "rank": 9.0,
+                                    "created_at": "2026-04-01T00:00:00Z",
+                                    "title": "Suggested task",
+                                    "description": "",
+                                    "status": "ready",
+                                    "importance": 5.0,
+                                    "tomatoes": 0,
+                                    "frozen": False,
+                                    "frozen_until": "2026-04-10",
+                                    "frozen_since": "2026-04-01",
+                                    "depends_on": [],
+                                    "human_assignee": None,
+                                    "last_assignee_name": None,
+                                    "private": False,
+                                    "archived_at": None,
+                                    "external_ref": None,
+                                    "metadata": {},
+                                    "type_name": "TaskItem",
+                                },
+                            ]
+                        }
+                    ),
+                    "note": "Legacy suggestion with frozen_until",
+                    "rank": 1.0,
+                    "created_at": "2026-04-01T00:00:00Z",
+                    "type_name": "Suggestion",
+                }
+            ),
+        ),
+    )
     conn.commit()
     conn.close()
 
-    # 3. Restart storage: legacy periodic TaskItem migrates to Periodic Folder (period_anchor)
+    # 3. Restart storage: legacy periodic TaskItem migrates to Periodic Folder (period_anchor),
+    #    legacy Suggestion deltas rewrite frozen_until/since -> leeway_until/since,
     #    and startup spawns ONLY the single current cycle occurrence (no historical backlog flood)
     storage2 = StorageService(tmp_path)
     storage2.start()
     try:
+        from sivkit.storage.delta import Delta
+
+        sugg_row = storage2.store.find_one(id="sugg-legacy-leeway")
+        assert sugg_row is not None
+        migrated_delta = Delta.from_data(json.loads(sugg_row.delta_json))
+        storage2.store.apply_delta(migrated_delta)
+        applied_item = storage2.store.find_one(id="sugg-new-item")
+        assert isinstance(applied_item, TaskItem)
+        assert applied_item.leeway_until == "2026-04-10"
+        assert applied_item.leeway_since == "2026-04-01"
+
         thread = storage2.store.find_one(id="t3-legacy-row")
         assert isinstance(thread, T3Thread)
         assert thread.active_in_t3 is False
@@ -800,10 +859,10 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         ]
         assert len(spawned_from_legacy) == 1
         assert spawned_from_legacy[0].importance == 6.5
-        assert spawned_from_legacy[0].metadata.get("periodic-occ") == spawned_from_legacy[0].frozen_since
-        assert spawned_from_legacy[0].frozen_until > spawned_from_legacy[0].frozen_since
+        assert spawned_from_legacy[0].metadata.get("periodic-occ") == spawned_from_legacy[0].leeway_since
+        assert spawned_from_legacy[0].leeway_until > spawned_from_legacy[0].leeway_since
 
-        # 4. Purely derived template-children spawn, archive suppression, delete-to-respawn, and next cycle
+        # 4. Purely derived template-children spawn, periodic leeway overrides, archive suppression, delete-to-respawn, and next cycle
         # Freeze legacy host so synthetic `today` dates below only exercise `host`
         storage2.store.update_one(attrs.evolve(migrated, frozen=True))
         host = storage2.add_folder(
@@ -812,6 +871,7 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             is_periodic=True,
             period="1m",
             period_anchor="2026-04-01",
+            period_leeway="3d",
             importance=7.0,
         )
         tpl_folder = storage2.add_folder(title="Monthly run", parent_id=host.id)
@@ -820,6 +880,12 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             title="Send summary",
             parent_id=tpl_folder.id,
             depends_on=[tpl_a.id],
+            metadata={"periodic-leeway": "1 w"},
+        )
+        tpl_c = storage2.add_item(
+            title="Optional cleanup",
+            parent_id=tpl_folder.id,
+            metadata={"periodic-leeway": "none"},
         )
 
         # Before anchor date -> no auto-spawn
@@ -828,6 +894,7 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert storage2.spawn_periodic_items(today="2026-04-01") == 1
         updated_host = storage2.store.find_one(id=host.id)
         assert isinstance(updated_host, Folder) and updated_host.period_anchor == "2026-04-01"
+        assert updated_host.period_leeway == "3d"
 
         spawned_folders = [
             f
@@ -845,11 +912,21 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             (t for t in storage2.store.find(type=TaskItem, parent_id=sf.id) if isinstance(t, TaskItem)),
             key=lambda t: t.rank,
         )
-        assert [k.title for k in spawned_kids] == ["Export invoices", "Send summary"]
+        assert [k.title for k in spawned_kids] == [
+            "Export invoices",
+            "Send summary",
+            "Optional cleanup",
+        ]
         assert spawned_kids[0].importance == 8.0
         assert spawned_kids[1].importance == 7.0  # inherited from host
-        assert spawned_kids[0].frozen_since == "2026-04-01"
-        assert spawned_kids[0].frozen_until == "2026-05-01"  # leeway runs until next cycle
+        # tpl_a inherits host period_leeway="3d"; tpl_b overrides to "1w"; tpl_c overrides to "none"
+        assert spawned_kids[0].leeway_since == "2026-04-01"
+        assert spawned_kids[0].leeway_until == "2026-04-04"
+        assert spawned_kids[1].leeway_since == "2026-04-01"
+        assert spawned_kids[1].leeway_until == "2026-04-08"
+        assert "periodic-leeway" not in spawned_kids[1].metadata
+        assert spawned_kids[2].leeway_since is None
+        assert spawned_kids[2].leeway_until is None
         assert spawned_kids[1].depends_on == [spawned_kids[0].id]  # internal dep remapped!
         assert spawned_kids[0].id != tpl_a.id and spawned_kids[1].id != tpl_b.id
 
@@ -858,10 +935,24 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         storage2.store.update_one(attrs.evolve(sf, archived_at="2026-04-10T00:00:00Z"))
         assert storage2.spawn_periodic_items(today="2026-04-20") == 0
 
-        # Hard-deleting the spawned occurrence allows startup/spawn check to recreate it
+        # Hard-deleting the spawned occurrence allows late spawn on Apr 20 using occ_iso=Apr 1 (not Apr 20!)
         for n in [*spawned_kids, sf]:
             storage2.store.remove_one(n)
         assert storage2.spawn_periodic_items(today="2026-04-20") == 1
+        late_sf = next(
+            f
+            for f in storage2.store.find(type=Folder, parent_id=proj.id)
+            if isinstance(f, Folder)
+            and f.metadata.get("periodic-host") == host.id
+            and f.metadata.get("periodic-occ") == "2026-04-01"
+        )
+        late_a = next(
+            t
+            for t in storage2.store.find(type=TaskItem, parent_id=late_sf.id)
+            if isinstance(t, TaskItem) and t.title == "Export invoices"
+        )
+        assert late_a.leeway_since == "2026-04-01"
+        assert late_a.leeway_until == "2026-04-04"
 
         # Next cycle (May 1) spawns a fresh May occurrence cleanly
         assert storage2.spawn_periodic_items(today="2026-05-01") == 1
@@ -875,22 +966,22 @@ def test_set_issue_status_rest_and_mcp_workflow(tmp_path: Path) -> None:
         # 1. Seed a frozen TaskItem and a plain tree Note
         issue = client.post(
             "/api/items",
-            json={"title": "Impl status flow", "frozen": True, "frozen_until": "2026-12-30"},
+            json={"title": "Impl status flow", "frozen": True, "leeway_until": "2026-12-30"},
         ).json()
         tree_note = client.post(
             "/api/notes",
             json={"text": "Quick note idea\nDetails here"},
         ).json()
 
-        # 2. REST PATCH transitions frozen issue -> in-progress (clears frozen, keeps frozen_until)
+        # 2. REST PATCH transitions frozen issue -> in-progress (clears frozen, keeps leeway_until)
         r1 = client.patch(f"/api/items/{issue['id']}/status", json={"status": "in-progress"})
         assert r1.status_code == 200
         body1 = r1.json()
         assert body1["status"] == "in-progress"
         assert body1["frozen"] is False
-        assert body1["frozen_until"] == "2026-12-30"
+        assert body1["leeway_until"] == "2026-12-30"
 
-        # 3. MCP triage_set_issue_status transitions to qa-needed, then done (clears frozen_until)
+        # 3. MCP triage_set_issue_status transitions to qa-needed, then done (clears leeway_until)
         mcp_qa = client.post(
             "/mcp",
             json={
@@ -910,7 +1001,7 @@ def test_set_issue_status_rest_and_mcp_workflow(tmp_path: Path) -> None:
         r_done = client.patch(f"/api/items/{issue['id']}/status", json={"status": "done"})
         assert r_done.status_code == 200
         assert r_done.json()["status"] == "done"
-        assert r_done.json()["frozen_until"] is None
+        assert r_done.json()["leeway_until"] is None
 
         # 4. Setting status on a Note auto-promotes it in-place (same ID) to TaskItem
         r_prom = client.patch(f"/api/items/{tree_note['id']}/status", json={"status": "in-progress"})

@@ -13,6 +13,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "moduleDetection": "force",

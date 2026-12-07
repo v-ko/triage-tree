@@ -34,6 +34,7 @@ const ACTION_LABELS: Record<string, string> = {
   spawnCurrentPeriodicOccurrence: "Spawn current occurrence",
   spawnNextPeriodicOccurrence: "Spawn next occurrence",
   setDueDate: "Set leeway",
+  setTemplateLeeway: "Set template leeway",
   setImportance: "Set importance",
   setImportanceSelected: "Set importance",
   rescaleImportances: "Rescale importance",

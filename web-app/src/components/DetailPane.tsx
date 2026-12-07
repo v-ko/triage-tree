@@ -8,6 +8,10 @@ import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
   computePeriodicSchedule,
+  formatLeewaySpecHuman,
+  normalizeLeewaySpec,
+  parsePeriodSpec,
+  type PeriodSpec,
   todayIso,
   type IssueStatus,
 } from "../model/TaskItem";
@@ -72,10 +76,11 @@ function draftFromItem(item: TreeNodeViewState, state: AppViewState): DetailDraf
     importance: item.importance,
     frozen: item.isFrozenSelf,
     hot: item.isHotSelf,
-    frozenUntil: item.frozenUntil,
+    leewayUntil: item.leewayUntil,
     period: item.periodSpec,
     periodDays: item.periodDays,
     periodAnchor: item.periodAnchor,
+    periodLeeway: item.periodLeeway,
     t3ProjectId: item.t3ProjectId,
     repoPath: isProject ? (state.getProjectWorkspace(item.id)?.repoPath ?? "") : "",
     background: item.background ? { ...item.background } : null,
@@ -105,10 +110,11 @@ function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
     a.importance === b.importance &&
     a.frozen === b.frozen &&
     a.hot === b.hot &&
-    a.frozenUntil === b.frozenUntil &&
+    a.leewayUntil === b.leewayUntil &&
     a.period === b.period &&
     a.periodDays === b.periodDays &&
     a.periodAnchor === b.periodAnchor &&
+    a.periodLeeway === b.periodLeeway &&
     a.t3ProjectId === b.t3ProjectId &&
     a.repoPath === b.repoPath &&
     areFolderBackgroundsEqual(a.background, b.background) &&
@@ -396,7 +402,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const draftIsNote = activeDraft.kind === "note";
   const isStoredFolder = item.nodeKind === "folder";
   const isStoredIssue = item.nodeKind === "issue";
-  const inPeriodicTemplate = state.isInsidePeriodicTemplate(item.id);
+  const enclosingPeriodicHost = state.getEnclosingPeriodicHost(item.id);
+  const inPeriodicTemplate = enclosingPeriodicHost !== null;
 
   const handleUploadProjectBackground = async (file: Blob) => {
     if (bgUploading) return;
@@ -931,16 +938,18 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               period={activeDraft.period}
               periodDays={activeDraft.periodDays}
               periodAnchor={activeDraft.periodAnchor}
+              periodLeeway={activeDraft.periodLeeway}
               createdAt={item.createdAt}
               canSpawn={canSpawnHost}
               currentSpawnedNodes={currentSpawnedNodes}
               nextSpawnedNodes={nextSpawnedNodes}
-              onCommit={(period, periodAnchor, periodDays) =>
+              onCommit={(period, periodAnchor, periodDays, periodLeeway) =>
                 updateDraft((cur) => ({
                   ...cur,
                   period,
                   periodAnchor,
                   periodDays,
+                  periodLeeway,
                 }))
               }
               onSpawnCurrent={() => {
@@ -1004,12 +1013,106 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
+        {!draftIsPeriodic && inPeriodicTemplate && !draftIsFolder && (() => {
+          const ownSpec = normalizeLeewaySpec(activeDraft.metadata["periodic-leeway"], true);
+          const tplMode: "inherit" | "cycle" | "none" | "custom" = !ownSpec
+            ? "inherit"
+            : ownSpec === "cycle"
+              ? "cycle"
+              : ownSpec === "none"
+                ? "none"
+                : "custom";
+          const parsedTpl =
+            tplMode === "custom"
+              ? ownSpec === "0d"
+                ? { count: 0, unit: "d" as PeriodSpec["unit"] }
+                : (parsePeriodSpec(ownSpec) ?? { count: 3, unit: "d" as PeriodSpec["unit"] })
+              : { count: 3, unit: "d" as PeriodSpec["unit"] };
+          const setTplLeeway = (val: string) => {
+            const norm = normalizeLeewaySpec(val, true);
+            updateDraft((cur) => {
+              const nextMeta = { ...cur.metadata };
+              if (norm) nextMeta["periodic-leeway"] = norm;
+              else delete nextMeta["periodic-leeway"];
+              return {
+                ...cur,
+                metadata: nextMeta,
+              };
+            });
+          };
+          const commitTplCustom = (nextCount: number, nextUnit: PeriodSpec["unit"]) => {
+            const safeCount = Math.max(
+              0,
+              Math.min(999, Math.round(Number.isFinite(nextCount) ? nextCount : 0))
+            );
+            setTplLeeway(safeCount === 0 ? "0d" : `${safeCount}${nextUnit}`);
+          };
+          const hostLabel = formatLeewaySpecHuman(enclosingPeriodicHost?.periodLeeway);
+          return (
+            <div>
+              <span className="detail-label">Leeway (per spawn)</span>
+              <div className="gcal-repeat-card">
+                <div className="gcal-every-row">
+                  <select
+                    className="gcal-unit-select"
+                    aria-label="Template item leeway mode"
+                    value={tplMode}
+                    onChange={(e) => {
+                      const mode = e.target.value as "inherit" | "cycle" | "none" | "custom";
+                      if (mode === "inherit") setTplLeeway("");
+                      else if (mode === "cycle") setTplLeeway("cycle");
+                      else if (mode === "none") setTplLeeway("none");
+                      else commitTplCustom(parsedTpl.count, parsedTpl.unit);
+                    }}
+                  >
+                    <option value="inherit">Inherit host ({hostLabel})</option>
+                    <option value="cycle">Full cycle</option>
+                    <option value="custom">Custom</option>
+                    <option value="none">None</option>
+                  </select>
+                  {tplMode === "custom" && (
+                    <>
+                      <input
+                        type="number"
+                        className="gcal-count-input"
+                        aria-label="Template item leeway count"
+                        min={0}
+                        max={999}
+                        value={parsedTpl.count}
+                        onChange={(e) =>
+                          commitTplCustom(Number(e.target.value), parsedTpl.unit)
+                        }
+                      />
+                      <select
+                        className="gcal-unit-select"
+                        aria-label="Template item leeway unit"
+                        value={parsedTpl.unit}
+                        onChange={(e) =>
+                          commitTplCustom(
+                            parsedTpl.count === 0 && e.target.value !== "d" ? 1 : parsedTpl.count,
+                            e.target.value as PeriodSpec["unit"]
+                          )
+                        }
+                      >
+                        <option value="d">{parsedTpl.count === 1 ? "day" : "days"}</option>
+                        <option value="w">{parsedTpl.count === 1 ? "week" : "weeks"}</option>
+                        <option value="m">{parsedTpl.count === 1 ? "month" : "months"}</option>
+                        <option value="y">{parsedTpl.count === 1 ? "year" : "years"}</option>
+                      </select>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {!draftIsPeriodic && !inPeriodicTemplate && (
           <DurationControl
             kind="due"
             label="Leeway"
-            enabled={Boolean(activeDraft.frozenUntil)}
-            until={activeDraft.frozenUntil}
+            enabled={Boolean(activeDraft.leewayUntil)}
+            until={activeDraft.leewayUntil}
             allowIndefinite={false}
             onCommit={(enabled, until) =>
               updateDraft((cur) => {
@@ -1017,7 +1120,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 return {
                   ...cur,
                   kind: nextUntil && cur.kind === "note" ? "issue" : cur.kind,
-                  frozenUntil: nextUntil,
+                  leewayUntil: nextUntil,
                 };
               })
             }
@@ -1336,7 +1439,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                     ...cur,
                     done: true,
                     frozen: false,
-                    frozenUntil: "",
+                    leewayUntil: "",
                   }))
                 }
               >
@@ -1370,8 +1473,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                       status: val,
                       done: val === "done",
                       ...(val ? { frozen: false } : {}),
-                      ...(val === "done" || val === "rejected" ? { frozenUntil: "" } : {}),
-                      ...(val === "rejected" ? { period: "", periodDays: "", periodAnchor: "" } : {}),
+                      ...(val === "done" || val === "rejected" ? { leewayUntil: "" } : {}),
+                      ...(val === "rejected" ? { period: "", periodDays: "", periodAnchor: "", periodLeeway: "" } : {}),
                     }))
                   }
                 >
@@ -1410,7 +1513,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                     ...(k === "periodic"
                       ? {
                           done: false,
-                          frozenUntil: "",
+                          leewayUntil: "",
                           period: cur.period || "1w",
                           periodAnchor: cur.periodAnchor || todayIso(),
                         }

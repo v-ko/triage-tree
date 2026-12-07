@@ -13,8 +13,9 @@ import { ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
 export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }) => {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const rev = state.reviewableRows;
+  const rev = state.reviewSessionRows;
   const pos = state.reviewMode ? rev.findIndex((r) => r.item.id === state.reviewId) : -1;
+  const unratedRemaining = state.reviewableItemIds.size;
   const linking = state.linkingDep;
   const linkingItem = linking ? state.getTreeNode(linking.itemId) : null;
   const settledItemCount = state.archivableSettledItems.length;
@@ -116,7 +117,10 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
       <div className="spacer" />
       {state.reviewMode && (
         <div className="review-nav-group">
-          <span className="review-progress">
+          <span
+            className="review-progress"
+            title={`${unratedRemaining} unrated ${unratedRemaining === 1 ? "item" : "items"} remaining`}
+          >
             {rev.length ? `${pos >= 0 ? pos + 1 : 0} / ${rev.length}` : "0 / 0"}
           </span>
           <button

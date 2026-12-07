@@ -1,6 +1,6 @@
-import { parsePeriodDays, parsePeriodSpec } from "./taskLogic";
+import { parsePeriodDays, parsePeriodSpec } from "./taskLogic.ts";
 
-export type PriorityFormulaId = "z" | "h" | "w" | "e" | "c";
+export type PriorityFormulaId = "z" | "h" | "w" | "e" | "c" | "i" | "l";
 
 export interface PriorityScoreInput {
   /** Task importance rating (0..10). */
@@ -37,6 +37,8 @@ export interface PriorityFormulaSpec {
   reasoning: string;
   /** Score for a scheduled task given clamped importance I in [0, 10] and normalized τ = Δt / P. */
   evaluateScheduled: (importance: number, tau: number) => number;
+  /** Optional score when leeway is unset (defaults to `importance`). */
+  evaluateUnscheduled?: (importance: number) => number;
 }
 
 const DAY_MS = 86_400_000;
@@ -77,12 +79,32 @@ export function computeReferencePeriodDays(opts: {
   periodSpec?: string | null;
   periodDaysRaw?: string | null;
   startDate?: string | null;
-  deferredSince?: string | null;
+  leewaySince?: string | null;
   createdAt?: string | null;
   horizonDays?: number;
   horizonLabel?: string;
   fallbackDays?: number;
 }): { days: number | null; source: string } {
+  const start = (opts.startDate || "").trim();
+  const since = (opts.leewaySince || "").trim();
+
+  // Spawned periodic items carry their own leeway window (`leewaySince` -> `startDate`);
+  // use that span directly so custom periodic leeways (e.g. 3d on a monthly task) scale cleanly.
+  if (
+    opts.isPeriodic &&
+    start &&
+    /^\d{4}-\d{2}-\d{2}$/.test(start) &&
+    since &&
+    /^\d{4}-\d{2}-\d{2}$/.test(since)
+  ) {
+    const span = daysBetweenIso(since, start);
+    if (span !== null && span >= 0) {
+      return span === 0
+        ? { days: 1, source: "same-day leeway (1d)" }
+        : { days: span, source: `leeway span ${span}d` };
+    }
+  }
+
   if (opts.isPeriodic) {
     const parsed = parsePeriodSpec(opts.periodSpec);
     if (parsed) {
@@ -108,20 +130,8 @@ export function computeReferencePeriodDays(opts: {
     }
   }
 
-  const start = (opts.startDate || "").trim();
   if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
     return { days: null, source: "unscheduled" };
-  }
-
-  // Fallback for spawned periodic items whose template host was deleted: use the stamped cadence span.
-  if (opts.isPeriodic) {
-    const since = (opts.deferredSince || "").trim();
-    if (since && /^\d{4}-\d{2}-\d{2}$/.test(since)) {
-      const span = daysBetweenIso(since, start);
-      if (span !== null && span >= 1) {
-        return { days: span, source: `period span ${span}d` };
-      }
-    }
   }
 
   if (opts.horizonDays && opts.horizonDays > 0) {
@@ -133,11 +143,10 @@ export function computeReferencePeriodDays(opts: {
     };
   }
 
-  const since = (opts.deferredSince || "").trim();
   if (since && /^\d{4}-\d{2}-\d{2}$/.test(since)) {
     const span = daysBetweenIso(since, start);
     if (span !== null && span >= 1) {
-      return { days: span, source: `deferred ${span}d (${since} → ${start})` };
+      return { days: span, source: `leeway ${span}d (${since} → ${start})` };
     }
   }
 
@@ -221,6 +230,28 @@ export const PRIORITY_FORMULAS: readonly PriorityFormulaSpec[] = [
       return clamp(base * 1.25 * Math.exp(-0.75 * tau), 0, 10);
     },
   },
+  {
+    id: "i",
+    letter: "i",
+    name: "Importance (Passthrough)",
+    shortName: "Importance",
+    formulaText: "I",
+    reasoning:
+      "Direct passthrough using Importance alone (0–10), ignoring leeway dates so the queue ranks purely by rated importance.",
+    evaluateScheduled: (I) => clamp(I, 0, 10),
+    evaluateUnscheduled: (I) => clamp(I, 0, 10),
+  },
+  {
+    id: "l",
+    letter: "l",
+    name: "Leeway (Passthrough)",
+    shortName: "Leeway",
+    formulaText: "clamp(10·(1 − τ), 0, 10)  |  no leeway: 0",
+    reasoning:
+      "Direct passthrough using Leeway urgency alone (10 at/past leeway end, 0 at/beyond full span P or when no leeway is set), ignoring importance.",
+    evaluateScheduled: (_I, tau) => clamp(10 * (1 - tau), 0, 10),
+    evaluateUnscheduled: () => 0,
+  },
 ];
 
 const FORMULA_BY_ID: Record<PriorityFormulaId, PriorityFormulaSpec> = {
@@ -229,6 +260,8 @@ const FORMULA_BY_ID: Record<PriorityFormulaId, PriorityFormulaSpec> = {
   w: PRIORITY_FORMULAS[2],
   e: PRIORITY_FORMULAS[3],
   c: PRIORITY_FORMULAS[4],
+  i: PRIORITY_FORMULAS[5],
+  l: PRIORITY_FORMULAS[6],
 };
 
 export function formatFormulaTooltip(spec: PriorityFormulaSpec): string {
@@ -266,8 +299,7 @@ export function computePriorityScore(
     tau = input.daysToStart / input.periodDays;
     rawScore = spec.evaluateScheduled(clampedImp, tau);
   } else {
-    // Unscheduled item: no start-date pressure, priority equals importance
-    rawScore = clampedImp;
+    rawScore = spec.evaluateUnscheduled ? spec.evaluateUnscheduled(clampedImp) : clampedImp;
   }
 
   const score = Math.round(rawScore * 10) / 10;
@@ -280,7 +312,9 @@ export function computePriorityScore(
     `${spec.letter} — ${spec.name}`,
     `Formula: ${spec.formulaText}`,
   ];
-  if (tau !== null && input.daysToStart !== null && input.periodDays !== null) {
+  if (spec.id === "i") {
+    lines.push("Inputs: passthrough — ignores leeway, priority equals importance");
+  } else if (tau !== null && input.daysToStart !== null && input.periodDays !== null) {
     const leewayDesc =
       input.daysToStart === 0
         ? "0d (no leeway left)"
@@ -290,6 +324,8 @@ export function computePriorityScore(
     lines.push(
       `Inputs: Δt = ${leewayDesc}, P = ${input.periodDays}d (${input.periodSource}) → τ = Δt/P = ${tau.toFixed(2)}`
     );
+  } else if (spec.id === "l") {
+    lines.push("Inputs: no leeway → priority 0.0 (Leeway passthrough)");
   } else {
     lines.push("Inputs: no leeway → priority equals importance");
   }

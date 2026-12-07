@@ -31,11 +31,14 @@ import {
   formatPeriodDays,
   isFrozenTask,
   isReviewableNode,
+  isReviewEligibleIgnoringImportance,
   type IssueStatus,
   type ItemKind,
+  normalizeLeewaySpec,
   normalizePeriodSpec,
   parsePeriodDays,
   PriorityHorizon,
+  resolvePeriodicLeeway,
   softmaxRescaleImportances,
   TaskItem,
   todayIso,
@@ -88,10 +91,11 @@ export interface DetailDraft {
   importance: number;
   frozen: boolean;
   hot: boolean;
-  frozenUntil: string;
+  leewayUntil: string;
   period: string;
   periodDays: string;
   periodAnchor: string;
+  periodLeeway: string;
   t3ProjectId: string;
   repoPath: string;
   background: FolderBackground | null;
@@ -196,7 +200,8 @@ export function ensureIssueOrFolderInStore(
 function collectStoreTreeRows(
   store: TriageStore,
   hidePrivate: boolean,
-  collapsedIds: ReadonlySet<string>
+  collapsedIds: ReadonlySet<string>,
+  sessionIds: ReadonlySet<string> = new Set()
 ): StoreRowSummary[] {
   const childrenByParent = new Map<string, AnyTreeNode[]>();
 
@@ -220,35 +225,45 @@ function collectStoreTreeRows(
   const rows: StoreRowSummary[] = [];
   const visited = new Set<string>();
 
-  const walk = (parentId: string, ancestorTimedFreeze: boolean) => {
+  const walk = (parentId: string, ancestorTimedFreeze: boolean, inPeriodicTemplate: boolean) => {
     for (const node of TreeNode.sortByRank(childrenByParent.get(parentId) || [])) {
       if (visited.has(node.id)) continue;
       visited.add(node.id);
+      const isPeriodicHost = node instanceof Folder && node.isPeriodic;
       const hasTimedFreeze =
         ancestorTimedFreeze ||
-        (!(node instanceof Note) && node.frozen && Boolean(node.frozenUntil));
-      const reviewable = isReviewableNode(
-        {
-          nodeKind: node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note",
-          status: node instanceof TaskItem ? node.status : "",
-          importance: node instanceof TaskItem ? node.importance : 0,
-          metadata: node.metadata,
-        },
-        hasTimedFreeze
-      );
+        (!(node instanceof Note) && node.frozen && Boolean(node.leewayUntil));
+      const nodeSummary = {
+        nodeKind: (node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note") as ItemKind,
+        status: node instanceof TaskItem ? node.status : ("" as IssueStatus),
+        importance: node instanceof TaskItem ? node.importance : 0,
+        metadata: node.metadata,
+      };
+      const reviewable =
+        !inPeriodicTemplate &&
+        !isPeriodicHost &&
+        (isReviewableNode(nodeSummary, hasTimedFreeze) ||
+          (sessionIds.has(node.id) &&
+            isReviewEligibleIgnoringImportance(nodeSummary, hasTimedFreeze)));
       rows.push({ id: node.id, reviewable });
       if (!collapsedIds.has(node.id)) {
-        walk(node.id, hasTimedFreeze);
+        walk(node.id, hasTimedFreeze, inPeriodicTemplate || isPeriodicHost);
       }
     }
   };
-  walk(TREE_ROOT_ID, false);
+  walk(TREE_ROOT_ID, false, false);
   return rows;
 }
 
 function advanceReviewAfterMutation(state: AppViewState, prevRowIdx: number | null): void {
   if (!state.reviewMode) return;
-  const rows = collectStoreTreeRows(triage.storage.store, state.hidePrivate, state.collapsedIds);
+  const sessionSet = new Set(state.reviewSessionIds);
+  const rows = collectStoreTreeRows(
+    triage.storage.store,
+    state.hidePrivate,
+    state.collapsedIds,
+    sessionSet
+  );
   const reviewable = rows.filter((r) => r.reviewable);
   if (reviewable.length === 0) {
     state.reviewId = null;
@@ -653,19 +668,47 @@ class TreeActions {
     const cleanUntil = until.trim();
     if (cleanUntil) {
       const nextSince =
-        target.frozenUntil === cleanUntil && target.frozenSince ? target.frozenSince : todayIso();
+        target.leewayUntil === cleanUntil && target.leewaySince ? target.leewaySince : todayIso();
       target.replace({
-        frozen_until: cleanUntil,
-        frozen_since: nextSince,
+        leeway_until: cleanUntil,
+        leeway_since: nextSince,
       });
     } else {
       target.replace({
-        frozen_until: null,
-        frozen_since: null,
+        leeway_until: null,
+        leeway_since: null,
       });
     }
     store.updateOne(target);
     if (prevIdx !== null) advanceReviewAfterMutation(state, prevIdx);
+  }
+
+  @action
+  setTemplateLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
+    const store = triage.storage.store;
+    const existing = store.getNode(id);
+    if (!existing || existing instanceof Folder) return;
+    const norm = normalizeLeewaySpec(leewaySpec, true);
+    const prev = normalizeLeewaySpec(
+      existing.metadata ? String(existing.metadata["periodic-leeway"] ?? "") : "",
+      true
+    );
+    if (norm === prev && (!norm ? !("periodic-leeway" in (existing.metadata || {})) : true)) {
+      return;
+    }
+    if (existing instanceof TaskItem) {
+      const nextMeta = { ...existing.metadata };
+      if (norm) nextMeta["periodic-leeway"] = norm;
+      else delete nextMeta["periodic-leeway"];
+      existing.replace({ metadata: nextMeta });
+      store.updateOne(existing);
+    } else {
+      const nextMeta: Record<string, unknown> = { ...existing.metadata };
+      if (norm) nextMeta["periodic-leeway"] = norm;
+      else delete nextMeta["periodic-leeway"];
+      existing.replace({ metadata: nextMeta, modified_at: new Date().toISOString() });
+      store.updateOne(existing);
+    }
   }
 
   @action
@@ -674,7 +717,8 @@ class TreeActions {
     id: string,
     period: string,
     periodAnchor: string,
-    periodDays?: string
+    periodDays?: string,
+    periodLeeway?: string
   ): void {
     const store = triage.storage.store;
     const existing = store.getNode(id);
@@ -700,12 +744,15 @@ class TreeActions {
       cleanAnchor && /^\d{4}-\d{2}-\d{2}$/.test(cleanAnchor)
         ? cleanAnchor
         : folder.periodAnchor || folder.createdAt.slice(0, 10) || todayIso();
+    const rawLeeway = periodLeeway !== undefined ? periodLeeway : folder.periodLeeway;
+    const normLeeway = normalizeLeewaySpec(rawLeeway, false);
     folder.replace({
       is_project: false,
       is_periodic: true,
       period: norm,
       period_days: normDays || null,
       period_anchor: resolvedAnchor,
+      period_leeway: normLeeway || null,
     });
     store.updateOne(folder);
   }
@@ -727,7 +774,8 @@ class TreeActions {
     const sched = computePeriodicSchedule(norm, host.periodDays, anchor, todayIso());
     if (!sched) return;
     const occIso = mode === "current" ? sched.current : sched.next;
-    const leewayUntil = mode === "current" ? sched.next : sched.following;
+    const nextOccIso = mode === "current" ? sched.next : sched.following;
+    const hostLeeway = resolvePeriodicLeeway(occIso, nextOccIso, host.periodLeeway);
 
     const changes: Change[] = [];
 
@@ -741,7 +789,7 @@ class TreeActions {
       if ((ent.metadata["periodic-host"] || "").trim() !== host.id) continue;
       const entOcc =
         (ent.metadata["periodic-occ"] || "").trim() ||
-        (ent instanceof TaskItem ? ent.frozenUntil || "" : "");
+        (ent instanceof TaskItem ? ent.leewayUntil || "" : "");
       if (entOcc !== occIso) continue;
       existingMatched.push(ent);
       existingMatchedIds.add(ent.id);
@@ -849,8 +897,8 @@ class TreeActions {
         status: "ready",
         importance: host.importance,
         frozen: false,
-        frozen_until: leewayUntil,
-        frozen_since: occIso,
+        leeway_until: hostLeeway.leewayUntil,
+        leeway_since: hostLeeway.leewaySince,
         private: host.isPrivate,
         created_at: nowIso,
         metadata: { "periodic-host": host.id, "periodic-occ": occIso },
@@ -905,8 +953,8 @@ class TreeActions {
             done: false,
             importance: tpl.importance,
             frozen: false,
-            frozenUntil: null,
-            frozenSince: null,
+            leewayUntil: null,
+            leewaySince: null,
             dependsOn: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             t3ProjectId: tpl.t3ProjectId,
             background: tpl.isProject && tpl.background ? { ...tpl.background } : null,
@@ -921,6 +969,17 @@ class TreeActions {
               ? tpl.status
               : "ready";
           const imp = tpl.importance > 0 ? tpl.importance : host.importance;
+          const nextMeta = { ...tpl.metadata };
+          const rawChildLeeway = (nextMeta["periodic-leeway"] || "").trim();
+          const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
+          delete nextMeta["periodic-leeway"];
+          nextMeta["periodic-host"] = host.id;
+          nextMeta["periodic-occ"] = occIso;
+          const itemLeeway = resolvePeriodicLeeway(
+            occIso,
+            nextOccIso,
+            normChildLeeway || host.periodLeeway
+          );
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
@@ -929,13 +988,13 @@ class TreeActions {
             importance: imp,
             tomatoes: 0,
             frozen: false,
-            frozen_until: leewayUntil,
-            frozen_since: occIso,
+            leeway_until: itemLeeway.leewayUntil,
+            leeway_since: itemLeeway.leewaySince,
             depends_on: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             human_assignee: tpl.humanAssignee,
             last_assignee_name: null,
             private: tpl.isPrivate || host.isPrivate,
-            metadata: { ...tpl.metadata, "periodic-host": host.id, "periodic-occ": occIso },
+            metadata: nextMeta,
           });
           changes.push(Change.create(cloned));
         } else if (!tpl.url) {
@@ -946,8 +1005,16 @@ class TreeActions {
           for (const [k, v] of Object.entries(tpl.metadata)) {
             if (v !== undefined && v !== null) strMeta[k] = String(v);
           }
+          const rawChildLeeway = (strMeta["periodic-leeway"] || "").trim();
+          const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
+          delete strMeta["periodic-leeway"];
           strMeta["periodic-host"] = host.id;
           strMeta["periodic-occ"] = occIso;
+          const noteLeeway = resolvePeriodicLeeway(
+            occIso,
+            nextOccIso,
+            normChildLeeway || host.periodLeeway
+          );
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
@@ -956,8 +1023,8 @@ class TreeActions {
             importance: host.importance,
             tomatoes: 0,
             frozen: false,
-            frozen_until: leewayUntil,
-            frozen_since: occIso,
+            leeway_until: noteLeeway.leewayUntil,
+            leeway_since: noteLeeway.leewaySince,
             depends_on: [],
             human_assignee: null,
             last_assignee_name: null,
@@ -1005,13 +1072,15 @@ class TreeActions {
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
     const clamped = clampImportance(value);
-    const prevIdx =
-      state.reviewMode && state.reviewId === id
-        ? state.visibleTreeRows.findIndex((r) => r.item.id === id)
-        : null;
+    if (
+      state.reviewMode &&
+      !state.reviewSessionIds.includes(id) &&
+      (state.reviewId === id || state.reviewableItemIds.has(id))
+    ) {
+      state.reviewSessionIds = [...state.reviewSessionIds, id];
+    }
     target.replace({ importance: clamped });
     store.updateOne(target);
-    if (prevIdx !== null) advanceReviewAfterMutation(state, prevIdx);
   }
 
   @action
@@ -1091,7 +1160,7 @@ class TreeActions {
     if (!node) return;
     const currentlyFrozen =
       (node instanceof TaskItem || node instanceof Folder) &&
-      isFrozenTask({ frozen: node.frozen, frozenUntil: node.frozenUntil });
+      isFrozenTask({ frozen: node.frozen });
     this.setFreezeState(state, id, !currentlyFrozen);
   }
 
@@ -1183,6 +1252,7 @@ class TreeActions {
           period,
           period_days: existing.periodDays,
           period_anchor: periodAnchor,
+          period_leeway: existing.periodLeeway,
           done: false,
         });
       } else {
@@ -1192,6 +1262,7 @@ class TreeActions {
           period: null,
           period_days: null,
           period_anchor: null,
+          period_leeway: null,
         });
       }
       store.updateOne(existing);
@@ -1231,11 +1302,12 @@ class TreeActions {
         period: defPeriod,
         periodDays: null,
         periodAnchor: defAnchor,
+        periodLeeway: null,
         done: !wantsPeriodicFlag && existing instanceof TaskItem ? existing.status === "done" : false,
         importance: existing instanceof TaskItem ? existing.importance : 0,
         frozen: existing instanceof TaskItem ? existing.frozen : false,
-        frozenUntil: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.frozenUntil : null,
-        frozenSince: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.frozenSince : null,
+        leewayUntil: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.leewayUntil : null,
+        leewaySince: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.leewaySince : null,
         dependsOn: existing instanceof TaskItem ? existing.dependsOn : [],
         isPrivate: existing.isPrivate,
         archivedAt: existing.archivedAt,
@@ -1250,8 +1322,8 @@ class TreeActions {
         status: existing instanceof Folder && existing.done ? "done" : "",
         importance: existing instanceof Folder ? existing.importance : 0,
         frozen: existing instanceof Folder ? existing.frozen : false,
-        frozen_until: existing instanceof Folder ? existing.frozenUntil : null,
-        frozen_since: existing instanceof Folder ? existing.frozenSince : null,
+        leeway_until: existing instanceof Folder ? existing.leewayUntil : null,
+        leeway_since: existing instanceof Folder ? existing.leewaySince : null,
         depends_on: existing instanceof Folder ? existing.dependsOn : [],
         private: existing.isPrivate,
         archived_at: existing.archivedAt,
@@ -1343,14 +1415,14 @@ class TreeActions {
     if (effHot) cleanMeta.hot = "true";
     else delete cleanMeta.hot;
 
-    const cleanUntil = draft.frozenUntil.trim();
-    const existingFrozenUntil =
-      existing instanceof TaskItem || existing instanceof Folder ? existing.frozenUntil : null;
-    const existingFrozenSince =
-      existing instanceof TaskItem || existing instanceof Folder ? existing.frozenSince : null;
+    const cleanUntil = draft.leewayUntil.trim();
+    const existingLeewayUntil =
+      existing instanceof TaskItem || existing instanceof Folder ? existing.leewayUntil : null;
+    const existingLeewaySince =
+      existing instanceof TaskItem || existing instanceof Folder ? existing.leewaySince : null;
     const nextDueSince = cleanUntil
-      ? existingFrozenUntil === cleanUntil && existingFrozenSince
-        ? existingFrozenSince
+      ? existingLeewayUntil === cleanUntil && existingLeewaySince
+        ? existingLeewaySince
         : todayIso()
       : null;
 
@@ -1386,6 +1458,7 @@ class TreeActions {
           ? cleanAnchor
           : todayIso()
         : null;
+      const resolvedLeeway = isPeriodicFlag ? normalizeLeewaySpec(draft.periodLeeway, false) || null : null;
       const nextDone = isPeriodicFlag ? false : Boolean(draft.done);
       if (nextDone) delete cleanMeta.hot;
       const nextFolder = Folder.create({
@@ -1400,11 +1473,12 @@ class TreeActions {
         period: normPeriod,
         periodDays: normDays || null,
         periodAnchor: resolvedAnchor,
+        periodLeeway: resolvedLeeway,
         done: nextDone,
         importance: clampedImp,
         frozen: nextDone ? false : effFrozen,
-        frozenUntil: isPeriodicFlag ? null : cleanUntil || null,
-        frozenSince: isPeriodicFlag ? null : nextDueSince,
+        leewayUntil: isPeriodicFlag ? null : cleanUntil || null,
+        leewaySince: isPeriodicFlag ? null : nextDueSince,
         dependsOn: existingDeps,
         t3ProjectId: isProjectFlag ? draft.t3ProjectId.trim() || null : null,
         background: isProjectFlag ? normalizeFolderBackground(draft.background) : null,
@@ -1429,8 +1503,8 @@ class TreeActions {
         importance: clampedImp,
         tomatoes: existing instanceof TaskItem ? existing.tomatoes : 0,
         frozen: nextFrozen,
-        frozen_until: cleanUntil || null,
-        frozen_since: nextDueSince,
+        leeway_until: cleanUntil || null,
+        leeway_since: nextDueSince,
         depends_on: existingDeps,
         human_assignee: existing instanceof TaskItem ? existing.humanAssignee : null,
         last_assignee_name: existing instanceof TaskItem ? existing.lastAssigneeName : null,
@@ -1537,6 +1611,9 @@ class TreeActions {
       pruneHiddenPrivateUiState(state, prevIdx);
     }
     if (state.reviewMode) {
+      if (state.reviewId === id && !state.reviewSessionIds.includes(id)) {
+        state.reviewSessionIds = [...state.reviewSessionIds, id];
+      }
       advanceReviewAfterMutation(state, prevIdx);
     }
   }
@@ -1550,8 +1627,8 @@ class TreeActions {
         existing.replace({
           done: true,
           frozen: false,
-          frozen_until: null,
-          frozen_since: null,
+          leeway_until: null,
+          leeway_since: null,
         });
         store.updateOne(existing);
       } else if (!status) {
@@ -1573,8 +1650,8 @@ class TreeActions {
       patch.frozen = false;
     }
     if (status === "done" || status === "rejected") {
-      patch.frozen_until = null;
-      patch.frozen_since = null;
+      patch.leeway_until = null;
+      patch.leeway_since = null;
     }
     const prevStatus = item.status;
     const updatedItem = item.copy();
@@ -1598,7 +1675,7 @@ class TreeActions {
     if (!node) return;
     if (node instanceof Folder) {
       if (done) {
-        node.replace({ done: true, frozen: false, frozen_until: null, frozen_since: null });
+        node.replace({ done: true, frozen: false, leeway_until: null, leeway_since: null });
       } else {
         node.replace({ done: false });
       }
@@ -1919,12 +1996,25 @@ class TreeActions {
       this.setHotState(state, id, value !== "false");
       return;
     }
-    if (cleanKey === "frozen-until" || cleanKey === "due") {
+    if (cleanKey === "leeway-until" || cleanKey === "frozen-until" || cleanKey === "due") {
       this.setDueDate(state, id, value);
       return;
     }
     if (cleanKey === "period") {
       this.setPeriodicState(state, id, value, node instanceof Folder ? node.periodAnchor || "" : "");
+      return;
+    }
+    if (cleanKey === "period-leeway") {
+      if (node instanceof Folder && node.isPeriodic) {
+        this.setPeriodicState(
+          state,
+          id,
+          node.period || "1w",
+          node.periodAnchor || "",
+          node.periodDays ?? undefined,
+          value
+        );
+      }
       return;
     }
     if (cleanKey === "period-anchor" || cleanKey === "next-due") {
@@ -2157,8 +2247,7 @@ class TreeActions {
   ): void {
     setSingleSelection(state, id, opts);
     if (state.reviewMode) {
-      const row = state.visibleTreeRows.find((r) => r.item.id === id);
-      if (row && row.reviewable) state.reviewId = id;
+      if (state.reviewSessionItemIds.has(id)) state.reviewId = id;
     }
   }
 
@@ -2286,6 +2375,7 @@ class TreeActions {
   setReviewMode(state: AppViewState, on: boolean): void {
     state.reviewMode = on;
     state.reviewId = null;
+    state.reviewSessionIds = [];
     state.detailOpen = false;
     if (on) {
       const store = triage.storage.store;
@@ -2293,13 +2383,15 @@ class TreeActions {
         for (const node of store.treeChildrenOf(parentId)) {
           if (node.archivedAt || (state.hidePrivate && node.isPrivate)) continue;
           if (node instanceof Note && node.url) continue;
-          if (!(node instanceof Note) && node.frozen && node.frozenUntil) continue;
+          if (!(node instanceof Note) && node.frozen && node.leewayUntil) continue;
           state.collapsedIds.delete(node.id);
           expand(node.id);
         }
       };
       expand(TREE_ROOT_ID);
 
+      const initialRows = collectStoreTreeRows(store, state.hidePrivate, state.collapsedIds);
+      state.reviewSessionIds = initialRows.filter((r) => r.reviewable).map((r) => r.id);
       advanceReviewAfterMutation(state, 0);
     }
   }
@@ -2307,15 +2399,31 @@ class TreeActions {
   @action
   stepReview(state: AppViewState, delta: number): void {
     if (!state.reviewMode) return;
-    const rev = state.reviewableRows;
+    const rev = state.reviewSessionRows;
     if (!rev.length) {
       state.reviewId = null;
       clearSelectionState(state);
       return;
     }
     const curIdx = rev.findIndex((r) => r.item.id === state.reviewId);
-    const nextIdx =
-      curIdx < 0 ? 0 : Math.max(0, Math.min(rev.length - 1, curIdx + delta));
+    let nextIdx: number;
+    if (curIdx >= 0) {
+      nextIdx = Math.max(0, Math.min(rev.length - 1, curIdx + delta));
+    } else if (state.reviewId) {
+      const vis = state.visibleTreeRows;
+      const visIdx = vis.findIndex((r) => r.item.id === state.reviewId);
+      if (visIdx >= 0 && delta > 0) {
+        const after = vis.slice(visIdx + 1).find((r) => state.reviewSessionItemIds.has(r.item.id));
+        nextIdx = after ? rev.findIndex((r) => r.item.id === after.item.id) : rev.length - 1;
+      } else if (visIdx >= 0 && delta < 0) {
+        const before = [...vis.slice(0, visIdx)].reverse().find((r) => state.reviewSessionItemIds.has(r.item.id));
+        nextIdx = before ? rev.findIndex((r) => r.item.id === before.item.id) : 0;
+      } else {
+        nextIdx = 0;
+      }
+    } else {
+      nextIdx = 0;
+    }
     const nextId = rev[nextIdx].item.id;
     state.reviewId = nextId;
     setSingleSelection(state, nextId);

@@ -111,11 +111,15 @@ class CreateFolderRequest(BaseModel):
     period: str | None = None
     period_days: str | None = None
     period_anchor: str | None = None
+    period_leeway: str | None = None
     next_due: str | None = None
     done: bool = False
     importance: float = 0.0
     frozen: bool = False
+    leeway_until: str | None = None
+    leeway_since: str | None = None
     frozen_until: str | None = None
+    frozen_since: str | None = None
     depends_on: list[str] = Field(default_factory=list)
     t3_project_id: str | None = None
     background: dict[str, Any] | None = None
@@ -133,7 +137,10 @@ class CreateItemRequest(BaseModel):
     importance: float = 0.0
     tomatoes: int = 0
     frozen: bool = False
+    leeway_until: str | None = None
+    leeway_since: str | None = None
     frozen_until: str | None = None
+    frozen_since: str | None = None
     depends_on: list[str] = Field(default_factory=list)
     human_assignee: str | None = None
     last_assignee_name: str | None = None
@@ -368,10 +375,14 @@ def build_router(
                 period=req.period,
                 period_days=req.period_days,
                 period_anchor=req.period_anchor or req.next_due,
+                period_leeway=req.period_leeway,
                 done=req.done,
                 importance=req.importance,
                 frozen=req.frozen,
+                leeway_until=req.leeway_until,
+                leeway_since=req.leeway_since,
                 frozen_until=req.frozen_until,
+                frozen_since=req.frozen_since,
                 depends_on=req.depends_on,
                 t3_project_id=req.t3_project_id,
                 background=req.background,
@@ -454,7 +465,10 @@ def build_router(
                 importance=req.importance,
                 tomatoes=req.tomatoes,
                 frozen=req.frozen,
+                leeway_until=req.leeway_until,
+                leeway_since=req.leeway_since,
                 frozen_until=req.frozen_until,
+                frozen_since=req.frozen_since,
                 depends_on=req.depends_on,
                 human_assignee=req.human_assignee,
                 last_assignee_name=req.last_assignee_name,

@@ -1636,13 +1636,24 @@ async function run() {
       "threshold reset restored all priority items"
     );
 
-    // Test Formula switcher, Policy box, Priority card status menu, and absence of skip UI
-    await page.evaluate(`(() => {
+    // Test Formula switcher (including Importance 'i' & Leeway 'l' passthroughs), Policy box, Priority card status menu, and absence of skip UI
+    const setFormula = (val) => page.evaluate(`(() => {
       const sel = document.getElementById('priority-formula-select');
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-      setter.call(sel, 'eisenhower');
+      setter.call(sel, ${JSON.stringify(val)});
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
+    await setFormula("i");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.priority-card .priority-formula-expr')?.textContent?.startsWith('i(')`),
+      "Importance passthrough formula active"
+    );
+    await setFormula("l");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.priority-card .priority-formula-expr')?.textContent?.startsWith('l(')`),
+      "Leeway passthrough formula active"
+    );
+    await setFormula("e");
     await page.click(".priority-info-btn");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-policy-box'))`), "priority policy box");
     assert.equal(
@@ -1899,9 +1910,9 @@ async function run() {
       body: JSON.stringify({ title, parent_id: projectId, ...fields }),
     });
     const startDate = "2099-01-01";
-    const unratedReady = await addReviewItem("Unrated ready", { status: "ready", frozen_until: startDate });
+    const unratedReady = await addReviewItem("Unrated ready", { status: "ready", leeway_until: startDate });
     await addReviewItem("Rated indefinite freeze", { frozen: true, importance: 3 });
-    await addReviewItem("Unrated timed freeze", { frozen: true, frozen_until: startDate });
+    await addReviewItem("Unrated timed freeze", { frozen: true, leeway_until: startDate });
     const unratedFrozen = await addReviewItem("Unrated indefinite freeze", { frozen: true });
     await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore + 2}`, "only eligible items increased the Unrated badge");
 
@@ -1917,7 +1928,7 @@ async function run() {
     await waitFor(async () => await currentReviewId() === taskC, "Review starts at the first eligible item");
     assert.equal(await propertiesOpen(), false, "entering Review closes properties");
 
-    // Navigation and rating leave the properties pane closed.
+    // Navigation and rating leave the properties pane closed; rating keeps focus on current item & session cycle.
     await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-main`);
     await waitFor(async () => await currentReviewId() === unratedReady.id, "Review moved to the unrated ready item");
     await page.press(" ");
@@ -1926,11 +1937,18 @@ async function run() {
     await page.press("ArrowUp");
     await waitFor(async () => await currentReviewId() === unratedReady.id, "Review returned to the unrated ready item");
     await page.press("5");
-    await waitFor(async () => await currentReviewId() === unratedFrozen.id, "rating advances to the next unrated item");
-    assert.equal(await propertiesOpen(), false, "advancing after rating leaves properties closed");
-    assert.equal(await unratedBadge(), `Unrated ${unratedBefore + 1}`);
+    await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore + 1}`, "rating decrements the Unrated count");
+    assert.equal(await currentReviewId(), unratedReady.id, "rating does not change the active Review item");
+    assert.equal(await propertiesOpen(), false, "rating leaves properties closed");
+    await page.press(" ");
+    await waitFor(async () => await currentReviewId() === unratedFrozen.id, "Space advances to the next Review item");
+    await page.press("ArrowUp");
+    await waitFor(async () => await currentReviewId() === unratedReady.id, "ArrowUp revisits item rated in this Review session");
+    await page.press(" ");
+    await waitFor(async () => await currentReviewId() === unratedFrozen.id, "Space moves back to the unrated freeze");
     await page.press("5");
     await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore}`, "rating an indefinite freeze clears it from the Unrated count");
+    assert.equal(await currentReviewId(), unratedFrozen.id, "rating indefinite freeze keeps focus on it");
     await page.press("Escape");
     await waitFor(() => page.evaluate(`!document.querySelector('#treePane')?.classList.contains('review-mode')`), "Review mode exited");
 

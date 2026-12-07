@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-_PERIOD_RE = re.compile(r"^(\d+)([dwmy])$", re.IGNORECASE)
+_PERIOD_RE = re.compile(r"^(\d+)\s*([dwmy])$", re.IGNORECASE)
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -30,7 +30,7 @@ def parse_period_spec(raw: str | None) -> tuple[int, str] | None:
         return None
     count = int(m.group(1))
     unit = m.group(2).lower()
-    if count <= 0:
+    if count <= 0 or count > 999:
         return None
     return (count, unit)
 
@@ -38,6 +38,43 @@ def parse_period_spec(raw: str | None) -> tuple[int, str] | None:
 def normalize_period_spec(raw: str | None) -> str:
     parsed = parse_period_spec(raw)
     return f"{parsed[0]}{parsed[1]}" if parsed else ""
+
+
+def normalize_leeway_spec(raw: str | None, *, allow_cycle: bool = False) -> str | None:
+    """Normalize a relative periodic leeway spec (`none`, `0d`, `<N><d|w|m|y>`, or optionally `cycle`)."""
+    if not raw:
+        return None
+    clean = str(raw).strip().lower()
+    if not clean:
+        return None
+    if clean == "none":
+        return "none"
+    if clean == "cycle":
+        return "cycle" if allow_cycle else None
+    if clean in ("0", "0d"):
+        return "0d"
+    parsed = parse_period_spec(clean)
+    if parsed and parsed[0] <= 999:
+        return f"{parsed[0]}{parsed[1]}"
+    return None
+
+
+def resolve_periodic_leeway(
+    occ_iso: str,
+    next_occ_iso: str,
+    leeway_spec: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve `(leeway_until, leeway_since)` for a periodic occurrence starting on `occ_iso`."""
+    norm = normalize_leeway_spec(leeway_spec, allow_cycle=True)
+    if norm == "none":
+        return (None, None)
+    if norm == "0d":
+        return (occ_iso, occ_iso)
+    if norm and norm != "cycle":
+        occ_date = _parse_iso_date(occ_iso)
+        if occ_date is not None:
+            return (add_period_date(norm, occ_date, 1).isoformat(), occ_iso)
+    return (next_occ_iso, occ_iso)
 
 
 def parse_period_days(raw: str | None) -> list[int]:

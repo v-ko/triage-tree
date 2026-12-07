@@ -116,6 +116,103 @@ export function normalizePeriodSpec(raw: string | null | undefined): string {
   return parsed ? `${parsed.count}${parsed.unit}` : "";
 }
 
+/**
+ * Normalize a relative periodic leeway duration:
+ * - `"none"` -> explicitly no leeway date on spawned occurrences
+ * - `"0d"` -> due on occurrence day itself (0 days leeway)
+ * - `"<N><d|w|m|y>"` -> add duration from occurrence date
+ * - `"cycle"` (when `allowCycle` is true) -> explicit full cycle override
+ * - `""` -> inherit / default (full cycle on host)
+ */
+export function normalizeLeewaySpec(
+  raw: string | null | undefined,
+  allowCycle: boolean = false
+): string {
+  const clean = (raw || "").trim().toLowerCase();
+  if (!clean) return "";
+  if (clean === "none") return "none";
+  if (clean === "cycle") return allowCycle ? "cycle" : "";
+  if (clean === "0" || clean === "0d") return "0d";
+  const parsed = parsePeriodSpec(clean);
+  return parsed ? `${parsed.count}${parsed.unit}` : "";
+}
+
+export function resolvePeriodicLeeway(
+  occIso: string,
+  nextOccIso: string,
+  leewaySpec: string | null | undefined
+): { leewayUntil: string | null; leewaySince: string | null } {
+  const norm = normalizeLeewaySpec(leewaySpec, true);
+  if (norm === "none") {
+    return { leewayUntil: null, leewaySince: null };
+  }
+  if (norm === "0d") {
+    return { leewayUntil: occIso, leewaySince: occIso };
+  }
+  if (norm && norm !== "cycle") {
+    return { leewayUntil: addPeriodIso(norm, occIso, 1), leewaySince: occIso };
+  }
+  return { leewayUntil: nextOccIso, leewaySince: occIso };
+}
+
+export function formatLeewaySpecShort(raw: string | null | undefined): string {
+  const norm = normalizeLeewaySpec(raw, true);
+  if (!norm || norm === "cycle") return "cycle";
+  if (norm === "none") return "none";
+  return norm;
+}
+
+export function formatLeewaySpecHuman(raw: string | null | undefined): string {
+  const norm = normalizeLeewaySpec(raw, true);
+  if (!norm || norm === "cycle") return "Full cycle (until next occurrence)";
+  if (norm === "none") return "No leeway";
+  if (norm === "0d") return "Same day (0d)";
+  const parsed = parsePeriodSpec(norm);
+  if (!parsed) return norm;
+  const { count, unit } = parsed;
+  if (unit === "d") return count === 1 ? "1 day" : `${count} days`;
+  if (unit === "w") return count === 1 ? "1 week" : `${count} weeks`;
+  if (unit === "m") return count === 1 ? "1 month" : `${count} months`;
+  return count === 1 ? "1 year" : `${count} years`;
+}
+
+export function durationStepToLeewaySpec(stepIdx: number): string {
+  const step = DURATION_STEPS[stepIdx];
+  if (!step || (step.days === null && step.months === null)) return "";
+  if (step.months !== null) return step.months === 12 ? "1y" : `${step.months}m`;
+  if (step.days !== null && step.days >= 21 && step.days % 7 === 0) {
+    return `${step.days / 7}w`;
+  }
+  return `${step.days}d`;
+}
+
+export function leewaySpecToDurationStep(raw: string | null | undefined): number {
+  const norm = normalizeLeewaySpec(raw, false);
+  if (!norm || norm === "none" || norm === "0d") return 0;
+  const parsed = parsePeriodSpec(norm);
+  if (!parsed) return 0;
+  const targetDays =
+    parsed.unit === "d"
+      ? parsed.count
+      : parsed.unit === "w"
+        ? parsed.count * 7
+        : parsed.unit === "m"
+          ? parsed.count * 30
+          : parsed.count * 365;
+  let bestIdx = 1;
+  let bestDiff = Infinity;
+  for (let i = 1; i < DURATION_STEPS.length; i++) {
+    const step = DURATION_STEPS[i];
+    const stepDays = step.months !== null ? step.months * 30 : (step.days ?? 0);
+    const diff = Math.abs(stepDays - targetDays);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 export function addPeriodIso(
   spec: string,
   baseIso: string = todayIso(),
@@ -436,8 +533,8 @@ export function computePeriodicSchedule(
 export interface TaskFieldsInput {
   status: IssueStatus;
   frozen: boolean;
-  frozenUntil: string | null;
-  frozenSince: string | null;
+  leewayUntil: string | null;
+  leewaySince: string | null;
   period: string | null;
   periodDays: string | null;
   periodAnchor: string | null;
@@ -449,15 +546,15 @@ export function isClosedStatus(status: IssueStatus): boolean {
   return status === "done" || status === "rejected";
 }
 
-export function isFrozenTask(task: Pick<TaskFieldsInput, "frozen" | "frozenUntil">): boolean {
+export function isFrozenTask(task: Pick<TaskFieldsInput, "frozen">): boolean {
   return Boolean(task.frozen);
 }
 
-export function isFrozenRipenedTask(
-  task: Pick<TaskFieldsInput, "status" | "frozenUntil">,
+export function isLeewayRipenedTask(
+  task: Pick<TaskFieldsInput, "status" | "leewayUntil">,
   today: string = todayIso()
 ): boolean {
-  return Boolean(task.frozenUntil && task.frozenUntil <= today && !isClosedStatus(task.status));
+  return Boolean(task.leewayUntil && task.leewayUntil <= today && !isClosedStatus(task.status));
 }
 
 export function isPeriodicTask(task: Pick<TaskFieldsInput, "period">): boolean {
@@ -476,8 +573,8 @@ export interface DerivedNodeState {
   /** Project with >=1 child, zero pending items, and not all frozen. */
   settled: boolean;
   /** Defined only when a Project derives frozen from children (string = earliest until, null = indefinite). */
-  derivedFrozenUntil?: string | null;
-  derivedFrozenSince?: string;
+  derivedLeewayUntil?: string | null;
+  derivedLeewaySince?: string;
 }
 
 export interface RollupNodeInput extends TaskFieldsInput {
@@ -582,10 +679,10 @@ export function computeDerivedNodeStates(
           let earliestSince: string | undefined;
           for (const kr of kidResults) {
             const childUntil =
-              kr.node.frozenUntil ??
-              (kr.state.derivedFrozenUntil !== undefined ? kr.state.derivedFrozenUntil : null);
+              kr.node.leewayUntil ??
+              (kr.state.derivedLeewayUntil !== undefined ? kr.state.derivedLeewayUntil : null);
             const childSince =
-              kr.node.frozenSince ?? kr.state.derivedFrozenSince;
+              kr.node.leewaySince ?? kr.state.derivedLeewaySince;
             if (childUntil) {
               if (earliestUntil === null || childUntil < earliestUntil) {
                 earliestUntil = childUntil;
@@ -603,8 +700,8 @@ export function computeDerivedNodeStates(
             periodic: false,
             frozen: true,
             settled: false,
-            derivedFrozenUntil: earliestUntil,
-            derivedFrozenSince: earliestSince,
+            derivedLeewayUntil: earliestUntil,
+            derivedLeewaySince: earliestSince,
           };
         } else {
           result = {
@@ -915,11 +1012,27 @@ export function computePeriodPhase(
     };
   }
 
-  if (task.frozenUntil) {
-    return evalTimed("due", task.frozenUntil, task.frozenSince, isFrozenRipenedTask(task, today));
+  if (task.leewayUntil) {
+    return evalTimed("due", task.leewayUntil, task.leewaySince, isLeewayRipenedTask(task, today));
   }
 
   return null;
+}
+
+export function isReviewEligibleIgnoringImportance(
+  node: {
+    nodeKind: ItemKind;
+    status: IssueStatus;
+    metadata: Record<string, unknown>;
+  },
+  hasTimedFreeze: boolean
+): boolean {
+  return (
+    node.nodeKind !== "folder" &&
+    !isClosedStatus(node.status) &&
+    String(node.metadata["skip-review"]) !== "true" &&
+    !hasTimedFreeze
+  );
 }
 
 export function isReviewableNode(
@@ -932,10 +1045,7 @@ export function isReviewableNode(
   hasTimedFreeze: boolean
 ): boolean {
   return (
-    node.nodeKind !== "folder" &&
-    !isClosedStatus(node.status) &&
-    clampImportance(node.importance) === 0 &&
-    String(node.metadata["skip-review"]) !== "true" &&
-    !hasTimedFreeze
+    isReviewEligibleIgnoringImportance(node, hasTimedFreeze) &&
+    clampImportance(node.importance) === 0
   );
 }

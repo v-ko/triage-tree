@@ -252,7 +252,8 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             <p className="priority-policy-text">
               Each card shows <code>f(Δt, I)=score</code> where <code>Δt</code> is days of leeway
               remaining (negative = past leeway), <code>P</code> is its period or leeway span, and{" "}
-              <code>I</code> is importance (0–10). Items with no leeway score <code>I</code>.
+              <code>I</code> is importance (0–10). Blended formulas score <code>I</code> when leeway
+              is unset; <code>i</code> and <code>l</code> pass through Importance or Leeway directly.
             </p>
             <ul className="priority-policy-formulas">
               {PRIORITY_FORMULAS.map((f) => (
@@ -433,17 +434,17 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                           {dueNow && (
                             <span
                               className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
-                              title={`Leeway ended ${item.frozenUntil}`}
+                              title={`Leeway ended ${item.leewayUntil}`}
                             >
-                              {fromPeriodicHost ? "↻ " : ""}Leeway {item.frozenUntil}
+                              {fromPeriodicHost ? "↻ " : ""}Leeway {item.leewayUntil}
                             </span>
                           )}
                           {dueUpcoming && (
                             <span
                               className="priority-badge upcoming"
-                              title={`Leeway until ${item.frozenUntil}`}
+                              title={`Leeway until ${item.leewayUntil}`}
                             >
-                              {fromPeriodicHost ? "↻ " : ""}Until {item.frozenUntil}
+                              {fromPeriodicHost ? "↻ " : ""}Until {item.leewayUntil}
                             </span>
                           )}
                           {dependantCount > 0 && (

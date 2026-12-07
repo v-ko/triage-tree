@@ -36,7 +36,9 @@ from triage_tree_server.model import (
 )
 from triage_tree_server.model.periodic import (
     compute_periodic_current_due,
+    normalize_leeway_spec,
     normalize_period_spec,
+    resolve_periodic_leeway,
 )
 from triage_tree_server.settings_file_adapter import SettingsFileAdapter
 from triage_tree_server.sqlite_persistence import SqlitePersistence
@@ -193,8 +195,8 @@ class StorageService:
                 if not host_id:
                     continue
                 occ = str(ent.metadata.get("periodic-occ") or "").strip()
-                if not occ and isinstance(ent, TaskItem) and ent.frozen_until:
-                    occ = ent.frozen_until.strip()
+                if not occ and isinstance(ent, TaskItem) and ent.leeway_until:
+                    occ = ent.leeway_until.strip()
                 if occ:
                     existing.add((host_id, occ))
         return existing
@@ -224,9 +226,12 @@ class StorageService:
             )
             if not due:
                 continue
-            occ_iso, leeway_until = due
+            occ_iso, next_occ_iso = due
             if (host.id, occ_iso) in existing_spawns:
                 continue
+            host_leeway_until, host_leeway_since = resolve_periodic_leeway(
+                occ_iso, next_occ_iso, host.period_leeway
+            )
 
             direct_children = self._collect_sorted_children(host.id)
             template_roots = [
@@ -249,8 +254,8 @@ class StorageService:
                     status="ready",
                     importance=host.importance,
                     frozen=False,
-                    frozen_until=leeway_until,
-                    frozen_since=occ_iso,
+                    leeway_until=host_leeway_until,
+                    leeway_since=host_leeway_since,
                     private=host.private,
                     rank=top_ranks[rank_cursor],
                     metadata={"periodic-host": host.id, "periodic-occ": occ_iso},
@@ -318,11 +323,12 @@ class StorageService:
                         period=None,
                         period_days=None,
                         period_anchor=None,
+                        period_leeway=None,
                         done=False,
                         importance=tpl.importance,
                         frozen=False,
-                        frozen_until=None,
-                        frozen_since=None,
+                        leeway_until=None,
+                        leeway_since=None,
                         depends_on=[id_map.get(d, d) for d in tpl.depends_on],
                         t3_project_id=tpl.t3_project_id,
                         background=dict(tpl.background) if tpl.is_project and isinstance(tpl.background, dict) else None,
@@ -337,6 +343,12 @@ class StorageService:
                         else tpl.title
                     )
                     meta = dict(tpl.metadata)
+                    raw_child_leeway = str(meta.pop("periodic-leeway", "") or "").strip()
+                    norm_child_leeway = normalize_leeway_spec(raw_child_leeway, allow_cycle=True)
+                    eff_leeway = norm_child_leeway if norm_child_leeway else host.period_leeway
+                    item_leeway_until, item_leeway_since = resolve_periodic_leeway(
+                        occ_iso, next_occ_iso, eff_leeway
+                    )
                     meta["periodic-host"] = host.id
                     meta["periodic-occ"] = occ_iso
                     status = (
@@ -356,8 +368,8 @@ class StorageService:
                         importance=imp,
                         tomatoes=0,
                         frozen=False,
-                        frozen_until=leeway_until,
-                        frozen_since=occ_iso,
+                        leeway_until=item_leeway_until,
+                        leeway_since=item_leeway_since,
                         depends_on=[id_map.get(d, d) for d in tpl.depends_on],
                         human_assignee=tpl.human_assignee,
                         last_assignee_name=None,
@@ -375,6 +387,12 @@ class StorageService:
                         body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
                         title = f"{first} ({occ_iso})" if is_root else first
                         meta = _clean_str_metadata(tpl.metadata)
+                        raw_child_leeway = str(meta.pop("periodic-leeway", "") or "").strip()
+                        norm_child_leeway = normalize_leeway_spec(raw_child_leeway, allow_cycle=True)
+                        eff_leeway = norm_child_leeway if norm_child_leeway else host.period_leeway
+                        note_leeway_until, note_leeway_since = resolve_periodic_leeway(
+                            occ_iso, next_occ_iso, eff_leeway
+                        )
                         meta["periodic-host"] = host.id
                         meta["periodic-occ"] = occ_iso
                         cloned = TaskItem(
@@ -388,8 +406,8 @@ class StorageService:
                             importance=host.importance,
                             tomatoes=0,
                             frozen=False,
-                            frozen_until=leeway_until,
-                            frozen_since=occ_iso,
+                            leeway_until=note_leeway_until,
+                            leeway_since=note_leeway_since,
                             depends_on=[],
                             human_assignee=None,
                             last_assignee_name=None,
@@ -709,9 +727,12 @@ class StorageService:
         period: str | None = None,
         period_days: str | None = None,
         period_anchor: str | None = None,
+        period_leeway: str | None = None,
         done: bool = False,
         importance: float = 0.0,
         frozen: bool = False,
+        leeway_until: str | None = None,
+        leeway_since: str | None = None,
         frozen_until: str | None = None,
         frozen_since: str | None = None,
         depends_on: list[str] | None = None,
@@ -727,6 +748,9 @@ class StorageService:
         norm_period = normalize_period_spec(period) or None
         periodic_flag = bool(is_periodic or norm_period)
         project_flag = False if periodic_flag else is_project
+        eff_leeway_until = leeway_until if leeway_until is not None else frozen_until
+        eff_leeway_since = leeway_since if leeway_since is not None else frozen_since
+        eff_frozen = bool(frozen) or (leeway_until is None and bool(frozen_until))
         kwargs: dict[str, Any] = {
             "parent_id": parent_id,
             "title": title,
@@ -736,11 +760,12 @@ class StorageService:
             "period": norm_period or ("1w" if periodic_flag else None),
             "period_days": period_days if periodic_flag else None,
             "period_anchor": period_anchor if periodic_flag else None,
+            "period_leeway": normalize_leeway_spec(period_leeway) if periodic_flag else None,
             "done": done,
             "importance": max(0.0, min(10.0, round(float(importance), 1))),
-            "frozen": frozen or bool(frozen_until),
-            "frozen_until": frozen_until,
-            "frozen_since": frozen_since,
+            "frozen": eff_frozen,
+            "leeway_until": None if periodic_flag else eff_leeway_until,
+            "leeway_since": None if periodic_flag else eff_leeway_since,
             "depends_on": list(depends_on or []),
             "t3_project_id": t3_project_id,
             "background": dict(background) if project_flag and isinstance(background, dict) else None,
@@ -766,6 +791,8 @@ class StorageService:
         importance: float = 0.0,
         tomatoes: int = 0,
         frozen: bool = False,
+        leeway_until: str | None = None,
+        leeway_since: str | None = None,
         frozen_until: str | None = None,
         frozen_since: str | None = None,
         depends_on: list[str] | None = None,
@@ -779,6 +806,8 @@ class StorageService:
         item_id: str | None = None,
     ) -> TaskItem:
         self._validate_tree_parent(parent_id)
+        eff_leeway_until = leeway_until if leeway_until is not None else frozen_until
+        eff_leeway_since = leeway_since if leeway_since is not None else frozen_since
         kwargs: dict[str, Any] = {
             "parent_id": parent_id,
             "title": title,
@@ -787,8 +816,8 @@ class StorageService:
             "importance": float(importance),
             "tomatoes": _clamp_tomatoes(tomatoes),
             "frozen": bool(frozen),
-            "frozen_until": frozen_until,
-            "frozen_since": frozen_since,
+            "leeway_until": eff_leeway_until,
+            "leeway_since": eff_leeway_since,
             "depends_on": list(depends_on) if depends_on else [],
             "human_assignee": human_assignee,
             "last_assignee_name": last_assignee_name,
@@ -988,14 +1017,16 @@ class StorageService:
                         out["period_days"] = node.period_days
                     if node.period_anchor:
                         out["period_anchor"] = node.period_anchor
+                    if node.period_leeway:
+                        out["period_leeway"] = node.period_leeway
                 if node.done:
                     out["done"] = True
                 if node.importance:
                     out["importance"] = node.importance
                 if node.frozen:
                     out["frozen"] = True
-                    if node.frozen_until:
-                        out["frozen_until"] = node.frozen_until
+                if node.leeway_until:
+                    out["leeway_until"] = node.leeway_until
                 if node.depends_on:
                     out["depends_on"] = list(node.depends_on)
                 if node.t3_project_id:
@@ -1031,10 +1062,8 @@ class StorageService:
                     out["tomatoes"] = node.tomatoes
                 if node.frozen:
                     out["frozen"] = True
-                    if node.frozen_until:
-                        out["frozen_until"] = node.frozen_until
-                elif node.frozen_until:
-                    out["frozen_until"] = node.frozen_until
+                if node.leeway_until:
+                    out["leeway_until"] = node.leeway_until
                 if node.depends_on:
                     out["depends_on"] = list(node.depends_on)
                 if node.human_assignee:
@@ -1207,11 +1236,12 @@ class StorageService:
                         "period": norm_period or ("1w" if wants_periodic else None),
                         "period_days": spec.get("period_days") if wants_periodic else None,
                         "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
+                        "period_leeway": normalize_leeway_spec(spec.get("period_leeway")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
-                        "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
-                        "frozen_until": spec.get("frozen_until"),
-                        "frozen_since": spec.get("frozen_since"),
+                        "frozen": bool(spec.get("frozen", False)) or ("leeway_until" not in spec and bool(spec.get("frozen_until"))),
+                        "leeway_until": None if wants_periodic else (spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until")),
+                        "leeway_since": None if wants_periodic else (spec.get("leeway_since") if "leeway_since" in spec else spec.get("frozen_since")),
                         "depends_on": list(spec.get("depends_on") or []),
                         "t3_project_id": spec.get("t3_project_id") or meta.pop("t3-project-id", None),
                         "private": bool(spec.get("private", False)),
@@ -1255,8 +1285,8 @@ class StorageService:
                         "importance": float(spec.get("importance") or 0.0),
                         "tomatoes": _clamp_tomatoes(spec.get("tomatoes")),
                         "frozen": bool(spec.get("frozen", False)),
-                        "frozen_until": spec.get("frozen_until"),
-                        "frozen_since": spec.get("frozen_since"),
+                        "leeway_until": spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until"),
+                        "leeway_since": spec.get("leeway_since") if "leeway_since" in spec else spec.get("frozen_since"),
                         "depends_on": list(spec.get("depends_on") or []),
                         "human_assignee": spec.get("human_assignee"),
                         "private": bool(spec.get("private", False)),
@@ -1386,10 +1416,11 @@ class StorageService:
                         "period": norm_period or ("1w" if wants_periodic else None),
                         "period_days": spec.get("period_days") if wants_periodic else None,
                         "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
+                        "period_leeway": normalize_leeway_spec(spec.get("period_leeway")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
                         "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
-                        "frozen": bool(spec.get("frozen", False)) or bool(spec.get("frozen_until")),
-                        "frozen_until": spec.get("frozen_until"),
+                        "frozen": bool(spec.get("frozen", False)) or ("leeway_until" not in spec and bool(spec.get("frozen_until"))),
+                        "leeway_until": None if wants_periodic else (spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until")),
                         "depends_on": list(spec.get("depends_on") or []),
                         "t3_project_id": spec.get("t3_project_id"),
                         "private": existing.private,
@@ -1408,7 +1439,7 @@ class StorageService:
                         "importance": float(spec.get("importance") or 0.0),
                         "tomatoes": _clamp_tomatoes(spec.get("tomatoes")),
                         "frozen": bool(spec.get("frozen", False)),
-                        "frozen_until": spec.get("frozen_until"),
+                        "leeway_until": spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until"),
                         "private": existing.private,
                         "archived_at": existing.archived_at,
                         "rank": rank_val,
@@ -1487,6 +1518,7 @@ class StorageService:
                             updates["period"] = None
                             updates["period_days"] = None
                             updates["period_anchor"] = None
+                            updates["period_leeway"] = None
                     if "is_periodic" in spec and spec["is_periodic"] is not None:
                         updates["is_periodic"] = bool(spec["is_periodic"])
                         if updates["is_periodic"]:
@@ -1495,6 +1527,7 @@ class StorageService:
                             updates["period"] = None
                             updates["period_days"] = None
                             updates["period_anchor"] = None
+                            updates["period_leeway"] = None
                     if "period" in spec:
                         updates["period"] = normalize_period_spec(spec["period"]) or None
                         if updates["period"]:
@@ -1504,6 +1537,8 @@ class StorageService:
                         updates["period_days"] = spec["period_days"]
                     if "period_anchor" in spec or "next_due" in spec:
                         updates["period_anchor"] = spec.get("period_anchor") if "period_anchor" in spec else spec.get("next_due")
+                    if "period_leeway" in spec:
+                        updates["period_leeway"] = normalize_leeway_spec(spec["period_leeway"])
                     if "done" in spec and spec["done"] is not None:
                         updates["done"] = bool(spec["done"])
                     elif "status" in spec and spec["status"] is not None:
@@ -1512,10 +1547,10 @@ class StorageService:
                         updates["importance"] = max(0.0, min(10.0, round(float(spec["importance"]), 1)))
                     if "frozen" in spec and spec["frozen"] is not None:
                         updates["frozen"] = bool(spec["frozen"])
-                    if "frozen_until" in spec:
-                        updates["frozen_until"] = spec["frozen_until"]
-                    if "frozen_since" in spec:
-                        updates["frozen_since"] = spec["frozen_since"]
+                    if "leeway_until" in spec or "frozen_until" in spec:
+                        updates["leeway_until"] = spec["leeway_until"] if "leeway_until" in spec else spec["frozen_until"]
+                    if "leeway_since" in spec or "frozen_since" in spec:
+                        updates["leeway_since"] = spec["leeway_since"] if "leeway_since" in spec else spec["frozen_since"]
                     if "depends_on" in spec and isinstance(spec["depends_on"], list):
                         updates["depends_on"] = [str(d) for d in spec["depends_on"] if str(d).strip()]
                     if "t3_project_id" in spec:
@@ -1544,14 +1579,18 @@ class StorageService:
                             updates["description"] = str(desc)
                     for field_name in (
                         "status",
-                        "frozen_until",
-                        "frozen_since",
+                        "leeway_until",
+                        "leeway_since",
                         "human_assignee",
                         "last_assignee_name",
                         "archived_at",
                     ):
                         if field_name in spec:
                             updates[field_name] = spec[field_name]
+                    if "leeway_until" not in spec and "frozen_until" in spec:
+                        updates["leeway_until"] = spec["frozen_until"]
+                    if "leeway_since" not in spec and "frozen_since" in spec:
+                        updates["leeway_since"] = spec["frozen_since"]
                     if "importance" in spec and spec["importance"] is not None:
                         updates["importance"] = float(spec["importance"])
                     if "tomatoes" in spec and spec["tomatoes"] is not None:
@@ -1993,8 +2032,8 @@ class StorageService:
                     raw_target,
                     done=True,
                     frozen=False,
-                    frozen_until=None,
-                    frozen_since=None,
+                    leeway_until=None,
+                    leeway_since=None,
                 )
             elif normalized == "":
                 updated_folder = attrs.evolve(raw_target, done=False)
@@ -2030,8 +2069,8 @@ class StorageService:
         if normalized:
             patch["frozen"] = False
         if normalized in ("done", "rejected"):
-            patch["frozen_until"] = None
-            patch["frozen_since"] = None
+            patch["leeway_until"] = None
+            patch["leeway_since"] = None
 
         updated = attrs.evolve(raw_target, **patch)
         changes: list[Change] = [Change.update(raw_target, updated)]
@@ -2293,10 +2332,20 @@ class StorageService:
                         importance = max(0.0, min(10.0, round(float(raw_imp), 1)))
                     except (TypeError, ValueError):
                         importance = 0.0
-                    frozen_until = raw.get("frozen_until") or str(raw_meta.pop("frozen-until", "") or "").strip() or None
-                    frozen_since = raw.get("frozen_since") or str(raw_meta.pop("frozen-since", "") or "").strip() or None
+                    leeway_until = (
+                        raw.get("leeway_until")
+                        or raw.get("frozen_until")
+                        or str(raw_meta.pop("frozen-until", "") or "").strip()
+                        or None
+                    )
+                    leeway_since = (
+                        raw.get("leeway_since")
+                        or raw.get("frozen_since")
+                        or str(raw_meta.pop("frozen-since", "") or "").strip()
+                        or None
+                    )
                     raw_frozen = raw.get("frozen") if "frozen" in raw else raw_meta.pop("frozen", False)
-                    frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
+                    frozen = raw_frozen is True or str(raw_frozen).strip().lower() == "true"
                     raw_deps = raw.get("depends_on") if "depends_on" in raw else raw_meta.pop("depends-on", None)
                     if isinstance(raw_deps, list):
                         depends_on = [str(d).strip() for d in raw_deps if str(d).strip()]
@@ -2305,6 +2354,11 @@ class StorageService:
                     else:
                         depends_on = []
                     norm_period = normalize_period_spec(raw_period) or None
+                    raw_period_leeway = (
+                        raw.get("period_leeway")
+                        or str(raw_meta.pop("period-leeway", "") or "").strip()
+                        or None
+                    )
                     f_kwargs: dict[str, Any] = {
                         "parent_id": parent_id,
                         "title": str(raw.get("title", "")),
@@ -2314,11 +2368,12 @@ class StorageService:
                         "period": norm_period or ("1w" if wants_periodic else None),
                         "period_days": raw_period_days if wants_periodic else None,
                         "period_anchor": raw_period_anchor if wants_periodic else None,
+                        "period_leeway": normalize_leeway_spec(raw_period_leeway) if wants_periodic else None,
                         "done": done,
                         "importance": importance,
                         "frozen": frozen,
-                        "frozen_until": frozen_until,
-                        "frozen_since": frozen_since,
+                        "leeway_until": None if wants_periodic else leeway_until,
+                        "leeway_since": None if wants_periodic else leeway_since,
                         "depends_on": depends_on,
                         "t3_project_id": raw.get("t3_project_id") or raw_meta.pop("t3-project-id", None),
                         "private": private,
@@ -2340,10 +2395,20 @@ class StorageService:
                         importance = max(0.0, min(10.0, round(float(raw_imp), 1)))
                     except (TypeError, ValueError):
                         importance = 0.0
-                    frozen_until = raw.get("frozen_until") or str(raw_meta.pop("frozen-until", "") or "").strip() or None
-                    frozen_since = raw.get("frozen_since") or str(raw_meta.pop("frozen-since", "") or "").strip() or None
+                    leeway_until = (
+                        raw.get("leeway_until")
+                        or raw.get("frozen_until")
+                        or str(raw_meta.pop("frozen-until", "") or "").strip()
+                        or None
+                    )
+                    leeway_since = (
+                        raw.get("leeway_since")
+                        or raw.get("frozen_since")
+                        or str(raw_meta.pop("frozen-since", "") or "").strip()
+                        or None
+                    )
                     raw_frozen = raw.get("frozen") if "frozen" in raw else raw_meta.pop("frozen", False)
-                    frozen = bool(frozen_until) or raw_frozen is True or str(raw_frozen).strip().lower() == "true"
+                    frozen = raw_frozen is True or str(raw_frozen).strip().lower() == "true"
                     raw_deps = raw.get("depends_on") if "depends_on" in raw else raw_meta.pop("depends-on", None)
                     if isinstance(raw_deps, list):
                         depends_on = [str(d).strip() for d in raw_deps if str(d).strip()]
@@ -2367,8 +2432,8 @@ class StorageService:
                         "importance": importance,
                         "tomatoes": tomatoes,
                         "frozen": frozen,
-                        "frozen_until": frozen_until,
-                        "frozen_since": frozen_since,
+                        "leeway_until": leeway_until,
+                        "leeway_since": leeway_since,
                         "depends_on": depends_on,
                         "human_assignee": human_assignee,
                         "private": private,

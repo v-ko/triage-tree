@@ -22,8 +22,8 @@ class TaskItem(TreeNode):
     importance: float = 0.0
     tomatoes: int = 0
     frozen: bool = False
-    frozen_until: str | None = None
-    frozen_since: str | None = None
+    leeway_until: str | None = None
+    leeway_since: str | None = None
     depends_on: list[str] = attrs.Factory(list)
     human_assignee: str | None = None
     last_assignee_name: str | None = None

@@ -56,8 +56,8 @@ class SuggestionActions {
     if (patch.frozen !== undefined && !isNote) {
       fwd.frozen = Boolean(patch.frozen);
       if (!patch.frozen) {
-        fwd.frozen_until = null;
-        fwd.frozen_since = null;
+        fwd.leeway_until = null;
+        fwd.leeway_since = null;
       }
     }
 
