@@ -8,7 +8,7 @@ import { tandemActions } from "../actions/tandem";
 import { PRIORITY_HORIZON_OPTIONS, type PriorityHorizon } from "../model/TaskItem";
 import { ArchiveSettledModal } from "./ArchiveSettledModal";
 import { SettingsModal } from "./SettingsModal";
-import { ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
+import { AppTreeIcon, ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
 
 export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }) => {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
@@ -37,7 +37,10 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
 
   return (
     <div className="tree-header">
-      <span className="tree-header-title">Tree</span>
+      <span className="tree-header-brand">
+        <AppTreeIcon className="tree-header-icon" />
+        <span className="tree-header-title">Tree</span>
+      </span>
       <span
         className={`conn-dot ${state.connected ? "online" : ""}`}
         title={state.connected ? "Synced with SivKit server" : "Connecting…"}

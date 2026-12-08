@@ -470,11 +470,24 @@ async function run() {
       () =>
         page.evaluate(
           `Boolean(document.querySelector('.conn-dot.online')) &&
+           Boolean(document.querySelector('.tree-header-icon')) &&
+           Boolean(document.querySelector('link[rel="icon"][href="/favicon.svg"]')) &&
            document.querySelector('.buf-t3-pull-btn')?.textContent?.includes('+2')`
         ),
-      "app connected with +2 unplaced T3 agents"
+      "app connected with tree icon and +2 unplaced T3 agents"
     );
-    step("1. Boot, SivKit WS sync, and T3 unplaced count (+2; subagent filtered)");
+    for (const [iconPath, mimePrefix] of [
+      ["/favicon.svg", "image/svg+xml"],
+      ["/favicon.ico", "image/"],
+      ["/manifest.webmanifest", "application/manifest+json"],
+    ]) {
+      const iconRes = await fetch(`${baseUrl}${iconPath}`);
+      assert(
+        iconRes.ok && (iconRes.headers.get("content-type") || "").includes(mimePrefix),
+        `Expected ${iconPath} (${mimePrefix}), got ${iconRes.status} ${iconRes.headers.get("content-type")}`
+      );
+    }
+    step("1. Boot, SivKit WS sync, app icon assets, and T3 unplaced count (+2; subagent filtered)");
 
     // 2. Tree creation, DetailPane Project binding (T3 workspace), child creation via N, inline rename, Esc cancel, Undo/Redo
     await page.click(".tree-add-input");

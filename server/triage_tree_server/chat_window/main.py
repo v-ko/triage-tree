@@ -31,6 +31,7 @@ from triage_tree_server.chat_window.instance_check import (
 from triage_tree_server.chat_window.launcher import resolve_frontend_url
 
 DEFAULT_SERVER_URL = "http://127.0.0.1:4180"
+APP_ICON_PATH = Path(__file__).resolve().parent / "triage-tree-icon.svg"
 log = logging.getLogger(__name__)
 
 
@@ -127,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             from PySide6.QtCore import QTimer, QUrl
+            from PySide6.QtGui import QIcon
             from PySide6.QtQml import QQmlApplicationEngine
             from PySide6.QtQuickControls2 import QQuickStyle
             from PySide6.QtWebEngineQuick import QtWebEngineQuick
@@ -152,6 +154,9 @@ def main(argv: list[str] | None = None) -> int:
         app = QApplication([sys.argv[0]])
         app.setApplicationName("TriageTree Chat")
         app.setOrganizationName("TriageTree")
+        app.setDesktopFileName("triage-tree-chat")
+        if APP_ICON_PATH.is_file():
+            app.setWindowIcon(QIcon(str(APP_ICON_PATH)))
         QQuickStyle.setStyle("Fusion")
 
         main_loop = QtMainLoop(app)

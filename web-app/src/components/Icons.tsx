@@ -1,4 +1,64 @@
-import React from "react";
+import React, { useId } from "react";
+
+export const AppTreeIcon: React.FC<{ className?: string; style?: React.CSSProperties }> = ({
+  className,
+  style,
+}) => {
+  const uid = useId();
+  const topId = `${uid}-top`;
+  const leftId = `${uid}-left`;
+  const rightId = `${uid}-right`;
+  const trunkId = `${uid}-trunk`;
+
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={topId} x1="18" y1="6" x2="46" y2="40" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#4fd193" />
+          <stop offset="52%" stopColor="#2ea069" />
+          <stop offset="100%" stopColor="#217d4f" />
+        </linearGradient>
+        <linearGradient id={leftId} x1="8" y1="18" x2="32" y2="46" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#3ec285" />
+          <stop offset="100%" stopColor="#207a4d" />
+        </linearGradient>
+        <linearGradient id={rightId} x1="34" y1="18" x2="56" y2="46" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2a9460" />
+          <stop offset="100%" stopColor="#19633e" />
+        </linearGradient>
+        <linearGradient id={trunkId} x1="25" y1="26" x2="39" y2="60" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#a8704c" />
+          <stop offset="55%" stopColor="#8b5a3c" />
+          <stop offset="100%" stopColor="#6e442b" />
+        </linearGradient>
+      </defs>
+      <circle cx="19.5" cy="31.5" r="14.5" fill={`url(#${leftId})`} />
+      <circle cx="44.5" cy="31.5" r="14.5" fill={`url(#${rightId})`} />
+      <circle cx="32" cy="20.5" r="16.5" fill={`url(#${topId})`} />
+      <circle cx="24" cy="29.5" r="12.5" fill="#2ea069" />
+      <circle cx="40" cy="30" r="12.5" fill="#238253" />
+      <circle cx="32" cy="23.5" r="13.5" fill={`url(#${topId})`} />
+      <ellipse
+        cx="25.5"
+        cy="14.5"
+        rx="7.5"
+        ry="4.6"
+        transform="rotate(-26 25.5 14.5)"
+        fill="#7be8b3"
+        opacity="0.42"
+      />
+      <path
+        d="M27.6 58.6C28.4 53.5 28.8 46.8 28.9 40.6L21.4 33.1C20.5 32.2 20.6 30.8 21.5 30C22.3 29.2 23.6 29.3 24.4 30.1L29.6 34.9V26.4C29.6 25.1 30.7 24 32 24C33.3 24 34.4 25.1 34.4 26.4V34.9L39.6 30.1C40.4 29.3 41.7 29.2 42.5 30C43.4 30.8 43.5 32.2 42.6 33.1L35.1 40.6C35.2 46.8 35.6 53.5 36.4 58.6C36.6 59.8 35.2 60.5 32 60.5C28.8 60.5 27.4 59.8 27.6 58.6Z"
+        fill={`url(#${trunkId})`}
+      />
+    </svg>
+  );
+};
 
 export const SnowflakeIcon: React.FC = () => (
   <svg

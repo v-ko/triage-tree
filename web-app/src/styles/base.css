@@ -37,6 +37,17 @@ input, textarea, select, button {
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border);
 }
+.tree-header-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tree-header-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: block;
+}
 .tree-header-title {
   font-size: 12px;
   font-weight: 600;

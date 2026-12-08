@@ -10,6 +10,7 @@ const chatUiDev = fs.existsSync(chatUiLocalPath);
 
 export default defineConfig({
   root: "src",
+  publicDir: "../public",
   plugins: [react()],
   build: {
     outDir: path.resolve(__dirname, "../server/triage_tree_server/_web_app_dist"),

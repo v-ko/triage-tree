@@ -216,3 +216,9 @@ def test_qt_chat_window_view_state_and_actions() -> None:
     assert backend.isInternalUrl("http://localhost:9999/other-app") is False
     assert backend.isInternalUrl("https://github.com/example") is False
     assert backend.isInternalUrl("javascript:alert(1)") is False
+
+    # Packaged desktop window icon exists and is valid SVG
+    from triage_tree_server.chat_window.main import APP_ICON_PATH
+
+    assert APP_ICON_PATH.is_file()
+    assert APP_ICON_PATH.read_text(encoding="utf-8").lstrip().startswith("<svg")
