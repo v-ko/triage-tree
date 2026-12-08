@@ -294,6 +294,12 @@
   position: relative;
 }
 .row:hover { background: var(--bg-hover); }
+.row.is-hot {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--hot) 14%, transparent), transparent 36%), var(--bg);
+}
+.row.is-hot:where(:hover) {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--hot) 14%, transparent), transparent 36%), var(--bg-hover);
+}
 .row.is-settled:not(.selected):not(.review-current),
 .row.is-done:not(.selected):not(.review-current) { background: var(--green-bg-soft); }
 .row.is-settled:not(.selected):not(.review-current):hover,
@@ -901,9 +907,9 @@
 .row:hover .freeze-toggle,
 .row.selected .freeze-toggle,
 .row.review-current .freeze-toggle,
-.row:hover .hot-toggle,
-.row.selected .hot-toggle,
-.row.review-current .hot-toggle {
+.row:hover .hot-toggle:not(.active),
+.row.selected .hot-toggle:not(.active),
+.row.review-current .hot-toggle:not(.active) {
   display: inline-flex;
   opacity: 0.85;
 }
@@ -1025,9 +1031,6 @@
   box-shadow: var(--shadow-sm);
   pointer-events: none;
   z-index: var(--z-tooltip);
-}
-.row.is-hot {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--hot) 14%, transparent), transparent 36%);
 }
 .row.drop-assign {
   background: var(--blue-bg);

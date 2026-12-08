@@ -857,8 +857,28 @@ async function run() {
     await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
     await page.press("h");
     await waitFor(() => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"]')?.classList.contains('is-hot')`), "taskB hot");
+    const hotSelectedStyle = await page.evaluate(`(() => {
+      const row = document.querySelector('#treePane .row[data-id="${taskB}"]');
+      const cs = getComputedStyle(row);
+      return { bgColor: cs.backgroundColor, bgImage: cs.backgroundImage };
+    })()`);
 
     await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    const normalSelectedVsHotUnselected = await page.evaluate(`(() => {
+      const normalSel = getComputedStyle(document.querySelector('#treePane .row[data-id="${taskC}"]'));
+      const hotUnsel = getComputedStyle(document.querySelector('#treePane .row[data-id="${taskB}"]'));
+      return { normalSelBg: normalSel.backgroundColor, hotUnselImage: hotUnsel.backgroundImage };
+    })()`);
+    assert.equal(
+      hotSelectedStyle.bgColor,
+      normalSelectedVsHotUnselected.normalSelBg,
+      "Selected hot row must use the standard selection background color"
+    );
+    assert.equal(hotSelectedStyle.bgImage, "none", "Selected hot row must not mask selection background with hot gradient");
+    assert.ok(
+      normalSelectedVsHotUnselected.hotUnselImage.includes("linear-gradient"),
+      "Unselected hot row keeps its warm gradient"
+    );
     await page.press("p");
     await waitFor(() => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-private')`), "taskC private");
     // Hide private items via header UserIcon button, confirm taskC disappears, then unhide
@@ -1722,6 +1742,32 @@ async function run() {
       return kr.width > 0 && sr.width > 0 && sr.top >= kr.bottom - 1;
     })()`);
     assert.equal(actionStackOk, true, "Priority card must stack status button under add-to-Kanban button");
+
+    // Selecting a hot Priority card keeps selection border/background over the hot tint
+    assert.equal(
+      await page.evaluate(`document.querySelector('.priority-card[data-id="${taskB}"]')?.classList.contains('is-hot')`),
+      true,
+      "taskB priority card should be hot"
+    );
+    await page.click(`.priority-card[data-id="${taskB}"] .priority-card-title`);
+    await waitFor(
+      () => page.evaluate(`(() => {
+        const card = document.querySelector('.priority-card[data-id="${taskB}"]');
+        if (!card?.classList.contains('selected')) return false;
+        const probe = document.createElement('div');
+        probe.className = 'priority-card selected';
+        probe.style.transition = 'none';
+        card.parentElement.appendChild(probe);
+        const expected = getComputedStyle(probe);
+        const actual = getComputedStyle(card);
+        const ok =
+          actual.backgroundColor === expected.backgroundColor &&
+          actual.borderTopColor === expected.borderTopColor;
+        probe.remove();
+        return ok;
+      })()`),
+      "selected hot priority card shows selected background and border"
+    );
 
     // Change taskB status via Priority card's status menu and verify tree + priority card stay in sync
     await page.click(`.priority-card[data-id="${taskB}"] .status-menu-btn`);

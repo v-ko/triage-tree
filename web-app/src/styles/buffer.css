@@ -436,9 +436,16 @@
 .priority-card-actions .status-menu-btn.is-subtle.menu-open {
   opacity: 1;
 }
+.priority-card.is-hot {
+  border-color: var(--hot-border);
+  background: color-mix(in srgb, var(--hot-bg) 50%, var(--bg));
+}
 .priority-card:hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
+}
+.priority-card.is-hot:where(:hover) {
+  border-color: var(--hot-border-strong);
 }
 .priority-card.selected {
   border-color: var(--drop);
@@ -599,10 +606,6 @@
   background: var(--bg-subtle);
   color: var(--text-muted);
   white-space: nowrap;
-}
-.priority-card.is-hot {
-  border-color: var(--hot-border);
-  background: color-mix(in srgb, var(--hot-bg) 50%, var(--bg));
 }
 .priority-badge.hot {
   background: var(--hot-bg);
