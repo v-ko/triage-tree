@@ -793,6 +793,80 @@ export function computeTomatoGrid(
   };
 }
 
+export interface StatusRollupGridLayout {
+  cols: number;
+  rows: number;
+  size: number;
+  gap: number;
+  compact: boolean;
+}
+
+/**
+ * Adaptive packing for collapsed project child status indicators inside `boxW × boxH`:
+ * 1. Fits on a single row at full badge size (20px) when space permits.
+ * 2. Switches to 2 rows (up to 13px in a 28px row) when 1 row fills up.
+ * 3. Progressively shrinks across 2..3 rows (down to 7px, like `computeTomatoGrid`)
+ *    once 2 rows fill up, falling back to compact grouped counts only when even
+ *    7px icons would overflow `boxW`.
+ */
+export function computeStatusRollupGrid(
+  count: number,
+  boxW: number,
+  boxH: number = 28
+): StatusRollupGridLayout {
+  if (count <= 0 || boxW <= 0 || boxH <= 0) {
+    return { cols: 0, rows: 0, size: 0, gap: 0, compact: false };
+  }
+
+  const singleGap = 3;
+  const singleSize = Math.min(20, Math.floor(boxH));
+  if (singleSize >= 14 && count * singleSize + (count - 1) * singleGap <= boxW) {
+    return { cols: count, rows: 1, size: singleSize, gap: singleGap, compact: false };
+  }
+
+  const minSize = 7;
+  const maxMultiRowSize = Math.min(13, Math.floor((boxH - 2) / 2));
+  let bestCols = 0;
+  let bestRows = 0;
+  let bestSize = 0;
+  let bestGap = 2;
+
+  const minRows = count === 1 ? 1 : 2;
+  const maxRows = Math.min(3, count);
+  for (let rows = minRows; rows <= maxRows; rows++) {
+    const cols = Math.ceil(count / rows);
+    for (const gap of rows >= 3 ? [1] : [2, 1]) {
+      const maxW = (boxW - gap * (cols - 1)) / cols;
+      const maxH = (boxH - gap * (rows - 1)) / rows;
+      const cap = rows === 1 ? singleSize : maxMultiRowSize;
+      const size = Math.min(cap, Math.floor(Math.min(maxW, maxH)));
+      if (size < minSize) continue;
+      if (
+        size > bestSize ||
+        (size === bestSize && rows < bestRows) ||
+        (size === bestSize && rows === bestRows && gap > bestGap)
+      ) {
+        bestCols = cols;
+        bestRows = rows;
+        bestSize = size;
+        bestGap = gap;
+      }
+    }
+  }
+
+  if (bestSize >= minSize) {
+    return {
+      cols: bestCols,
+      rows: bestRows,
+      size: bestSize,
+      gap: bestGap,
+      compact: false,
+    };
+  }
+
+  return { cols: 0, rows: 1, size: 13, gap: 3, compact: true };
+}
+
 export function formatImportance(value: number): string {
   return clampImportance(value).toFixed(1);
 }

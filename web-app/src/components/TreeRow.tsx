@@ -18,6 +18,7 @@ import {
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import type { ItemContextMenuState } from "./AssignNewAgentMenu";
+import { ProjectStatusRollup } from "./ProjectStatusRollup";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { ImportanceCell, PhaseCell, PriorityCell, TomatoesCell } from "./TreeRowCells";
 import type { DragPayload } from "./TreePane";
@@ -173,6 +174,10 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const inPeriodicTemplate = row.inPeriodicTemplate;
     const projectHasRepo = isProjectFolder && Boolean(state.getProjectWorkspace(item.id)?.repoPath);
     const projectWorktrees = projectHasRepo ? state.getWorktreeSlotsForProject(item.id) : [];
+    const collapsedStatusEntries =
+      isProjectFolder && isCollapsed && !isEditing
+        ? state.getProjectStatusIndicators(item.id)
+        : null;
     const explicitIssueWorktree =
       item.nodeKind === "issue" ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
 
@@ -576,7 +581,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             if (e.shiftKey || e.ctrlKey || e.metaKey) return;
             if (
               (e.target as HTMLElement).closest(
-                "button, input, .chevron, .row-assignee-slot, .row-status-controls"
+                "button, input, .chevron, .row-assignee-slot, .row-status-controls, .project-status-rollup"
               )
             ) {
               return;
@@ -868,6 +873,15 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                   unassignLabel="Unassign"
                 />
               </div>
+            )}
+
+            {/* Collapsed project child status indicators (1 row -> 2 rows -> tomato-style shrink) */}
+            {collapsedStatusEntries && collapsedStatusEntries.length > 0 && (
+              <ProjectStatusRollup
+                state={state}
+                entries={collapsedStatusEntries}
+                linking={Boolean(linking)}
+              />
             )}
 
             {!isEditing && !linking && (

@@ -581,6 +581,208 @@
   gap: 4px;
   margin-left: 6px;
 }
+
+/* Collapsed project row child status rollup (1 row -> 2 rows -> adaptive shrink) */
+.project-status-rollup {
+  flex: 1 1 72px;
+  min-width: 0;
+  height: 28px;
+  margin: -1px 0 -1px 4px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.tree-pane.linking-mode .project-status-rollup {
+  pointer-events: none;
+}
+.project-status-grid {
+  display: grid;
+  grid-auto-flow: row;
+  align-items: center;
+  justify-items: center;
+  align-content: center;
+  justify-content: start;
+  max-width: 100%;
+  max-height: 100%;
+}
+.project-status-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+.project-status-grid.is-multi .project-status-chip {
+  border-radius: 3px;
+}
+.project-status-grid.is-tiny .project-status-chip {
+  border-radius: 2px;
+  border-width: 0;
+}
+.project-status-chip:hover {
+  transform: scale(1.12);
+  z-index: 1;
+}
+.project-status-chip.is-frozen {
+  opacity: 0.52;
+}
+.project-status-chip > svg {
+  width: var(--chip-icon-size, 13px);
+  height: var(--chip-icon-size, 13px);
+  display: block;
+  flex-shrink: 0;
+}
+.project-status-dot {
+  width: var(--chip-icon-size, 9px);
+  height: var(--chip-icon-size, 9px);
+  border-radius: 50%;
+  background: var(--yellow);
+  display: block;
+  flex-shrink: 0;
+}
+.project-status-chip.state-draft {
+  background: var(--yellow-bg);
+  border-color: var(--yellow-border);
+}
+.project-status-chip.state-draft:hover {
+  background: var(--yellow-bg-hover);
+}
+.project-status-chip.state-ready {
+  color: var(--green-text);
+  background: var(--green-bg);
+  border-color: var(--green-border);
+}
+.project-status-chip.state-ready:hover {
+  background: var(--green-bg-hover);
+  border-color: var(--green-border-strong);
+}
+.project-status-chip.state-in-progress {
+  color: var(--amber-text);
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+}
+.project-status-chip.state-in-progress:hover {
+  background: var(--amber-bg-hover);
+  border-color: var(--amber-border-strong);
+}
+.project-status-chip.state-review-needed {
+  color: var(--purple-text);
+  background: var(--purple-bg);
+  border-color: var(--purple-border);
+}
+.project-status-chip.state-review-needed:hover {
+  background: var(--purple-bg-hover);
+  border-color: var(--purple-border-strong);
+}
+.project-status-chip.state-qa-needed {
+  color: var(--magenta-text);
+  background: var(--magenta-bg);
+  border-color: var(--magenta-border);
+}
+.project-status-chip.state-qa-needed:hover {
+  background: var(--magenta-bg-hover);
+  border-color: var(--magenta-border-strong);
+}
+.project-status-chip.state-done {
+  color: var(--green-text);
+  background: var(--green-bg);
+  border-color: var(--green-border);
+}
+.project-status-chip.state-done:hover {
+  background: var(--green-bg-hover);
+  border-color: var(--green-border-strong);
+}
+.project-status-chip.state-rejected {
+  color: var(--red-text);
+  background: var(--red-bg);
+  border-color: var(--red-border);
+}
+.project-status-chip.state-rejected:hover {
+  background: var(--red-bg-hover);
+  border-color: var(--red-border-strong);
+}
+
+/* Compact fallback when even minimum-sized individual chips exceed available width */
+.project-status-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.project-status-compact-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.project-status-compact-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+.project-status-compact-icon > svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+.project-status-compact-icon .project-status-dot {
+  width: 7px;
+  height: 7px;
+}
+.project-status-compact-pill.state-draft {
+  color: var(--yellow-text);
+  background: var(--yellow-bg);
+  border-color: var(--yellow-border);
+}
+.project-status-compact-pill.state-ready {
+  color: var(--green-text);
+  background: var(--green-bg);
+  border-color: var(--green-border);
+}
+.project-status-compact-pill.state-in-progress {
+  color: var(--amber-text);
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+}
+.project-status-compact-pill.state-review-needed {
+  color: var(--purple-text);
+  background: var(--purple-bg);
+  border-color: var(--purple-border);
+}
+.project-status-compact-pill.state-qa-needed {
+  color: var(--magenta-text);
+  background: var(--magenta-bg);
+  border-color: var(--magenta-border);
+}
+.project-status-compact-pill.state-done {
+  color: var(--green-text);
+  background: var(--green-bg);
+  border-color: var(--green-border);
+}
+.project-status-compact-pill.state-rejected {
+  color: var(--red-text);
+  background: var(--red-bg);
+  border-color: var(--red-border);
+}
 .detail-t3-project-row {
   display: flex;
   align-items: center;

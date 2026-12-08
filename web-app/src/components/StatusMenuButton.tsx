@@ -31,7 +31,7 @@ const ISSUE_STATUS_OPTIONS: ReadonlyArray<StatusOption> = [
   { value: "rejected", label: "Rejected", cssKey: "rejected", danger: true },
 ];
 
-const STATUS_LABELS: Record<IssueStatus, string> = {
+export const STATUS_LABELS: Record<IssueStatus, string> = {
   "": "Draft",
   ready: "Ready",
   "in-progress": "In Progress",
@@ -41,7 +41,7 @@ const STATUS_LABELS: Record<IssueStatus, string> = {
   rejected: "Rejected",
 };
 
-function renderStatusGlyph(status: IssueStatus): React.ReactNode {
+export function renderStatusGlyph(status: IssueStatus): React.ReactNode {
   switch (status) {
     case "ready":
       return <ReadyIcon />;
@@ -60,7 +60,7 @@ function renderStatusGlyph(status: IssueStatus): React.ReactNode {
   }
 }
 
-function statusCssKey(status: IssueStatus): string {
+export function statusCssKey(status: IssueStatus): string {
   return status || "draft";
 }
 

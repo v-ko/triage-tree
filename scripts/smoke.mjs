@@ -883,16 +883,54 @@ async function run() {
       "dependency arrow SVG rendered"
     );
 
-    // Tree collapse/expand via chevron click
-    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
-    await waitFor(
-      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskA}"]')`),
-      "project collapsed hiding children"
+    // Tree collapse/expand via chevron click + collapsed project child status indicators
+    const expandedProjHeight = await page.evaluate(
+      `Math.round(document.querySelector('#treePane .row[data-id="${projectId}"]')?.getBoundingClientRect().height || 0)`
     );
     await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
     await waitFor(
-      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskA}"]'))`),
-      "project expanded showing children"
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${taskA}"]') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${projectId}"] .project-status-rollup'))`
+        ),
+      "project collapsed hiding children and showing status rollup"
+    );
+    const rollupCheck = await page.evaluate(`(() => {
+      const row = document.querySelector('#treePane .row[data-id="${projectId}"]');
+      const rollup = row?.querySelector('.project-status-rollup');
+      const grid = rollup?.querySelector('.project-status-grid');
+      const chips = [...(rollup?.querySelectorAll('.project-status-chip') || [])];
+      const classes = chips.map((c) => [...c.classList].find((k) => k.startsWith('state-')));
+      const qaIdx = classes.indexOf('state-qa-needed');
+      const readyIdx = classes.indexOf('state-ready');
+      const draftIdx = classes.indexOf('state-draft');
+      const rowHeight = Math.round(row?.getBoundingClientRect().height || 0);
+      const fitsWidth = Boolean(rollup && grid && grid.getBoundingClientRect().width <= rollup.getBoundingClientRect().width + 1);
+      return {
+        hasQa: qaIdx >= 0,
+        hasReady: readyIdx >= 0,
+        ordered: qaIdx >= 0 && readyIdx > qaIdx && (draftIdx < 0 || draftIdx > readyIdx),
+        sameHeight: Math.abs(rowHeight - ${expandedProjHeight}) <= 1,
+        fitsWidth,
+      };
+    })()`);
+    assert.deepEqual(
+      rollupCheck,
+      { hasQa: true, hasReady: true, ordered: true, sameHeight: true, fitsWidth: true },
+      "Collapsed project row must show ordered child status indicators within row height & width"
+    );
+
+    // Clicking a child status indicator on the collapsed project expands the project and selects that item
+    await page.click(`#treePane .row[data-id="${projectId}"] .project-status-chip.state-qa-needed`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${taskA}"]')) &&
+           document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected') &&
+           !document.querySelector('#treePane .row[data-id="${projectId}"] .project-status-rollup')`
+        ),
+      "clicking collapsed project status indicator expanded project, selected taskA, and hid rollup"
     );
 
     // PhaseCell pointer drag to set leeway, then left-edge click to clear it
