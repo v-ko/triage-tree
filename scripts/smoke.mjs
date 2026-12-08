@@ -1835,7 +1835,56 @@ async function run() {
       return called;
     })()`);
     assert.equal(kanbanScrollWorked, true, "Clicking linked Kanban card must scroll its TreeRow into view");
-    step("7. Priority queue, Buffer dirty badge, Kanban board, linked cards & tree scroll-into-view");
+
+    // Kanban make-done button appears on linked cards (not standalone cards), marks item done & removes card atomically
+    const kanbanButtonsOk = await page.evaluate(`(() => {
+      const standalone = [...document.querySelectorAll('.kanban-card:not(.linked)')].find(
+        (c) => c.querySelector('.kanban-card-title')?.textContent === 'Daily standup'
+      );
+      const linked = document.querySelector('.kanban-card.linked[data-linked-id="${taskB}"]');
+      return Boolean(
+        standalone &&
+        !standalone.querySelector('.kanban-icon-done') &&
+        standalone.querySelector('.kanban-icon-del') &&
+        linked &&
+        linked.querySelector('.kanban-icon-done') &&
+        linked.querySelector('.kanban-icon-del')
+      );
+    })()`);
+    assert.equal(kanbanButtonsOk, true, "Linked Kanban cards must show make-done alongside remove; standalone cards only remove");
+
+    await page.click(`.kanban-card.linked[data-linked-id="${taskB}"] .kanban-icon-done`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.kanban-card.linked[data-linked-id="${taskB}"]') &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-done') &&
+           !document.querySelector('.priority-card[data-id="${taskB}"]')`
+        ),
+      "Kanban make-done button marked taskB done, removed its card, and kept it out of Priority"
+    );
+
+    // Undo restores both the Kanban card and taskB's previous Ready status atomically
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.kanban-card.linked[data-linked-id="${taskB}"]')) &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-ready')`
+        ),
+      "Undo restored taskB to Kanban and Ready status atomically"
+    );
+
+    await page.click(`.kanban-card.linked[data-linked-id="${taskB}"] .kanban-icon-done`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.kanban-card.linked[data-linked-id="${taskB}"]') &&
+           document.querySelector('#treePane .row[data-id="${taskB}"] .status-menu-btn')?.classList.contains('state-done')`
+        ),
+      "Re-completing taskB from Kanban succeeded"
+    );
+    step("7. Priority queue, Buffer dirty badge, Kanban board, linked cards, make-done & tree scroll-into-view");
 
     // 8. MCP Suggestions + Inline Buffer Promotion + Cross-Pane LinkOverlay + Edit/Accept/Decline
     // Switch side pane back to Buffer

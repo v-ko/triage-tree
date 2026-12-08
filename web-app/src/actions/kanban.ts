@@ -1,6 +1,7 @@
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
+import { Folder } from "../model/Folder";
 import {
   findSelectedKanbanColumn,
   formatLinkedTaskNote,
@@ -9,6 +10,7 @@ import {
   parseLinkedTaskId,
 } from "../model/Kanban";
 import { TaskItem } from "../model/TaskItem";
+import { treeActions } from "./tree";
 
 class KanbanActions {
   @action
@@ -179,6 +181,21 @@ class KanbanActions {
       store.insertOne(targetCol);
     }
     this.addOrMoveTaskCard(state, taskItemId, targetCol.id, null, "after");
+  }
+
+  @action
+  completeCard(state: AppViewState, cardId: string): void {
+    const store = triage.storage.store;
+    const card = store.getKanbanCard(cardId);
+    if (!card) return;
+    const linkedTaskId = parseLinkedTaskId(card.notes);
+    if (linkedTaskId) {
+      const node = store.getNode(linkedTaskId);
+      if (node && !(node instanceof Folder && node.isPeriodic)) {
+        treeActions.setIssueStatus(state, linkedTaskId, "done");
+      }
+    }
+    store.removeOne(card);
   }
 
   @action

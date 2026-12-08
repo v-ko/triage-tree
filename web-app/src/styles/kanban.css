@@ -105,20 +105,56 @@
 }
 .kanban-card-title.is-linked { cursor: pointer; }
 
+.kanban-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.kanban-icon-done,
 .kanban-icon-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   border: none;
   background: transparent;
   color: transparent;
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
-  padding: 1px 3px;
+  padding: 0;
   border-radius: var(--radius-xs);
   flex-shrink: 0;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+.kanban-icon-done svg {
+  width: 13px;
+  height: 13px;
+  display: block;
 }
 .kanban-col-head:hover .kanban-icon-del,
-.kanban-card:hover .kanban-icon-del { color: var(--text-faded); }
-.kanban-icon-del:hover { color: var(--hot-text) !important; background: var(--hot-bg); }
+.kanban-col-head:focus-within .kanban-icon-del,
+.kanban-card:hover .kanban-icon-done,
+.kanban-card:hover .kanban-icon-del,
+.kanban-card:focus-within .kanban-icon-done,
+.kanban-card:focus-within .kanban-icon-del,
+.kanban-card.selected .kanban-icon-done,
+.kanban-card.selected .kanban-icon-del {
+  color: var(--text-faded);
+}
+.kanban-icon-done:hover,
+.kanban-icon-done:focus-visible {
+  color: var(--green-text) !important;
+  background: var(--green-bg);
+}
+.kanban-icon-del:hover,
+.kanban-icon-del:focus-visible {
+  color: var(--hot-text) !important;
+  background: var(--hot-bg);
+}
 
 .kanban-inline-input {
   flex: 1;

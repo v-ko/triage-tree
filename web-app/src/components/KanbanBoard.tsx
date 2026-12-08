@@ -4,6 +4,7 @@ import { AppViewState } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
 import { treeActions } from "../actions/tree";
 import { isSaveShortcut } from "../model/shortcuts";
+import { DoneIcon } from "./Icons";
 import { DragPayload } from "./TreePane";
 
 type KanbanDrag =
@@ -209,7 +210,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                 {cards.map((card) => {
                   const isEditingCard = editingCardId === card.id;
                   const linkedTaskId = card.linkedTaskItemId;
-                  const linkedTask = linkedTaskId ? state.itemsById.get(linkedTaskId) : undefined;
+                  const linkedTask = linkedTaskId ? state.getTreeNode(linkedTaskId) : undefined;
+                  const canMarkDone = Boolean(linkedTask && !linkedTask.isPeriodicSelf);
                   const displayTitle = linkedTask?.title || card.title;
                   const isSelected = Boolean(linkedTaskId && state.selectedId === linkedTaskId);
                   const cDropCls =
@@ -220,6 +222,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                   return (
                     <div
                       key={card.id}
+                      data-linked-id={linkedTaskId ?? undefined}
                       className={`kanban-card ${cDropCls} ${linkedTaskId ? "linked" : ""} ${isSelected ? "selected" : ""}`}
                       draggable={!isEditingCard}
                       onDragStart={(e) => {
@@ -331,17 +334,38 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                           >
                             {displayTitle}
                           </span>
-                          <button
-                            type="button"
-                            className="kanban-icon-del"
-                            title={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              kanbanActions.deleteCard(state, card.id);
-                            }}
-                          >
-                            ×
-                          </button>
+                          <div className="kanban-card-actions">
+                            {canMarkDone && (
+                              <button
+                                type="button"
+                                className="kanban-icon-done"
+                                title="Mark done and remove from Kanban"
+                                aria-label="Mark done and remove from Kanban"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  kanbanActions.completeCard(state, card.id);
+                                }}
+                              >
+                                <DoneIcon />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="kanban-icon-del"
+                              title={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
+                              aria-label={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                kanbanActions.deleteCard(state, card.id);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
                         </>
                       )}
                     </div>
