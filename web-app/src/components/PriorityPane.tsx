@@ -11,7 +11,7 @@ import {
   PRIORITY_FORMULAS,
   type PriorityFormulaId,
 } from "../model/priorityScore";
-import { KanbanAddIcon } from "./Icons";
+import { KanbanAddIcon, SunIcon } from "./Icons";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { DragPayload } from "./TreePane";
 
@@ -426,7 +426,12 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
 
                       {(hot || reviewNeeded || qaNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel) && (
                         <div className="priority-card-meta">
-                          {hot && <span className="priority-badge hot">🔥 Hot</span>}
+                          {hot && (
+                            <span className="priority-badge hot">
+                              <SunIcon />
+                              <span>Hot</span>
+                            </span>
+                          )}
                           {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
                           {!reviewNeeded && qaNeeded && <span className="priority-badge status-qa-needed">QA needed</span>}
                           {!reviewNeeded && !qaNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}

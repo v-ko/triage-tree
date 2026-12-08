@@ -11,7 +11,7 @@ import {
   domRectToSimple,
   observeDomViewport,
 } from "../services/LinkOverlayService";
-import { ChatNoteIcon, ExternalLinkIcon, LinkNoteIcon } from "./Icons";
+import { ChatNoteIcon, ExternalLinkIcon, LinkNoteIcon, SunIcon } from "./Icons";
 import { AgentChatPill } from "./AgentChatPill";
 import {
   InlineSuggestionBar,
@@ -752,7 +752,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                     <span className="freeze-toggle active">❄</span>
                   )}
                   {item.isHotSelf && (
-                    <span className="hot-toggle active">🔥</span>
+                    <span className="hot-toggle active" title="Hot">
+                      <SunIcon />
+                    </span>
                   )}
                   {leewayUntil && (
                     <span className={`buf-due-badge ${item.isLeewayRipened ? "ripened" : ""}`}>

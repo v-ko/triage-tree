@@ -29,7 +29,7 @@ import {
 import { AgentChatPill } from "./AgentChatPill";
 import { AgentDispatchButton } from "./AgentDispatchButton";
 import { DurationControl } from "./DurationControl";
-import { CheckMarkIcon, CopyIcon, FlameIcon, SnowflakeIcon } from "./Icons";
+import { CheckMarkIcon, CopyIcon, SnowflakeIcon, SunIcon } from "./Icons";
 import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { PeriodicControl } from "./PeriodicControl";
 import { ProjectBackgroundModal } from "./ProjectBackgroundModal";
@@ -1007,7 +1007,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 })
               }
             >
-              <FlameIcon />
+              <SunIcon />
               <span>Hot</span>
             </button>
           </div>

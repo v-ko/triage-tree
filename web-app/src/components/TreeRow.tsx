@@ -10,7 +10,7 @@ import { isSaveShortcut } from "../model/shortcuts";
 import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
-  FlameIcon,
+  SunIcon,
   PeriodicIcon,
   PropertiesIcon,
   SnowflakeIcon,
@@ -722,7 +722,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                     treeActions.toggleHotItem(state, item.id);
                   }}
                 >
-                  <FlameIcon />
+                  <SunIcon />
                 </button>
               </span>
             </div>

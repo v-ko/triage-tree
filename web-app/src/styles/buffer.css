@@ -608,10 +608,18 @@
   white-space: nowrap;
 }
 .priority-badge.hot {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   background: var(--hot-bg);
   border-color: var(--hot-border-strong);
   color: var(--hot-text);
   font-weight: 600;
+}
+.priority-badge.hot svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
 }
 .priority-badge.upcoming {
   background: var(--blue-bg);
