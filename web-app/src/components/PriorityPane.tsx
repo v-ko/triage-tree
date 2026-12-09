@@ -256,13 +256,14 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         close();
       }
     };
+    const listEl = listRef.current;
     document.addEventListener("mousedown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("scroll", close, true);
+    listEl?.addEventListener("scroll", close);
     return () => {
       document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("scroll", close, true);
+      listEl?.removeEventListener("scroll", close);
     };
   }, [ctxMenu]);
 

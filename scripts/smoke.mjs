@@ -159,7 +159,7 @@ async function connectCdp(wsUrl) {
     const rect = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
-      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      el.scrollIntoView({ block: "center", inline: "nearest" });
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height, left: r.left, top: r.top };
     })()`);
@@ -3001,6 +3001,539 @@ async function run() {
       "Reset org activity stats stayed cleared across reload"
     );
     step("12e. Organization/review action tracking, Undo/Redo exclusion, reload persistence & settle reset");
+
+    // 12f. Priority Queue prism, folder collapsing, midpoint nudging, Skip for today, Horizon switch & Spread
+    {
+    const prismFolder = (
+      await apiJson("/api/folders", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Prism Smoke Folder",
+          importance: 3.0,
+        }),
+      })
+    ).id;
+    const prismUnratedA = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: prismFolder, title: "Prism Unrated A" }),
+      })
+    ).id;
+    const prismUnratedB = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: prismFolder, title: "Prism Unrated B" }),
+      })
+    ).id;
+    const prismRatedC = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({
+          parent_id: prismFolder,
+          title: "Prism Rated C",
+          importance: 2.0,
+        }),
+      })
+    ).id;
+
+    // Open Priority pane if collapsed
+    const prioCollapsed12f = await page.evaluate(
+      `Boolean(document.querySelector('.priority-pane.collapsed')) || !document.querySelector('.priority-pane')`
+    );
+    if (prioCollapsed12f) {
+      await page.click('.hdr-btn[title*="Priority"]');
+    }
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const folderCard = document.querySelector('.priority-card[data-id="${prismFolder}"]');
+          const ratedCard = document.querySelector('.priority-card[data-id="${prismRatedC}"]');
+          const unratedACard = document.querySelector('.priority-card[data-id="${prismUnratedA}"]');
+          const unratedBCard = document.querySelector('.priority-card[data-id="${prismUnratedB}"]');
+          if (!folderCard || !ratedCard || unratedACard || unratedBCard) return false;
+          const folderImp = folderCard.querySelector('.priority-imp-pill')?.textContent?.trim();
+          const ratedImp = ratedCard.querySelector('.priority-imp-pill')?.textContent?.trim();
+          return folderCard.classList.contains('is-folder-entry') &&
+            folderCard.textContent.includes('Folder · 2') &&
+            folderImp === '3.0' &&
+            ratedImp === '6.0';
+        })()`),
+      "Priority Queue collapsed unrated children into Folder card (+2) and multiplied rated child to 6.0"
+    );
+
+    // Select Folder card and nudge down -> verify its importance drops and rated child's multiplied score drops too
+    await page.click(`.priority-card[data-id="${prismFolder}"]`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.priority-card[data-id="${prismFolder}"] .priority-nudge-controls'))`
+        ),
+      "Nudge controls shown on selected Folder card"
+    );
+    const beforeNudgeFolderImp = await page.evaluate(
+      `parseFloat(document.querySelector('.priority-card[data-id="${prismFolder}"] .priority-imp-pill')?.textContent || '0')`
+    );
+    await page.evaluate(`(() => {
+      const btns = [...document.querySelectorAll('.priority-card[data-id="${prismFolder}"] .priority-nudge-btn')];
+      const down = btns[1];
+      if (!down || down.disabled) throw new Error('Nudge down button missing/disabled');
+      down.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const cur = parseFloat(document.querySelector('.priority-card[data-id="${prismFolder}"] .priority-imp-pill')?.textContent || '0');
+          const child = parseFloat(document.querySelector('.priority-card[data-id="${prismRatedC}"] .priority-imp-pill')?.textContent || '0');
+          return cur > 0 && cur < ${beforeNudgeFolderImp} && Math.abs(child - cur * 2) < 0.25;
+        })()`),
+      "Folder nudge down updated Folder and propagated prism score to rated child"
+    );
+
+    // Right-click rated child -> Skip for today -> switch Horizon to 'today' -> moves to Leeway (upcoming) zone
+    await page.rightClick(`.priority-card[data-id="${prismRatedC}"]`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.priority-ctx-menu'))`),
+      "Priority card context menu opened"
+    );
+    await page.evaluate(`(() => {
+      const item = [...document.querySelectorAll('.priority-ctx-menu .status-menu-item')]
+        .find((b) => b.textContent?.includes('Skip for today'));
+      if (!item) throw new Error('Skip for today menu item not found');
+      item.click();
+    })()`);
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.hdr-horizon-select');
+      if (!sel) throw new Error('Horizon select missing');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, 'today');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.priority-card[data-id="${prismRatedC}"]')?.getAttribute('data-zone') === 'upcoming'`
+        ),
+      "Skip for today moved card into Leeway/upcoming zone under Today horizon"
+    );
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.hdr-horizon-select');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '2w');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.priority-card[data-id="${prismRatedC}"]')?.getAttribute('data-zone') === 'actionable'`
+        ),
+      "Restoring 2w horizon returned tomorrow-leeway card to Actionable zone"
+    );
+
+    // Click Spread -> effective order (prismRatedC > prismFolder) must stay intact
+    await page.click(".col-norm-btn");
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const cards = [...document.querySelectorAll('.priority-card[data-zone="actionable"]')].map(c => c.getAttribute('data-id'));
+          const iRated = cards.indexOf('${prismRatedC}');
+          const iFolder = cards.indexOf('${prismFolder}');
+          return iRated >= 0 && iFolder >= 0 && iRated < iFolder;
+        })()`),
+      "Spread preserved effective Priority Queue ordering"
+    );
+    step("12f. Priority Queue prism collapsing, Folder nudge, Skip for today, Horizon switch & Spread");
+    }
+
+    // 12g. DetailPane atomic kind conversions (Note -> Issue -> Periodic -> Project), metadata, discard & Undo/Redo
+    {
+    const convNote = (
+      await apiJson("/api/notes", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: projectId, text: "Convertible Smoke Note" }),
+      })
+    ).id;
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${convNote}"]'))`),
+      "Convertible note rendered in tree"
+    );
+    await page.dblclick(`#treePane .row[data-id="${convNote}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.detail-header-title')?.textContent?.trim() === 'Note'`
+        ),
+      "DetailPane opened on Note"
+    );
+
+    // Convert Note -> Issue + add metadata 'owner=qa' + Ctrl+S
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .ctx-chip')].find(b => b.textContent?.trim() === 'Issue');
+      if (!btn) throw new Error('Issue kind chip not found');
+      btn.click();
+    })()`);
+    await page.click('.detail-pane input[placeholder="key (e.g. repo)"]');
+    await page.type("owner");
+    await page.click('.detail-pane input[placeholder="value"]');
+    await page.type("qa");
+    await page.press("Enter");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.detail-pane .detail-unsaved-badge'))`),
+      "Unsaved badge shown before Ctrl+S"
+    );
+    await page.press("s", { ctrl: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.detail-pane') &&
+           !document.querySelector('#treePane .row[data-id="${convNote}"]')?.classList.contains('is-note')`
+        ),
+      "Saved Note -> Issue conversion and closed DetailPane"
+    );
+
+    // Reopen via `e` shortcut, confirm Issue + persisted metadata, then convert Issue -> Periodic
+    await page.press("e");
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const hdr = document.querySelector('.detail-header-title')?.textContent?.trim();
+          const hasMeta = [...document.querySelectorAll('.detail-meta-row')].some(
+            r => r.querySelector('.detail-meta-key')?.textContent === 'owner' &&
+                 r.querySelector('.detail-meta-val')?.textContent === 'qa'
+          );
+          return hdr === 'Issue' && hasMeta && !document.querySelector('.detail-unsaved-badge');
+        })()`),
+      "Reopened DetailPane shows Issue with persisted metadata"
+    );
+
+    // Convert Issue -> Periodic
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .ctx-chip')].find(b => b.textContent?.trim() === 'Periodic');
+      if (!btn) throw new Error('Periodic kind chip not found');
+      btn.click();
+    })()`);
+    await page.press("s", { ctrl: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.detail-pane') &&
+           document.querySelector('#treePane .row[data-id="${convNote}"]')?.classList.contains('is-periodic-host')`
+        ),
+      "Saved Issue -> Periodic conversion"
+    );
+
+    // Reopen and convert Periodic -> Project
+    await page.press("e");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.detail-header-title')?.textContent?.trim() === 'Periodic'`
+        ),
+      "Reopened DetailPane on Periodic"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .ctx-chip')].find(b => b.textContent?.trim() === 'Project');
+      if (!btn) throw new Error('Project kind chip not found');
+      btn.click();
+    })()`);
+    await page.press("s", { ctrl: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.detail-pane') &&
+           document.querySelector('#treePane .row[data-id="${convNote}"]')?.classList.contains('is-project')`
+        ),
+      "Saved Periodic -> Project conversion"
+    );
+
+    // Reopen, make dirty title edit, Cancel/discard cleanly, then close
+    await page.press("e");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.detail-header-title')?.textContent?.trim() === 'Project'`
+        ),
+      "Reopened DetailPane on Project"
+    );
+    await page.click("#detailTitle");
+    await page.type(" DIRTY");
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.detail-unsaved-badge'))`),
+      "Dirty edit marked unsaved"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-footer .detail-btn')].find(b => b.textContent?.trim() === 'Cancel');
+      if (!btn) throw new Error('Cancel button missing');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.detail-unsaved-badge') &&
+           document.querySelector('#detailTitle')?.value === 'Convertible Smoke Note'`
+        ),
+      "Cancel discarded dirty DetailPane draft"
+    );
+
+    // Close DetailPane and verify Undo/Redo round-trips Project -> Periodic -> Issue -> Periodic -> Project
+    await page.press("Escape");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.detail-pane')`),
+      "DetailPane closed"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${convNote}"]')?.classList.contains('is-periodic-host')`
+        ),
+      "Undo reverted Project -> Periodic"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${convNote}"]')?.classList.contains('is-folder')`
+        ),
+      "Second Undo reverted Periodic -> Issue"
+    );
+    await page.press("z", { ctrl: true, shift: true });
+    await page.press("z", { ctrl: true, shift: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${convNote}"]')?.classList.contains('is-project')`
+        ),
+      "Redo restored Project cleanly"
+    );
+    step("12g. DetailPane atomic kind conversions (Note/Issue/Periodic/Project), metadata, discard & Undo/Redo");
+    }
+
+    // 12h. Remote WS mutation, folder collapse & batch-Delete/Redo during Review Mode
+    {
+    const revParent = (
+      await apiJson("/api/folders", {
+        method: "POST",
+        body: JSON.stringify({ title: "Review Sync Folder" }),
+      })
+    ).id;
+    const revRated = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: revParent, title: "Rev Rated Sibling", importance: 2.0 }),
+      })
+    ).id;
+    const revA = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: revParent, title: "Rev Unrated A" }),
+      })
+    ).id;
+    const revB = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: revParent, title: "Rev Unrated B" }),
+      })
+    ).id;
+    const revC = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ parent_id: revParent, title: "Rev Unrated C" }),
+      })
+    ).id;
+    const revOutside = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ title: "Rev Outside After" }),
+      })
+    ).id;
+
+    // Enter Review Mode and focus revB
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.hdr-btn')].find(b => b.textContent?.includes('Review'));
+      if (!btn) throw new Error('Review toggle button not found');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane.review-mode'))`),
+      "Entered Review Mode for 12h"
+    );
+    await page.click(`#treePane .row[data-id="${revB}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${revB}"]')?.classList.contains('review-current') &&
+           document.querySelector('#treePane .row[data-id="${revB}"]')?.classList.contains('selected')`
+        ),
+      "revB focused as review-current and selected"
+    );
+
+    // Remotely mark revB done via server API (simulating another client over WebSocket) -> projector advances cursor to revC
+    await apiJson(`/api/items/${revB}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "done" }),
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${revC}"]')?.classList.contains('review-current') &&
+           document.querySelector('#treePane .row[data-id="${revC}"]')?.classList.contains('selected')`
+        ),
+      "Remote WS completion of revB advanced Review bookmark and selection to revC"
+    );
+
+    // Collapse revParent while revC is review-current -> bookmark advances outside revParent to revOutside
+    await page.click(`#treePane .row[data-id="${revParent}"] .chevron`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${revC}"]') &&
+           document.querySelector('#treePane .row[data-id="${revOutside}"]')?.classList.contains('review-current') &&
+           document.querySelector('#treePane .row[data-id="${revOutside}"]')?.classList.contains('selected')`
+        ),
+      "Collapsing parent of review-current advanced cursor to revOutside"
+    );
+
+    // Expand revParent, park on revA, Ctrl-click dimmed revRated, Delete both -> bookmark lands on revC; Undo + Redo lands on revC
+    await page.click(`#treePane .row[data-id="${revParent}"] .chevron`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${revA}"]'))`),
+      "revParent re-expanded"
+    );
+    await page.click(`#treePane .row[data-id="${revA}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${revA}"]')?.classList.contains('review-current')`
+        ),
+      "Parked Review bookmark on revA"
+    );
+    await page.click(`#treePane .row[data-id="${revRated}"] .row-title`, { modifiers: 2 });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${revRated}"]')?.classList.contains('selected') &&
+           document.querySelector('#treePane .row[data-id="${revA}"]')?.classList.contains('selected')`
+        ),
+      "Multi-selected revA + dimmed revRated"
+    );
+    await page.press("Delete");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${revRated}"]') &&
+           !document.querySelector('#treePane .row[data-id="${revA}"]') &&
+           document.querySelector('#treePane .row[data-id="${revC}"]')?.classList.contains('review-current')`
+        ),
+      "Batch Delete of dimmed + review-current landed Review bookmark on revC"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${revA}"]'))`),
+      "Undo restored batch-deleted items"
+    );
+    await page.click(`#treePane .row[data-id="${revA}"] .row-title`);
+    await page.press("z", { ctrl: true, shift: true });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${revA}"]') &&
+           document.querySelector('#treePane .row[data-id="${revC}"]')?.classList.contains('review-current')`
+        ),
+      "Redo of batch Delete landed Review bookmark on revC consistently"
+    );
+
+    // Exit Review Mode
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.hdr-btn')].find(b => b.textContent?.includes('Review'));
+      if (btn) btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane.review-mode')`),
+      "Exited Review Mode after 12h"
+    );
+    step("12h. Remote WS mutation, folder collapse & batch-Delete/Redo during Review Mode");
+    }
+
+    // 12i. Periodic template effective importance & explicit no-leeway override on spawn
+    {
+    const ancLeeway = (
+      await apiJson("/api/folders", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Leeway Prism Ancestor",
+          importance: 2.0,
+          leeway_until: "2099-06-01",
+        }),
+      })
+    ).id;
+    const perHost = (
+      await apiJson("/api/folders", {
+        method: "POST",
+        body: JSON.stringify({
+          parent_id: ancLeeway,
+          title: "Weekly Spawn Host",
+          is_periodic: true,
+          period: "1w",
+        }),
+      })
+    ).id;
+    await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        parent_id: perHost,
+        title: "Tpl Relative Leeway",
+        importance: 1.5,
+        metadata: { "periodic-leeway": "3d" },
+      }),
+    });
+    await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        parent_id: perHost,
+        title: "Tpl No Leeway Override",
+        importance: 1.0,
+        metadata: { "periodic-leeway": "none" },
+      }),
+    });
+
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${perHost}"]'))`),
+      "Periodic host rendered under leeway ancestor"
+    );
+    await page.dblclick(`#treePane .row[data-id="${perHost}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `[...document.querySelectorAll('.detail-pane button')].some(b => b.textContent?.includes('Spawn current'))`
+        ),
+      "Spawn current button visible in Periodic DetailPane"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane button')].find(b => b.textContent?.includes('Spawn current'));
+      if (!btn) throw new Error('Spawn current button missing');
+      btn.click();
+    })()`);
+    await waitFor(async () => {
+      const items = await apiJson("/api/items");
+      const spawnedRel = items.find(
+        (it) => it.parent_id === ancLeeway && it.title.startsWith("Tpl Relative Leeway")
+      );
+      const spawnedNone = items.find(
+        (it) => it.parent_id === ancLeeway && it.title.startsWith("Tpl No Leeway Override")
+      );
+      return Boolean(
+        spawnedRel &&
+          spawnedNone &&
+          Math.abs((spawnedRel.importance ?? 0) - 1.5) < 0.05 &&
+          Boolean(spawnedRel.leeway_until) &&
+          spawnedRel.leeway_until !== "2099-06-01" &&
+          spawnedNone.leeway_until === null &&
+          spawnedNone.metadata?.["leeway-override"] === "none"
+      );
+    }, "Spawned periodic children preserved effective importance & explicit no-leeway override");
+    await page.press("Escape");
+    step("12i. Periodic template effective importance & explicit no-leeway override on spawn");
+    }
 
     // 13. Zero console errors / uncaught page exceptions gate
     assert.deepEqual(page.pageErrors, [], `Uncaught page errors: ${page.pageErrors.join("\n")}`);
