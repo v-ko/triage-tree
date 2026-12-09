@@ -9,6 +9,7 @@ import { Agent, T3Thread } from "./model/Agent";
 import { Folder } from "./model/Folder";
 import { KANBAN_ROOT_ID, KanbanCard, KanbanColumn } from "./model/Kanban";
 import { Note } from "./model/Note";
+import { ORG_STATS_ID, OrgActivityStats } from "./model/OrgActivityStats";
 import { Suggestion } from "./model/Suggestion";
 import { TaskItem } from "./model/TaskItem";
 import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode } from "./model/TreeNode";
@@ -25,6 +26,7 @@ void [
   Folder,
   TaskItem,
   Note,
+  OrgActivityStats,
   Agent,
   T3Thread,
   Suggestion,
@@ -77,6 +79,11 @@ export class TriageStore extends InMemoryStore {
   getSuggestion(id: string): Suggestion | undefined {
     const found = this.findOne({ id });
     return found instanceof Suggestion ? found : undefined;
+  }
+
+  getOrgActivityStats(): OrgActivityStats | undefined {
+    const found = this.findOne({ id: ORG_STATS_ID });
+    return found instanceof OrgActivityStats ? found : undefined;
   }
 
   /** All TreeNode children (`Folder | TaskItem | Note`) under `parentId`, sorted by rank. */
@@ -287,6 +294,7 @@ export class TriageStorage {
   private readonly _revertOrigin = new Origin("revert");
   private _onUserDelta: ((actionName: string, delta: Delta) => string | null) | null = null;
   private _onPushFailed: ((entryId: string) => void) | null = null;
+  private _onOrgUserDelta: ((actionName: string, delta: Delta) => void) | null = null;
 
   constructor(
     wsUrl: string,
@@ -313,15 +321,18 @@ export class TriageStorage {
       }
       const undoEntryId = this._onUserDelta?.(rootAction.name, undoable) ?? null;
       if (!local.isEmpty()) this._push(local, undoEntryId);
+      if (!undoable.isEmpty()) this._onOrgUserDelta?.(rootAction.name, undoable);
     });
   }
 
   setUndoHooks(hooks: {
     onUserDelta: (actionName: string, delta: Delta) => string | null;
     onPushFailed: (entryId: string) => void;
+    onOrgUserDelta?: (actionName: string, delta: Delta) => void;
   }): void {
     this._onUserDelta = hooks.onUserDelta;
     this._onPushFailed = hooks.onPushFailed;
+    this._onOrgUserDelta = hooks.onOrgUserDelta ?? null;
   }
 
   initialize(): Promise<void> {

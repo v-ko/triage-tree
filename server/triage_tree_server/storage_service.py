@@ -22,6 +22,7 @@ from sivkit.storage.starlette_sync import StarletteSyncEndpoint
 
 from triage_tree_server.model import (
     BUFFER_ROOT_ID,
+    ORG_STATS_ID,
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
     UNPLACED_AGENTS_ROOT_ID,
@@ -29,6 +30,7 @@ from triage_tree_server.model import (
     Agent,
     Folder,
     Note,
+    OrgActivityStats,
     Suggestion,
     T3Thread,
     TaskItem,
@@ -138,6 +140,8 @@ class StorageService:
         self.persistence.open()
         loaded = self.persistence.load_into_store()
         log.info("Loaded %d entities from %s", loaded, self.data_dir / "triage_tree.db")
+        if self.store.find_one(id=ORG_STATS_ID) is None:
+            self.store.insert_one(OrgActivityStats(id=ORG_STATS_ID))
         spawned = self.spawn_periodic_items()
         if spawned:
             log.info("Spawned %d periodic occurrence issue(s)", spawned)

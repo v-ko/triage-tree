@@ -1151,6 +1151,54 @@ def test_nullable_importance_defaults_and_legacy_zero_migration(tmp_path: Path):
         storage2.stop()
 
 
+def test_org_activity_stats_seeded_and_persisted_in_sqlite(tmp_path: Path):
+    """OrgActivityStats singleton is seeded on startup, persists counts across restarts, and resets cleanly."""
+    from triage_tree_server.model import ORG_STATS_ID, OrgActivityStats
+
+    storage = StorageService(tmp_path)
+    storage.start()
+    try:
+        stats = storage.store.find_one(id=ORG_STATS_ID)
+        assert isinstance(stats, OrgActivityStats)
+        assert stats.counts == {}
+        assert stats.last_settled_at is None
+
+        storage.store.update_one(
+            OrgActivityStats(
+                id=ORG_STATS_ID,
+                counts={"buffer_placed": 2, "importance_rated": 3, "leeway_scheduled": 1},
+                last_settled_at="2026-12-09T10:00:00Z",
+            )
+        )
+    finally:
+        storage.stop()
+
+    storage2 = StorageService(tmp_path)
+    storage2.start()
+    try:
+        reloaded = storage2.store.find_one(id=ORG_STATS_ID)
+        assert isinstance(reloaded, OrgActivityStats)
+        assert reloaded.counts == {"buffer_placed": 2, "importance_rated": 3, "leeway_scheduled": 1}
+        assert reloaded.last_settled_at == "2026-12-09T10:00:00Z"
+
+        storage2.store.update_one(
+            OrgActivityStats(id=ORG_STATS_ID, counts={}, last_settled_at="2026-12-09T12:00:00Z")
+        )
+    finally:
+        storage2.stop()
+
+    storage3 = StorageService(tmp_path)
+    storage3.start()
+    try:
+        cleared = storage3.store.find_one(id=ORG_STATS_ID)
+        assert isinstance(cleared, OrgActivityStats)
+        assert cleared.counts == {}
+        assert cleared.last_settled_at == "2026-12-09T12:00:00Z"
+    finally:
+        storage3.stop()
+
+
+
 
 
 

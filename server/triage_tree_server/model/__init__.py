@@ -10,6 +10,7 @@ from triage_tree_server.model.kanban import (
     KanbanColumn,
 )
 from triage_tree_server.model.note import Note
+from triage_tree_server.model.org_stats import ORG_STATS_ID, OrgActivityStats
 from triage_tree_server.model.settings import USER_SETTINGS_ID, UserSettings
 from triage_tree_server.model.suggestion import (
     SUGGESTIONS_ROOT_ID,
@@ -45,6 +46,8 @@ __all__ = [
     "LOCK_RESPECTING_ACTIONS",
     "NON_LOCKING_ACTIONS",
     "Note",
+    "ORG_STATS_ID",
+    "OrgActivityStats",
     "ProjectWorkspace",
     "QueuedAction",
     "SUGGESTIONS_ROOT_ID",

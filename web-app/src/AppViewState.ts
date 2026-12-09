@@ -29,6 +29,12 @@ import {
   T3ThreadRef,
 } from "./model/Note";
 import {
+  formatOrgActivityBreakdown,
+  totalOrgActionCount,
+  type OrgActionCounts,
+  type OrgActionSummaryItem,
+} from "./model/OrgActivityStats";
+import {
   Folder,
   FolderBackground,
   FolderData,
@@ -1119,6 +1125,8 @@ export class AppViewState {
   worktreeSlotsById: ObservableMap<string, WorktreeSlotViewState> = observable.map();
   issueWorktreeBindingsById: ObservableMap<string, IssueWorktreeBindingViewState> = observable.map();
   queuedActionsById: ObservableMap<string, QueuedActionViewState> = observable.map();
+  orgActivityCounts: OrgActionCounts = {};
+  orgStatsLastSettledAt: string | null = null;
 
   t3Connected: boolean = false;
   t3EnvironmentId: string | null = null;
@@ -1205,6 +1213,8 @@ export class AppViewState {
       worktreeSlotsById: observable,
       issueWorktreeBindingsById: observable,
       queuedActionsById: observable,
+      orgActivityCounts: observable.ref,
+      orgStatsLastSettledAt: observable,
       t3Connected: observable,
       t3EnvironmentId: observable,
       t3ActiveThreadId: observable,
@@ -1261,6 +1271,8 @@ export class AppViewState {
       kanbanLinkedTaskIds: computed,
       archivableSettledItems: computed,
       archivableSettledAgents: computed,
+      orgActivityTotal: computed,
+      orgActivityBreakdown: computed,
       archivedTreeRows: computed,
       bufferItems: computed,
       bufferNotes: computed,
@@ -2525,6 +2537,14 @@ export class AppViewState {
     collectAgentsAt(BUFFER_ROOT_ID, ["Buffer"], [], false);
     walk(BUFFER_ROOT_ID, ["Buffer"], [], false);
     return results;
+  }
+
+  get orgActivityTotal(): number {
+    return totalOrgActionCount(this.orgActivityCounts);
+  }
+
+  get orgActivityBreakdown(): OrgActionSummaryItem[] {
+    return formatOrgActivityBreakdown(this.orgActivityCounts);
   }
 
   /**

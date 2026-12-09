@@ -19,6 +19,7 @@ import { Agent } from "../model/Agent";
 import { Folder } from "../model/Folder";
 import { KanbanCard, KanbanColumn } from "../model/Kanban";
 import { Note } from "../model/Note";
+import { ORG_STATS_ID, OrgActivityStats } from "../model/OrgActivityStats";
 import { computeReviewAgenda, resolveReconciledReviewId } from "../model/reviewSession";
 import { clearSelectionState, pruneSelection, setSingleSelection } from "../model/selection";
 import { Suggestion } from "../model/Suggestion";
@@ -82,6 +83,9 @@ export function mainProjection(
         );
       } else if (entity instanceof QueuedAction) {
         appState.queuedActionsById.set(entity.id, new QueuedActionViewState(entity));
+      } else if (entity instanceof OrgActivityStats) {
+        appState.orgActivityCounts = entity.counts;
+        appState.orgStatsLastSettledAt = entity.lastSettledAt;
       }
     }
     appState.hasPersistedCollapsedIds = true;
@@ -138,6 +142,10 @@ export function mainProjection(
       }
       if (appState.queuedActionsById.has(id)) {
         appState.queuedActionsById.delete(id);
+      }
+      if (id === ORG_STATS_ID) {
+        appState.orgActivityCounts = {};
+        appState.orgStatsLastSettledAt = null;
       }
       continue;
     }
@@ -200,6 +208,9 @@ export function mainProjection(
       const existing = appState.queuedActionsById.get(id);
       if (existing) existing.update(entity);
       else appState.queuedActionsById.set(id, new QueuedActionViewState(entity));
+    } else if (entity instanceof OrgActivityStats) {
+      appState.orgActivityCounts = entity.counts;
+      appState.orgStatsLastSettledAt = entity.lastSettledAt;
     }
   }
 

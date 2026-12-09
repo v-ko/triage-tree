@@ -21,19 +21,27 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
   const settledItemCount = state.archivableSettledItems.length;
   const settledAgentCount = state.archivableSettledAgents.length;
   const settledCount = settledItemCount + settledAgentCount;
+  const orgActionTotal = state.orgActivityTotal;
+  const canOpenArchiveSettled = settledCount > 0 || orgActionTotal > 0;
   const archivedCount = state.archivedTreeRows.filter((r) => r.isRootArchived).length;
   const canUndo = state.undoStack.length > 0;
   const canRedo = state.redoStack.length > 0;
   const lastUndoLabel = canUndo ? state.undoStack[state.undoStack.length - 1].label : "";
   const lastRedoLabel = canRedo ? state.redoStack[state.redoStack.length - 1].label : "";
+  const orgSummarySuffix =
+    orgActionTotal > 0
+      ? ` (+ ${orgActionTotal} organization action${orgActionTotal === 1 ? "" : "s"} since last settle)`
+      : "";
   const settledTitle =
     settledCount === 0
-      ? "No settled items or agents to archive"
+      ? orgActionTotal > 0
+        ? `${orgActionTotal} organization action${orgActionTotal === 1 ? "" : "s"} since last settle — click to review & reset`
+        : "No settled items or agents to archive"
       : settledItemCount > 0 && settledAgentCount > 0
-        ? `Archive ${settledItemCount} settled item${settledItemCount === 1 ? "" : "s"} and ${settledAgentCount} settled agent${settledAgentCount === 1 ? "" : "s"}`
+        ? `Archive ${settledItemCount} settled item${settledItemCount === 1 ? "" : "s"} and ${settledAgentCount} settled agent${settledAgentCount === 1 ? "" : "s"}${orgSummarySuffix}`
         : settledItemCount > 0
-          ? `Archive ${settledItemCount} settled (done/rejected) item${settledItemCount === 1 ? "" : "s"}`
-          : `Archive ${settledAgentCount} settled agent${settledAgentCount === 1 ? "" : "s"}`;
+          ? `Archive ${settledItemCount} settled (done/rejected) item${settledItemCount === 1 ? "" : "s"}${orgSummarySuffix}`
+          : `Archive ${settledAgentCount} settled agent${settledAgentCount === 1 ? "" : "s"}${orgSummarySuffix}`;
 
   return (
     <div className="tree-header">
@@ -145,9 +153,9 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         </div>
       )}
       <button
-        className={`hdr-btn archive-settled-btn ${settledCount > 0 ? "has-settled" : ""}`}
+        className={`hdr-btn archive-settled-btn ${settledCount > 0 ? "has-settled" : orgActionTotal > 0 ? "has-org-activity" : ""}`}
         type="button"
-        disabled={settledCount === 0}
+        disabled={!canOpenArchiveSettled}
         title={settledTitle}
         onClick={() => setArchiveModalOpen(true)}
       >

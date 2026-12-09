@@ -10,6 +10,13 @@ import { TriageStorage } from "./TriageStorage";
 import { mainProjection } from "./actions/projector";
 import { configStoreWsUrl, storeWsUrl } from "./config";
 import {
+  classifyOrgAction,
+  mergeOrgActionCounts,
+  OrgActivityStats,
+  totalOrgActionCount,
+  type OrgActionCounts,
+} from "./model/OrgActivityStats";
+import {
   extractActionKey,
   formatActionLabel,
   pushUndoEntry,
@@ -55,7 +62,31 @@ class TriageFacade {
     this.storage.setUndoHooks({
       onUserDelta: (actionName, delta) => this._recordUserDelta(actionName, delta),
       onPushFailed: (entryId) => this._dropFailedUndoEntry(entryId),
+      onOrgUserDelta: (actionName, delta) => this._recordOrgUserDelta(actionName, delta),
     });
+  }
+
+  private _recordOrgUserDelta(actionName: string, delta: Delta): void {
+    const increments = classifyOrgAction(actionName, delta.data);
+    if (totalOrgActionCount(increments) === 0) return;
+    this._applyOrgActivityIncrements(increments);
+  }
+
+  @action({ issuer: "service" })
+  private _applyOrgActivityIncrements(increments: OrgActionCounts): void {
+    const store = this.storage.store;
+    const existing = store.getOrgActivityStats();
+    if (existing) {
+      const nextCounts = mergeOrgActionCounts(existing.counts, increments);
+      existing.replace({ counts: nextCounts as Record<string, number> });
+      store.updateOne(existing);
+    } else {
+      store.insertOne(
+        OrgActivityStats.create({
+          counts: mergeOrgActionCounts({}, increments) as Record<string, number>,
+        })
+      );
+    }
   }
 
   setNextUndoLabel(label: string | null): void {

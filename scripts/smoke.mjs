@@ -2503,9 +2503,10 @@ async function run() {
       () =>
         page.evaluate(
           `Boolean(document.querySelector('.archive-modal')) &&
-           Boolean(document.querySelector('.archive-stat-pill.agent'))`
+           Boolean(document.querySelector('.archive-stat-pill.agent')) &&
+           Boolean(document.querySelector('[data-testid="archive-org-summary"]'))`
         ),
-      "Archive Settled modal opened showing settled item + settled agent"
+      "Archive Settled modal opened showing settled item + settled agent + org activity summary"
     );
     await page.click(".archive-modal .archive-modal-footer button.primary, .archive-modal .tandem-btn.primary");
     await waitFor(
@@ -2913,6 +2914,93 @@ async function run() {
     );
     await page.press("Escape");
     step("12d. Light/Dark theme switching via SettingsModal & reload persistence");
+
+    // 12e. Organization/review action tracking: increment, ignore Undo/Redo, persist across reload, show in Archive Settled & reset
+    const archiveBtnEnabledBefore12e = await page.evaluate(
+      `!document.querySelector('.archive-settled-btn')?.disabled`
+    );
+    if (archiveBtnEnabledBefore12e) {
+      await page.click(".archive-settled-btn");
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('.archive-modal'))`),
+        "Archive Settled modal opened to establish clean baseline"
+      );
+      await page.click(".archive-modal .archive-confirm-btn");
+      await waitFor(
+        () =>
+          page.evaluate(
+            `!document.querySelector('.archive-modal') && Boolean(document.querySelector('.archive-settled-btn')?.disabled)`
+          ),
+        "Baseline settled and Archive Settled button disabled"
+      );
+    }
+
+    // Perform 1 importance rating (+1 importance_rated), then Undo + Redo (must NOT add counts), then toggle freeze twice (+2 triaged)
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-title`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`),
+      "taskA selected for org stats check"
+    );
+    await page.press("5");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.archive-settled-btn')?.disabled`),
+      "Archive Settled button enabled after rating importance"
+    );
+    await page.press("z", { ctrl: true });
+    await page.evaluate(`new Promise((r) => setTimeout(r, 120))`);
+    await page.press("z", { ctrl: true, shift: true });
+    await page.evaluate(`new Promise((r) => setTimeout(r, 120))`);
+    await page.press("f");
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('is-frozen')`),
+      "taskA frozen via shortcut"
+    );
+    await page.press("f");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('is-frozen')`),
+      "taskA unfrozen via shortcut"
+    );
+
+    // Reload page and confirm org stats persisted from SQLite and display accurately in Archive Settled modal
+    await page.evaluate(`location.reload()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${taskA}"]')) &&
+           !document.querySelector('.archive-settled-btn')?.disabled`
+        ),
+      "Org activity stats persisted across page reload"
+    );
+    await page.click(".archive-settled-btn");
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const summary = document.querySelector('[data-testid="archive-org-summary"]');
+          const total = document.querySelector('[data-testid="archive-org-total"]')?.textContent?.trim();
+          const rated = document.querySelector('[data-org-category="importance_rated"] .archive-org-pill-count')?.textContent?.trim();
+          const triaged = document.querySelector('[data-org-category="triaged"] .archive-org-pill-count')?.textContent?.trim();
+          return Boolean(summary) && total === '3 actions' && rated === '1' && triaged === '2';
+        })()`),
+      "Archive Settled modal displays persisted org action total and category pills (without counting Undo/Redo)"
+    );
+    await page.click(".archive-modal .archive-confirm-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.archive-modal') && Boolean(document.querySelector('.archive-settled-btn')?.disabled)`
+        ),
+      "Archive Settled confirm reset org activity stats"
+    );
+    await page.evaluate(`location.reload()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${taskA}"]')) &&
+           Boolean(document.querySelector('.archive-settled-btn')?.disabled)`
+        ),
+      "Reset org activity stats stayed cleared across reload"
+    );
+    step("12e. Organization/review action tracking, Undo/Redo exclusion, reload persistence & settle reset");
 
     // 13. Zero console errors / uncaught page exceptions gate
     assert.deepEqual(page.pageErrors, [], `Uncaught page errors: ${page.pageErrors.join("\n")}`);

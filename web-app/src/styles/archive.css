@@ -348,6 +348,89 @@
   background: var(--bg-muted);
   color: var(--text-muted);
 }
+.archive-org-summary {
+  padding: 10px 16px 11px 16px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.archive-org-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.archive-org-summary-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+.archive-org-summary-total {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+  color: var(--text-strong);
+}
+.archive-org-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.archive-org-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-light);
+  color: var(--text-muted);
+}
+.archive-org-pill-count {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.archive-org-pill.cat-buffer_placed {
+  background: var(--blue-bg);
+  border-color: var(--blue-border);
+  color: var(--blue-text);
+}
+.archive-org-pill.cat-importance_rated {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+.archive-org-pill.cat-leeway_scheduled {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green-text);
+}
+.archive-org-pill.cat-triaged {
+  background: var(--purple-bg);
+  border-color: var(--purple-border);
+  color: var(--purple-text);
+}
+.archive-org-pill.cat-cleaned_up {
+  background: var(--red-bg);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+.archive-org-pill.cat-buffer_placed .archive-org-pill-count,
+.archive-org-pill.cat-importance_rated .archive-org-pill-count,
+.archive-org-pill.cat-leeway_scheduled .archive-org-pill-count,
+.archive-org-pill.cat-triaged .archive-org-pill-count,
+.archive-org-pill.cat-cleaned_up .archive-org-pill-count {
+  color: inherit;
+}
 .archive-modal-list {
   flex: 1;
   min-height: 0;

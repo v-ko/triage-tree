@@ -5,6 +5,7 @@ import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode } from "../TriageStorage";
 import { T3Thread } from "../model/Agent";
+import { OrgActivityStats } from "../model/OrgActivityStats";
 import { pruneSelection } from "../model/selection";
 import { BUFFER_ROOT_ID, TaskItem } from "../model/TaskItem";
 import { advanceReviewAfterMutation, captureReviewSnapshot } from "./review";
@@ -168,8 +169,22 @@ class ArchiveActions {
     return newlyArchivedRootIds.size + removedAgentIds.size;
   }
 
+  @action({ issuer: "service" })
+  resetOrgActivityStats(): void {
+    const store = triage.storage.store;
+    const nowIso = new Date().toISOString();
+    const existing = store.getOrgActivityStats();
+    if (existing) {
+      existing.replace({ counts: {}, last_settled_at: nowIso });
+      store.updateOne(existing);
+    } else {
+      store.insertOne(OrgActivityStats.create({ counts: {}, last_settled_at: nowIso }));
+    }
+  }
+
   /**
-   * Archive selected settled items and settled T3 agents together.
+   * Archive selected settled items and settled T3 agents together, and reset
+   * organization/review action stats for the completed cycle.
    * Dispatches `thread.archive` in T3 for each selected agent before removing it from TriageTree;
    * any agent whose T3 archive fails is preserved (and drops to lobby if its issue was archived).
    */
@@ -215,10 +230,16 @@ class ArchiveActions {
       const node = store.getNode(id);
       return Boolean(node && !node.archivedAt);
     }).length;
-    this.archiveItems(state, itemIds, {
-      archiveAgentIds: succeededAgentIds,
-      keepAgentIds: keepAll,
-    });
+    const hadArchiveTargets = itemIds.length > 0 || uniqueAgentIds.length > 0;
+    if (archivedItemsCount > 0 || succeededAgentIds.length > 0) {
+      this.archiveItems(state, itemIds, {
+        archiveAgentIds: succeededAgentIds,
+        keepAgentIds: keepAll,
+      });
+    }
+    if (!hadArchiveTargets || archivedItemsCount > 0 || succeededAgentIds.length > 0) {
+      this.resetOrgActivityStats();
+    }
 
     return {
       archivedItems: archivedItemsCount,

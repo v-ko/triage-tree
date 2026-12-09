@@ -96,10 +96,21 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
     const nestedTotal = selectedItems.reduce((acc, c) => acc + c.nestedCount, 0);
     const agentCount = selectedAgents.length;
     const selectedCount = selectedItems.length + agentCount;
+    const orgTotal = state.orgActivityTotal;
+    const orgBreakdown = state.orgActivityBreakdown;
+    const hasListCandidates = itemCandidates.length > 0 || agentCandidates.length > 0;
+    const canConfirm = selectedCount > 0 || orgTotal > 0;
+    const lastSettledTitle = state.orgStatsLastSettledAt
+      ? `Last settled: ${new Date(state.orgStatsLastSettledAt).toLocaleString()}`
+      : undefined;
 
     const headline =
       selectedCount === 0
-        ? "Nothing selected to archive"
+        ? !hasListCandidates && orgTotal > 0
+          ? orgTotal === 1
+            ? "1 organization action logged"
+            : `${orgTotal} organization actions logged`
+          : "Nothing selected to archive"
         : selectedItems.length === 0 && agentCount > 0
           ? agentCount === 1
             ? "1 settled agent ready to archive"
@@ -115,9 +126,11 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
                 : `Ready to clear ${selectedItems.length} settled items?`;
 
     const subtitle =
-      agentCandidates.length > 0
-        ? "Move finished items to the Archive and archive settled agents in T3. Uncheck an agent to leave it — if its issue is archived, it drops to the enclosing lobby."
-        : "Move finished items out of your active tree and into the Archive. Nothing is deleted — you can browse or restore them anytime.";
+      !hasListCandidates && orgTotal > 0
+        ? "No finished items to archive right now. Review what you organized since the last settle, or reset the counters to start a fresh cycle."
+        : agentCandidates.length > 0
+          ? "Move finished items to the Archive and archive settled agents in T3. Uncheck an agent to leave it — if its issue is archived, it drops to the enclosing lobby."
+          : "Move finished items out of your active tree and into the Archive. Nothing is deleted — you can browse or restore them anytime.";
 
     const toggleItemCandidate = (id: string) => {
       setExcludedItemIds((prev) => {
@@ -138,7 +151,7 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
     };
 
     const handleConfirm = async () => {
-      if (selectedCount === 0 || submitting) return;
+      if (!canConfirm || submitting) return;
       setSubmitting(true);
       try {
         const res = await treeActions.archiveSettled(
@@ -165,12 +178,18 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
     };
 
     const confirmLabel = submitting
-      ? "Archiving…"
-      : selectedItems.length > 0 && agentCount > 0
-        ? `Archive ${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"} & ${agentCount} agent${agentCount === 1 ? "" : "s"}`
-        : agentCount > 0
-          ? `Archive ${agentCount} agent${agentCount === 1 ? "" : "s"}`
-          : `Archive ${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"}`;
+      ? selectedCount > 0
+        ? "Archiving…"
+        : "Settling…"
+      : selectedCount === 0 && orgTotal > 0
+        ? !hasListCandidates
+          ? "Settle & reset"
+          : "Reset org stats"
+        : selectedItems.length > 0 && agentCount > 0
+          ? `Archive ${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"} & ${agentCount} agent${agentCount === 1 ? "" : "s"}`
+          : agentCount > 0
+            ? `Archive ${agentCount} agent${agentCount === 1 ? "" : "s"}`
+            : `Archive ${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"}`;
 
     const showSectionHeaders = itemCandidates.length > 0 && agentCandidates.length > 0;
 
@@ -241,98 +260,128 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
             </div>
           </div>
 
-          <div className="archive-modal-list">
-            {showSectionHeaders && (
-              <div className="archive-modal-section-label">
-                Items ({selectedItems.length}/{itemCandidates.length})
+          {orgTotal > 0 && (
+            <div
+              className="archive-org-summary"
+              data-testid="archive-org-summary"
+              title={lastSettledTitle}
+            >
+              <div className="archive-org-summary-header">
+                <span className="archive-org-summary-title">Organized since last settle</span>
+                <span className="archive-org-summary-total" data-testid="archive-org-total">
+                  {orgTotal} {orgTotal === 1 ? "action" : "actions"}
+                </span>
               </div>
-            )}
-            {itemCandidates.map(({ item, chain, nestedCount }) => {
-              const checked = !excludedItemIds.has(item.id);
-              return (
-                <label
-                  key={item.id}
-                  className={`archive-modal-row ${checked ? "" : "unchecked"}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={submitting}
-                    onChange={() => toggleItemCandidate(item.id)}
-                  />
+              <div className="archive-org-pills">
+                {orgBreakdown.map((entry) => (
                   <span
-                    className={`archive-row-status ${item.isDone ? "done" : "rejected"}`}
-                    title={item.isDone ? "Done" : "Rejected"}
+                    key={entry.category}
+                    className={`archive-org-pill cat-${entry.category}`}
+                    data-org-category={entry.category}
+                    title={entry.label}
                   >
-                    {item.isDone ? <DoneIcon /> : <RejectIcon />}
+                    <span className="archive-org-pill-count">{entry.count}</span>
+                    <span className="archive-org-pill-label">{entry.shortLabel}</span>
                   </span>
-                  <span className="archive-modal-row-text">
-                    <span className="archive-modal-row-title">{item.title}</span>
-                    {chain.length > 0 && (
-                      <span className="archive-modal-row-chain">{chain.join(" › ")}</span>
-                    )}
-                  </span>
-                  {nestedCount > 0 && (
-                    <span className="archive-modal-nested-tag">+{nestedCount}</span>
-                  )}
-                </label>
-              );
-            })}
+                ))}
+              </div>
+            </div>
+          )}
 
-            {showSectionHeaders && (
-              <div className="archive-modal-section-label">
-                Settled agents ({agentCount}/{agentCandidates.length})
-              </div>
-            )}
-            {agentCandidates.map((cand) => {
-              const { agent, chain } = cand;
-              const checked = !excludedAgentIds.has(agent.id);
-              const dropTarget = !checked
-                ? computeDropDestinationLabel(state, cand, selectedItemIdSet)
-                : null;
-              return (
-                <label
-                  key={agent.id}
-                  className={`archive-modal-row archive-modal-agent-row ${checked ? "" : "unchecked"}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={submitting}
-                    onChange={() => toggleAgentCandidate(agent.id)}
-                  />
-                  <span
-                    className="archive-row-status agent"
-                    title="Settled agent"
+          {hasListCandidates && (
+            <div className="archive-modal-list">
+              {showSectionHeaders && (
+                <div className="archive-modal-section-label">
+                  Items ({selectedItems.length}/{itemCandidates.length})
+                </div>
+              )}
+              {itemCandidates.map(({ item, chain, nestedCount }) => {
+                const checked = !excludedItemIds.has(item.id);
+                return (
+                  <label
+                    key={item.id}
+                    className={`archive-modal-row ${checked ? "" : "unchecked"}`}
                   >
-                    <CheckMarkIcon />
-                  </span>
-                  <span className="archive-modal-row-text">
-                    <span className="archive-modal-row-title">
-                      {agent.name || "Untitled agent"}
-                    </span>
-                    {chain.length > 0 && (
-                      <span className="archive-modal-row-chain">{chain.join(" › ")}</span>
-                    )}
-                  </span>
-                  {checked ? (
-                    <span className="archive-modal-agent-tag archive">
-                      {agent.archived ? "Remove" : "Archive in T3"}
-                    </span>
-                  ) : dropTarget ? (
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={submitting}
+                      onChange={() => toggleItemCandidate(item.id)}
+                    />
                     <span
-                      className="archive-modal-agent-tag lobby"
-                      title={`Assigned issue is archived — agent will drop to ${dropTarget}`}
+                      className={`archive-row-status ${item.isDone ? "done" : "rejected"}`}
+                      title={item.isDone ? "Done" : "Rejected"}
                     >
-                      → {dropTarget}
+                      {item.isDone ? <DoneIcon /> : <RejectIcon />}
                     </span>
-                  ) : (
-                    <span className="archive-modal-agent-tag leave">Leave</span>
-                  )}
-                </label>
-              );
-            })}
-          </div>
+                    <span className="archive-modal-row-text">
+                      <span className="archive-modal-row-title">{item.title}</span>
+                      {chain.length > 0 && (
+                        <span className="archive-modal-row-chain">{chain.join(" › ")}</span>
+                      )}
+                    </span>
+                    {nestedCount > 0 && (
+                      <span className="archive-modal-nested-tag">+{nestedCount}</span>
+                    )}
+                  </label>
+                );
+              })}
+
+              {showSectionHeaders && (
+                <div className="archive-modal-section-label">
+                  Settled agents ({agentCount}/{agentCandidates.length})
+                </div>
+              )}
+              {agentCandidates.map((cand) => {
+                const { agent, chain } = cand;
+                const checked = !excludedAgentIds.has(agent.id);
+                const dropTarget = !checked
+                  ? computeDropDestinationLabel(state, cand, selectedItemIdSet)
+                  : null;
+                return (
+                  <label
+                    key={agent.id}
+                    className={`archive-modal-row archive-modal-agent-row ${checked ? "" : "unchecked"}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={submitting}
+                      onChange={() => toggleAgentCandidate(agent.id)}
+                    />
+                    <span
+                      className="archive-row-status agent"
+                      title="Settled agent"
+                    >
+                      <CheckMarkIcon />
+                    </span>
+                    <span className="archive-modal-row-text">
+                      <span className="archive-modal-row-title">
+                        {agent.name || "Untitled agent"}
+                      </span>
+                      {chain.length > 0 && (
+                        <span className="archive-modal-row-chain">{chain.join(" › ")}</span>
+                      )}
+                    </span>
+                    {checked ? (
+                      <span className="archive-modal-agent-tag archive">
+                        {agent.archived ? "Remove" : "Archive in T3"}
+                      </span>
+                    ) : dropTarget ? (
+                      <span
+                        className="archive-modal-agent-tag lobby"
+                        title={`Assigned issue is archived — agent will drop to ${dropTarget}`}
+                      >
+                        → {dropTarget}
+                      </span>
+                    ) : (
+                      <span className="archive-modal-agent-tag leave">Leave</span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          )}
 
           <div className="archive-modal-footer">
             <button
@@ -346,7 +395,7 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
             <button
               type="button"
               className="tandem-btn primary archive-confirm-btn"
-              disabled={selectedCount === 0 || submitting}
+              disabled={!canConfirm || submitting}
               onClick={() => void handleConfirm()}
             >
               <SparklesIcon />
