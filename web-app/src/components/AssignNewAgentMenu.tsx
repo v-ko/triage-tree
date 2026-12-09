@@ -424,7 +424,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
                 disabled={disabled}
                 onClick={() => void spawnAndAssign(true)}
               >
-                {busy ? "Starting…" : "Assign & Start"}
+                {busy ? "Assigning…" : "Assign"}
               </button>
             </div>
           </div>
