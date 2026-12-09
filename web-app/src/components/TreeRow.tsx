@@ -382,7 +382,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           if (drag.source === "tree") {
             if (
               drag.ids.includes(item.id) ||
-              drag.ids.some((id) => triage.storage.store.isDescendant(id, item.id))
+              drag.ids.some((id) => state.isDescendant(id, item.id))
             ) {
               return;
             }

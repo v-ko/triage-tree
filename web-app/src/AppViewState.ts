@@ -632,6 +632,35 @@ export class AppViewState {
     return node.dependsOnIds.filter((id) => Boolean(this.getDepNode(id)));
   }
 
+  isDescendant(ancestorId: string, candidateId: string): boolean {
+    let cur = this.getTreeNode(candidateId);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.parentId === ancestorId) return true;
+      cur = this.getTreeNode(cur.parentId);
+    }
+    return false;
+  }
+
+  wouldCreateDepCycle(itemId: string, depId: string): boolean {
+    if (itemId === depId) return true;
+    const visited = new Set<string>();
+    const stack = [depId];
+    while (stack.length > 0) {
+      const curId = stack.pop()!;
+      if (curId === itemId) return true;
+      if (visited.has(curId)) continue;
+      visited.add(curId);
+      const cur = this.getDepNode(curId);
+      if (!cur) continue;
+      for (const nextId of cur.dependsOnIds) {
+        stack.push(nextId);
+      }
+    }
+    return false;
+  }
+
   getOpenBlockerIds(itemId: string): string[] {
     return this.getDependsOnIds(itemId).filter((id) => {
       const dep = this.getDepNode(id);

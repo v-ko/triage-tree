@@ -270,7 +270,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
     if (!state.selectedIds.has(clickedId)) return [clickedId];
     const ordered = rows.map((r) => r.item.id).filter((id) => state.selectedIds.has(id));
     return ordered.filter(
-      (id) => !ordered.some((other) => other !== id && triage.storage.store.isDescendant(other, id))
+      (id) => !ordered.some((other) => other !== id && state.isDescendant(other, id))
     );
   };
 
