@@ -10,6 +10,7 @@ import { Folder } from "./model/Folder";
 import { KANBAN_ROOT_ID, KanbanCard, KanbanColumn } from "./model/Kanban";
 import { Note } from "./model/Note";
 import { ORG_STATS_ID, OrgActivityStats } from "./model/OrgActivityStats";
+import type { UndoPushReceipt } from "./model/undoHistory";
 import { Suggestion } from "./model/Suggestion";
 import { TaskItem } from "./model/TaskItem";
 import { BUFFER_ROOT_ID, TREE_ROOT_ID, TreeNode } from "./model/TreeNode";
@@ -292,8 +293,8 @@ export class TriageStorage {
   readonly undoOrigin = new Origin("undo");
   private _syncService: WebSocketSyncedStore;
   private readonly _revertOrigin = new Origin("revert");
-  private _onUserDelta: ((actionName: string, delta: Delta) => string | null) | null = null;
-  private _onPushFailed: ((entryId: string) => void) | null = null;
+  private _onUserDelta: ((actionName: string, delta: Delta) => UndoPushReceipt | null) | null = null;
+  private _onPushFailed: ((receipt: UndoPushReceipt) => void) | null = null;
   private _onOrgUserDelta: ((actionName: string, delta: Delta) => void) | null = null;
 
   constructor(
@@ -319,15 +320,15 @@ export class TriageStorage {
           }
         }
       }
-      const undoEntryId = this._onUserDelta?.(rootAction.name, undoable) ?? null;
-      if (!local.isEmpty()) this._push(local, undoEntryId);
+      const undoReceipt = this._onUserDelta?.(rootAction.name, undoable) ?? null;
+      if (!local.isEmpty()) this._push(local, undoReceipt);
       if (!undoable.isEmpty()) this._onOrgUserDelta?.(rootAction.name, undoable);
     });
   }
 
   setUndoHooks(hooks: {
-    onUserDelta: (actionName: string, delta: Delta) => string | null;
-    onPushFailed: (entryId: string) => void;
+    onUserDelta: (actionName: string, delta: Delta) => UndoPushReceipt | null;
+    onPushFailed: (receipt: UndoPushReceipt) => void;
     onOrgUserDelta?: (actionName: string, delta: Delta) => void;
   }): void {
     this._onUserDelta = hooks.onUserDelta;
@@ -344,11 +345,13 @@ export class TriageStorage {
     this.store.applyDelta(delta, this._syncService.origin, true);
   }
 
-  private _push(delta: Delta, undoEntryId: string | null = null): void {
+  private _push(delta: Delta, undoReceipt: UndoPushReceipt | null = null): void {
     this._syncService.pushDelta(delta).catch((err) => {
       log.error("Pushing changes failed, reverting", err);
       this._revert(delta);
-      if (undoEntryId) this._onPushFailed?.(undoEntryId);
+      if (undoReceipt && undoReceipt.kind !== "noop") {
+        this._onPushFailed?.(undoReceipt);
+      }
     });
   }
 

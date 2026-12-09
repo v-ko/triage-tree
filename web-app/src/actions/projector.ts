@@ -44,13 +44,12 @@ export function configProjection(
   onThemePreference?: (pref: ThemePreference) => void
 ): void {
   const settings = store.getUserSettings();
-  const pref: ThemePreference = settings ? settings.themePreference : "auto";
+  if (!settings) return;
+  const pref: ThemePreference = settings.themePreference;
   const resolved = resolveThemeMode(pref);
   onThemePreference?.(pref);
-  if (settings) {
-    appState.threadOpenTarget = settings.threadOpenTarget;
-    appState.defaultT3ProjectId = settings.defaultT3ProjectId;
-  }
+  appState.threadOpenTarget = settings.threadOpenTarget;
+  appState.defaultT3ProjectId = settings.defaultT3ProjectId;
   appState.themePreference = pref;
   appState.themeResolvedMode = resolved;
 }
@@ -71,8 +70,10 @@ export function mainProjection(
   delta: Delta,
   store: TriageStore
 ): void {
-  // Initial hydration after WebSocketSyncedStore.initialize() loads the snapshot
-  if (
+  // Initial hydration after WebSocketSyncedStore.initialize() loads the snapshot.
+  // Skip when the store is still empty (e.g. startup actions before WS snapshot arrives)
+  // so locally persisted collapsedIds are not pruned prematurely.
+  const storeEntities =
     appState.foldersById.size === 0 &&
     appState.itemsById.size === 0 &&
     appState.notesById.size === 0 &&
@@ -80,8 +81,11 @@ export function mainProjection(
     appState.suggestionsById.size === 0 &&
     appState.kanbanColumnsById.size === 0 &&
     appState.kanbanCardsById.size === 0
-  ) {
-    for (const entity of store.find({})) {
+      ? Array.from(store.find({}))
+      : null;
+
+  if (storeEntities && storeEntities.length > 0) {
+    for (const entity of storeEntities) {
       if (entity instanceof Folder) {
         appState.foldersById.set(entity.id, new FolderViewState(entity));
       } else if (entity instanceof TaskItem) {

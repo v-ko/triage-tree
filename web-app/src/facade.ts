@@ -1,3 +1,4 @@
+import { runInAction } from "mobx";
 import { getLogger } from "sivkit/logging";
 import { Delta } from "sivkit/model/Delta";
 import { type SerializedEntityData } from "sivkit/model/Entity";
@@ -8,6 +9,12 @@ import { appActions } from "./actions/app";
 import { configProjection, mainProjection } from "./actions/projector";
 import { configStoreWsUrl, storeWsUrl } from "./config";
 import { classifyOrgAction, totalOrgActionCount } from "./model/OrgActivityStats";
+import {
+  extractActionKey,
+  formatActionLabel,
+  pushUndoEntryWithReceipt,
+  type UndoPushReceipt,
+} from "./model/undoHistory";
 import { BlobService } from "./services/BlobService";
 import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
@@ -56,8 +63,8 @@ class TriageFacade {
   constructor() {
     this.storage.setUndoHooks({
       onUserDelta: (actionName, delta) => this._recordUserDelta(actionName, delta),
-      onPushFailed: (entryId) => {
-        if (this._appViewState) appActions.dropUndoEntry(this._appViewState, entryId);
+      onPushFailed: (receipt) => {
+        if (this._appViewState) appActions.rollbackUndoEntry(this._appViewState, receipt);
       },
       onOrgUserDelta: (actionName, delta) => this._recordOrgUserDelta(actionName, delta),
     });
@@ -66,7 +73,10 @@ class TriageFacade {
   private _recordOrgUserDelta(actionName: string, delta: Delta): void {
     const increments = classifyOrgAction(actionName, delta.data);
     if (totalOrgActionCount(increments) === 0) return;
-    appActions.applyOrgActivityIncrements(this.storage.store, increments);
+    // Dispatch on microtask so SivKit finishes draining the original root action's handlers first.
+    queueMicrotask(() => {
+      appActions.applyOrgActivityIncrements(this.storage.store, increments);
+    });
   }
 
   setNextUndoLabel(label: string | null): void {
@@ -74,21 +84,45 @@ class TriageFacade {
   }
 
   recordBufferCapture(data: SerializedEntityData): void {
-    const delta = appActions.recordBufferCapture(this.storage, data);
-    this._recordUserDelta(data.type_name === "TaskItem" ? "addTreeItem" : "addBufferNote", delta);
-  }
-
-  private _recordUserDelta(actionName: string, delta: Delta): string | null {
     const customLabel = this._nextUndoLabel;
     this._nextUndoLabel = null;
+    const delta = appActions.recordBufferCapture(this.storage, data);
+    this._recordUserDelta(
+      data.type_name === "TaskItem" ? "addTreeItem" : "addBufferNote",
+      delta,
+      customLabel
+    );
+  }
+
+  private _recordUserDelta(
+    actionName: string,
+    delta: Delta,
+    explicitLabel?: string | null
+  ): UndoPushReceipt | null {
+    const customLabel = explicitLabel !== undefined ? explicitLabel : this._nextUndoLabel;
+    if (explicitLabel === undefined) this._nextUndoLabel = null;
     if (!this._appViewState || delta.isEmpty()) return null;
 
-    return appActions.recordUndoEntry(this._appViewState, {
-      id: `undo-${++this._undoSeq}`,
-      actionName,
-      customLabel,
-      deltaData: delta.copy().data,
+    const id = `undo-${++this._undoSeq}`;
+    const actionKey = extractActionKey(actionName);
+    const label = formatActionLabel(actionName, customLabel);
+    const { stack: nextStack, receipt } = pushUndoEntryWithReceipt(
+      this._appViewState.undoStack,
+      {
+        id,
+        actionKey,
+        label,
+        delta: delta.copy().data,
+      }
+    );
+    // Update undo view state within a plain MobX transaction (not a nested SivKit @action)
+    // so we never re-enter SivKit's root-action completion handler drain.
+    runInAction(() => {
+      if (!this._appViewState) return;
+      this._appViewState.undoStack = nextStack;
+      this._appViewState.redoStack = [];
     });
+    return receipt;
   }
 
   get appViewState(): AppViewState {

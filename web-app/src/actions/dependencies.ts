@@ -12,10 +12,13 @@ class DependencyActions {
   @action
   addDependency(state: AppViewState, itemId: string, dependsOnId: string): boolean {
     const store = triage.storage.store;
+    // Validate endpoints and cycles before promoting either Note into a TaskItem
+    if (!store.getNode(itemId) || !store.getNode(dependsOnId)) return false;
+    if (store.wouldCreateDepCycle(itemId, dependsOnId)) return false;
+
     const target = ensureIssueOrFolderInStore(store, itemId);
     const dep = ensureIssueOrFolderInStore(store, dependsOnId);
     if (!target || !dep) return false;
-    if (store.wouldCreateDepCycle(itemId, dependsOnId)) return false;
 
     const current = target.dependsOn;
     if (current.includes(dependsOnId)) return true;

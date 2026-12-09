@@ -113,18 +113,27 @@ function singleCreatedEntityId(deltaData: DeltaData): string | null {
     : null;
 }
 
+export type UndoPushReceipt =
+  | { kind: "noop" }
+  | { kind: "pushed"; id: string }
+  | { kind: "coalesced"; id: string; prevEntry: UndoEntry }
+  | { kind: "cancelled_create"; removedEntry: UndoEntry };
+
 /**
  * Append a new user delta to the undo stack, coalescing `finishInlineEdit`
  * immediately after `addTreeItem` for the same newly created entity (and
- * dropping the entry entirely if Escape-cancel deletes the brand-new entity).
+ * dropping the entry entirely if Escape-cancel deletes the brand-new entity),
+ * returning a receipt that can reverse the exact stack change if push fails.
  */
-export function pushUndoEntry(
+export function pushUndoEntryWithReceipt(
   stack: readonly UndoEntry[],
   entry: UndoEntry,
   maxEntries: number = MAX_UNDO_ENTRIES
-): UndoEntry[] {
+): { stack: UndoEntry[]; receipt: UndoPushReceipt } {
   const incomingData = structuredClone(entry.delta);
-  if (isDeltaDataEmpty(incomingData)) return [...stack];
+  if (isDeltaDataEmpty(incomingData)) {
+    return { stack: [...stack], receipt: { kind: "noop" } };
+  }
 
   const prev = stack.length > 0 ? stack[stack.length - 1] : null;
   if (prev && prev.actionKey === "addTreeItem" && entry.actionKey === "finishInlineEdit") {
@@ -136,7 +145,10 @@ export function pushUndoEntry(
       if (isComponentEmpty(prevRev) && !isComponentEmpty(prevFwd)) {
         // Brand-new entity was immediately deleted (Escape-cancel): cancel out both
         if (isComponentEmpty(nextFwd) && Object.prototype.hasOwnProperty.call(nextRev, "id")) {
-          return stack.slice(0, -1);
+          return {
+            stack: stack.slice(0, -1),
+            receipt: { kind: "cancelled_create", removedEntry: prev },
+          };
         }
         // Brand-new entity was immediately renamed/updated: fold into the initial create
         const mergedFwd: Record<string, any> = { ...prevFwd };
@@ -148,13 +160,16 @@ export function pushUndoEntry(
           }
         }
         Object.assign(mergedFwd, nextFwd);
-        return [
-          ...stack.slice(0, -1),
-          {
-            ...prev,
-            delta: { [createdId]: [createdId, {}, mergedFwd] },
-          },
-        ];
+        return {
+          stack: [
+            ...stack.slice(0, -1),
+            {
+              ...prev,
+              delta: { [createdId]: [createdId, {}, mergedFwd] },
+            },
+          ],
+          receipt: { kind: "coalesced", id: prev.id, prevEntry: prev },
+        };
       }
     }
   }
@@ -162,7 +177,40 @@ export function pushUndoEntry(
   const trimmed =
     stack.length >= maxEntries ? stack.slice(stack.length - maxEntries + 1) : [...stack];
   trimmed.push({ ...entry, delta: incomingData });
-  return trimmed;
+  return { stack: trimmed, receipt: { kind: "pushed", id: entry.id } };
+}
+
+/**
+ * Reverse the exact undo-stack transition described by `receipt` when a server push fails.
+ */
+export function rollbackUndoPush(
+  stack: readonly UndoEntry[],
+  receipt: UndoPushReceipt,
+  maxEntries: number = MAX_UNDO_ENTRIES
+): UndoEntry[] {
+  if (receipt.kind === "noop") return [...stack];
+  if (receipt.kind === "pushed") {
+    const idx = stack.findIndex((e) => e.id === receipt.id);
+    if (idx < 0) return [...stack];
+    return [...stack.slice(0, idx), ...stack.slice(idx + 1)];
+  }
+  if (receipt.kind === "coalesced") {
+    const idx = stack.findIndex((e) => e.id === receipt.id);
+    if (idx < 0) return [...stack];
+    return [...stack.slice(0, idx), receipt.prevEntry, ...stack.slice(idx + 1)];
+  }
+  // cancelled_create: restore the acknowledged create entry if not already present
+  if (stack.some((e) => e.id === receipt.removedEntry.id)) return [...stack];
+  const next = [...stack, receipt.removedEntry];
+  return next.length > maxEntries ? next.slice(next.length - maxEntries) : next;
+}
+
+export function pushUndoEntry(
+  stack: readonly UndoEntry[],
+  entry: UndoEntry,
+  maxEntries: number = MAX_UNDO_ENTRIES
+): UndoEntry[] {
+  return pushUndoEntryWithReceipt(stack, entry, maxEntries).stack;
 }
 
 export function isUndoShortcut(e: {

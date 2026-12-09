@@ -92,14 +92,20 @@ interface T3StatusResponse {
 export class T3Service {
   private _onStatusUpdate: ((update: T3StatusUpdate) => void) | null = null;
   private _pollTimer: number | null = null;
-  private _stopped = false;
+  private _stopped = true;
+  private _generation = 0;
+  private _pollSeq = 0;
   private _onFocus: (() => void) | null = null;
 
   start(onStatusUpdate: (update: T3StatusUpdate) => void): void {
+    this.stop();
     this._onStatusUpdate = onStatusUpdate;
     this._stopped = false;
+    const gen = ++this._generation;
     this._onFocus = () => {
-      void this.refreshStatus();
+      if (!this._stopped && this._generation === gen) {
+        void this.refreshStatus();
+      }
     };
     window.addEventListener("focus", this._onFocus);
     void this.refreshStatus();
@@ -107,6 +113,7 @@ export class T3Service {
 
   stop(): void {
     this._stopped = true;
+    this._generation += 1;
     this._onStatusUpdate = null;
     if (this._pollTimer !== null) {
       window.clearTimeout(this._pollTimer);
@@ -125,11 +132,15 @@ export class T3Service {
       this._pollTimer = null;
     }
 
+    const gen = this._generation;
+    const pollSeq = ++this._pollSeq;
     let connected = false;
     try {
       const resp = await fetch(`${SERVER_BASE_URL}/api/t3/status`);
+      if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
       if (resp.ok) {
         const data = (await resp.json()) as T3StatusResponse;
+        if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
         connected = Boolean(data.connected);
         this._onStatusUpdate?.({
           connected,
@@ -140,13 +151,14 @@ export class T3Service {
         });
       }
     } catch {
+      if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
       this._onStatusUpdate?.({
         connected: false,
         activeThreadId: null,
       });
     }
 
-    if (!this._stopped) {
+    if (!this._stopped && gen === this._generation && pollSeq === this._pollSeq) {
       const delayMs = connected ? 20_000 : 4_000;
       this._pollTimer = window.setTimeout(() => {
         this._pollTimer = null;

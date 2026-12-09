@@ -5,7 +5,7 @@
  * directly via raw `runInAction`; every state transition goes through a named `@action`.
  */
 import { Change } from "sivkit/model/Change";
-import { Delta, type DeltaData } from "sivkit/model/Delta";
+import { Delta } from "sivkit/model/Delta";
 import { loadFromDict, type SerializedEntityData } from "sivkit/model/Entity";
 import { action } from "sivkit/registries/Action";
 import type { AppViewState } from "../AppViewState";
@@ -15,11 +15,7 @@ import {
   OrgActivityStats,
   type OrgActionCounts,
 } from "../model/OrgActivityStats";
-import {
-  extractActionKey,
-  formatActionLabel,
-  pushUndoEntry,
-} from "../model/undoHistory";
+import { rollbackUndoPush, type UndoPushReceipt } from "../model/undoHistory";
 import type { ThemeMode, ThemePreference } from "../model/UserSettings";
 import type { T3StatusUpdate } from "../services/T3Service";
 
@@ -73,33 +69,8 @@ class AppActions {
   }
 
   @action({ issuer: "service" })
-  recordUndoEntry(
-    state: AppViewState,
-    entry: { id: string; actionName: string; customLabel: string | null; deltaData: DeltaData }
-  ): string | null {
-    const actionKey = extractActionKey(entry.actionName);
-    const label = formatActionLabel(entry.actionName, entry.customLabel);
-    const nextStack = pushUndoEntry(state.undoStack, {
-      id: entry.id,
-      actionKey,
-      label,
-      delta: entry.deltaData,
-    });
-    state.undoStack = nextStack;
-    state.redoStack = [];
-    const top = nextStack[nextStack.length - 1];
-    return top ? top.id : null;
-  }
-
-  @action({ issuer: "service" })
-  dropUndoEntry(state: AppViewState, entryId: string): void {
-    const idx = state.undoStack.findIndex((e) => e.id === entryId);
-    if (idx >= 0) {
-      state.undoStack = [
-        ...state.undoStack.slice(0, idx),
-        ...state.undoStack.slice(idx + 1),
-      ];
-    }
+  rollbackUndoEntry(state: AppViewState, receipt: UndoPushReceipt): void {
+    state.undoStack = rollbackUndoPush(state.undoStack, receipt);
   }
 
   @action({ issuer: "service" })

@@ -5,6 +5,8 @@ import {
   isRedoShortcut,
   isUndoShortcut,
   pushUndoEntry,
+  pushUndoEntryWithReceipt,
+  rollbackUndoPush,
   type UndoEntry,
 } from "../src/model/undoHistory.ts";
 
@@ -97,4 +99,44 @@ test("undo stack coalesces inline creation, cancels empty Escape, caps history, 
     isRedoShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: "ъ", code: "KeyY" }),
     true
   );
+});
+
+test("rollbackUndoPush accurately reverses pushed, coalesced rename, and Escape-cancel mutations without erasing prior history", () => {
+  const older: UndoEntry = {
+    id: "u0",
+    actionKey: "renameItem",
+    label: "Rename item",
+    delta: { x1: ["x1", { title: "Old" }, { title: "New" }] },
+  };
+  const createBlank: UndoEntry = {
+    id: "u1",
+    actionKey: "addTreeItem",
+    label: "Create item",
+    delta: { n1: ["n1", {}, { id: "n1", type_name: "Note", content: {} }] },
+  };
+
+  // 1. Failed coalesced inline rename restores the acknowledged blank-create entry
+  let stack: UndoEntry[] = [older, createBlank];
+  const renameRes = pushUndoEntryWithReceipt(stack, {
+    id: "u2",
+    actionKey: "finishInlineEdit",
+    label: "Rename item",
+    delta: { n1: ["n1", { content: {} }, { content: { text: "Draft" } }] },
+  });
+  assert.equal(renameRes.receipt.kind, "coalesced");
+  const afterFailedRename = rollbackUndoPush(renameRes.stack, renameRes.receipt);
+  assert.equal(afterFailedRename.length, 2);
+  assert.deepEqual(afterFailedRename[1].delta.n1[2], { id: "n1", type_name: "Note", content: {} });
+
+  // 2. Failed Escape-cancel restores the acknowledged create entry and preserves `older`
+  const cancelRes = pushUndoEntryWithReceipt(stack, {
+    id: "u3",
+    actionKey: "finishInlineEdit",
+    label: "Rename item",
+    delta: { n1: ["n1", { id: "n1", type_name: "Note", content: {} }, {}] },
+  });
+  assert.equal(cancelRes.receipt.kind, "cancelled_create");
+  assert.deepEqual(cancelRes.stack.map((e) => e.id), ["u0"]);
+  const afterFailedCancel = rollbackUndoPush(cancelRes.stack, cancelRes.receipt);
+  assert.deepEqual(afterFailedCancel.map((e) => e.id), ["u0", "u1"]);
 });

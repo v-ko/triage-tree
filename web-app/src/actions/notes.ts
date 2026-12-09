@@ -225,7 +225,7 @@ class NoteActions {
     state: AppViewState,
     agentId: string,
     targetParentId: string,
-    opts?: { notify?: boolean; prepend?: boolean }
+    opts?: { prepend?: boolean }
   ): boolean {
     const store = triage.storage.store;
     const agent = store.getAgent(agentId);
@@ -282,11 +282,10 @@ class NoteActions {
       ? 1
       : TreeNode.getNewRankAt(destSiblings, opts?.prepend ? 0 : destSiblings.length);
 
-    const shouldNotifyNow = Boolean(opts?.notify);
     const isLocalT3 =
       agent instanceof T3Thread &&
       (!agent.environmentId || !state.t3EnvironmentId || agent.environmentId === state.t3EnvironmentId);
-    const nextPending = isTaskTarget && isLocalT3 && !shouldNotifyNow;
+    const nextPending = isTaskTarget && isLocalT3;
 
     const updatedAgent = agent.copy();
     updatedAgent.replace({
@@ -297,22 +296,6 @@ class NoteActions {
     changes.push(agent.changeFrom(updatedAgent));
 
     store.applyDelta(Delta.fromChanges(changes));
-
-    if (shouldNotifyNow && isTaskTarget && targetNode instanceof TaskItem && isLocalT3 && state.t3Connected) {
-      const dispatchKind =
-        defaultDispatchKindForItem({
-          isDone: targetNode.status === "done",
-          isReviewNeeded: targetNode.status === "review-needed",
-          isQaNeeded: targetNode.status === "qa-needed",
-          isReady: targetNode.status === "ready",
-          isInProgressExplicit: targetNode.status === "in-progress",
-          isFrozen: targetNode.frozen,
-          isRejected: targetNode.status === "rejected",
-        }) ?? "next-step";
-      void triage.worktrees.dispatchIssue(targetNode.id, dispatchKind).catch((err) => {
-        console.error("Failed to dispatch T3 assignment message:", err);
-      });
-    }
     return true;
   }
 
