@@ -849,6 +849,32 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
+    # 10. Migrate legacy numeric 0 / 0.0 importance to null (unset) on TaskItem and Folder
+    migrated_unset_imp = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name IN ('TaskItem', 'Folder')"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(old, dict):
+            continue
+        imp_val = old.get("importance")
+        if isinstance(imp_val, (int, float)) and not isinstance(imp_val, bool) and imp_val <= 0:
+            old["importance"] = None
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            migrated_unset_imp += 1
+    if migrated_unset_imp:
+        log.info(
+            "Migrated %d TaskItem/Folder rows (importance 0 -> null) in %s",
+            migrated_unset_imp,
+            db_path,
+        )
+
     _backfill_missing_default_fields(conn, db_path)
 
 

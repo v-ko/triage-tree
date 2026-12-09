@@ -8,6 +8,7 @@ import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
   computePeriodicSchedule,
+  formatImportance,
   formatLeewaySpecHuman,
   normalizeLeewaySpec,
   parsePeriodSpec,
@@ -882,7 +883,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             min={0}
             max={10}
             step={0.1}
-            value={activeDraft.importance}
+            value={activeDraft.importance ?? 0}
             onPointerDown={() => {
               ownsImpPreviewRef.current = true;
               treeActions.setImportancePreview(state, {
@@ -899,7 +900,8 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               };
             }}
             onChange={(e) => {
-              const val = Number(e.target.value);
+              const raw = Number(e.target.value);
+              const val = raw <= 0 ? null : raw;
               ownsImpPreviewRef.current = true;
               treeActions.setImportancePreview(state, {
                 itemId: item.id,
@@ -908,13 +910,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               updateDraft((cur) => ({
                 ...cur,
                 importance: val,
-                kind: cur.kind === "note" && val > 0 ? "issue" : cur.kind,
+                kind: cur.kind === "note" && val !== null ? "issue" : cur.kind,
               }));
             }}
             onBlur={() => clearImpPreview()}
           />
           <span className="detail-importance-val">
-            {activeDraft.importance > 0 ? activeDraft.importance.toFixed(1) : "—"}
+            {activeDraft.importance !== null ? formatImportance(activeDraft.importance) : "—"}
           </span>
         </div>
 

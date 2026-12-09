@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,19 @@ def _clean_str_metadata(raw: dict[str, Any] | None) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
     return {str(k): str(v) for k, v in raw.items() if v is not None}
+
+
+def _normalize_importance(value: Any) -> float | None:
+    """Normalize an importance value: None or <= 0 means unset (None); positive values clamp to [0.0001, 1000.0]."""
+    if value is None or isinstance(value, bool) or value == "":
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num <= 0:
+        return None
+    return round(max(0.0001, min(1000.0, num)), 4)
 
 
 def _clamp_tomatoes(value: Any) -> int:
@@ -356,7 +370,11 @@ class StorageService:
                         if tpl.status and tpl.status not in ("done", "rejected")
                         else "ready"
                     )
-                    imp = tpl.importance if tpl.importance > 0 else host.importance
+                    imp = (
+                        tpl.importance
+                        if tpl.importance is not None and tpl.importance > 0
+                        else host.importance
+                    )
                     cloned = TaskItem(
                         id=new_id,
                         parent_id=new_parent,
@@ -729,7 +747,7 @@ class StorageService:
         period_anchor: str | None = None,
         period_leeway: str | None = None,
         done: bool = False,
-        importance: float = 0.0,
+        importance: float | None = None,
         frozen: bool = False,
         leeway_until: str | None = None,
         leeway_since: str | None = None,
@@ -762,7 +780,7 @@ class StorageService:
             "period_anchor": period_anchor if periodic_flag else None,
             "period_leeway": normalize_leeway_spec(period_leeway) if periodic_flag else None,
             "done": done,
-            "importance": max(0.0, min(10.0, round(float(importance), 4))),
+            "importance": _normalize_importance(importance),
             "frozen": eff_frozen,
             "leeway_until": None if periodic_flag else eff_leeway_until,
             "leeway_since": None if periodic_flag else eff_leeway_since,
@@ -788,7 +806,7 @@ class StorageService:
         description: str = "",
         notes: str = "",
         status: str = "",
-        importance: float = 0.0,
+        importance: float | None = None,
         tomatoes: int = 0,
         frozen: bool = False,
         leeway_until: str | None = None,
@@ -813,7 +831,7 @@ class StorageService:
             "title": title,
             "description": description or notes,
             "status": status,
-            "importance": float(importance),
+            "importance": _normalize_importance(importance),
             "tomatoes": _clamp_tomatoes(tomatoes),
             "frozen": bool(frozen),
             "leeway_until": eff_leeway_until,
@@ -1238,7 +1256,7 @@ class StorageService:
                         "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
                         "period_leeway": normalize_leeway_spec(spec.get("period_leeway")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
-                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 4))),
+                        "importance": _normalize_importance(spec.get("importance")),
                         "frozen": bool(spec.get("frozen", False)) or ("leeway_until" not in spec and bool(spec.get("frozen_until"))),
                         "leeway_until": None if wants_periodic else (spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until")),
                         "leeway_since": None if wants_periodic else (spec.get("leeway_since") if "leeway_since" in spec else spec.get("frozen_since")),
@@ -1282,7 +1300,7 @@ class StorageService:
                         "title": str(spec.get("title", "")).strip() or "Untitled item",
                         "description": str(spec.get("description") or spec.get("notes") or ""),
                         "status": str(spec.get("status") or ""),
-                        "importance": float(spec.get("importance") or 0.0),
+                        "importance": _normalize_importance(spec.get("importance")),
                         "tomatoes": _clamp_tomatoes(spec.get("tomatoes")),
                         "frozen": bool(spec.get("frozen", False)),
                         "leeway_until": spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until"),
@@ -1418,7 +1436,7 @@ class StorageService:
                         "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
                         "period_leeway": normalize_leeway_spec(spec.get("period_leeway")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
-                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 4))),
+                        "importance": _normalize_importance(spec.get("importance")),
                         "frozen": bool(spec.get("frozen", False)) or ("leeway_until" not in spec and bool(spec.get("frozen_until"))),
                         "leeway_until": None if wants_periodic else (spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until")),
                         "depends_on": list(spec.get("depends_on") or []),
@@ -1436,7 +1454,7 @@ class StorageService:
                         "title": title,
                         "description": description,
                         "status": str(spec.get("status") or ""),
-                        "importance": float(spec.get("importance") or 0.0),
+                        "importance": _normalize_importance(spec.get("importance")),
                         "tomatoes": _clamp_tomatoes(spec.get("tomatoes")),
                         "frozen": bool(spec.get("frozen", False)),
                         "leeway_until": spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until"),
@@ -1543,8 +1561,8 @@ class StorageService:
                         updates["done"] = bool(spec["done"])
                     elif "status" in spec and spec["status"] is not None:
                         updates["done"] = str(spec["status"]).strip() == "done"
-                    if "importance" in spec and spec["importance"] is not None:
-                        updates["importance"] = max(0.0, min(10.0, round(float(spec["importance"]), 4)))
+                    if "importance" in spec:
+                        updates["importance"] = _normalize_importance(spec["importance"])
                     if "frozen" in spec and spec["frozen"] is not None:
                         updates["frozen"] = bool(spec["frozen"])
                     if "leeway_until" in spec or "frozen_until" in spec:
@@ -1591,8 +1609,8 @@ class StorageService:
                         updates["leeway_until"] = spec["frozen_until"]
                     if "leeway_since" not in spec and "frozen_since" in spec:
                         updates["leeway_since"] = spec["frozen_since"]
-                    if "importance" in spec and spec["importance"] is not None:
-                        updates["importance"] = float(spec["importance"])
+                    if "importance" in spec:
+                        updates["importance"] = _normalize_importance(spec["importance"])
                     if "tomatoes" in spec and spec["tomatoes"] is not None:
                         updates["tomatoes"] = _clamp_tomatoes(spec["tomatoes"])
                     if "frozen" in spec and spec["frozen"] is not None:
@@ -2327,11 +2345,8 @@ class StorageService:
                 if is_folder:
                     raw_status = str(raw.get("status") if "status" in raw else raw_meta.pop("status", "") or "").strip()
                     done = bool(raw.get("done", False)) or raw_status == "done"
-                    raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
-                    try:
-                        importance = max(0.0, min(10.0, round(float(raw_imp), 4)))
-                    except (TypeError, ValueError):
-                        importance = 0.0
+                    raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", None)
+                    importance = _normalize_importance(raw_imp)
                     leeway_until = (
                         raw.get("leeway_until")
                         or raw.get("frozen_until")
@@ -2390,11 +2405,8 @@ class StorageService:
                         status = "qa-needed"
                     if status not in ("", "ready", "in-progress", "review-needed", "qa-needed", "done", "rejected"):
                         status = ""
-                    raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
-                    try:
-                        importance = max(0.0, min(10.0, round(float(raw_imp), 4)))
-                    except (TypeError, ValueError):
-                        importance = 0.0
+                    raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", None)
+                    importance = _normalize_importance(raw_imp)
                     leeway_until = (
                         raw.get("leeway_until")
                         or raw.get("frozen_until")

@@ -23,7 +23,7 @@ class Folder(TreeNode):
     period_anchor: str | None = None
     period_leeway: str | None = None
     done: bool = False
-    importance: float = 0.0
+    importance: float | None = None
     frozen: bool = False
     leeway_until: str | None = None
     leeway_since: str | None = None

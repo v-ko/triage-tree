@@ -19,7 +19,7 @@ class TaskItem(TreeNode):
     title: str = ""
     description: str = ""
     status: str = ""  # "" | "ready" | "in-progress" | "review-needed" | "qa-needed" | "done" | "rejected"
-    importance: float = 0.0
+    importance: float | None = None
     tomatoes: int = 0
     frozen: bool = False
     leeway_until: str | None = None

@@ -61,6 +61,7 @@ import {
   IssueStatus,
   ItemKind,
   ItemMetadata,
+  normalizeImportance,
   normalizeLeewaySpec,
   normalizePeriodSpec,
   PeriodPhaseInfo,
@@ -160,13 +161,13 @@ export interface PriorityQueueZones {
 
 export interface ImportancePreviewState {
   itemId: string;
-  importance: number;
+  importance: number | null;
 }
 
 export interface PriorityInsertPreview {
   itemId: string;
   itemTitle: string;
-  importance: number;
+  importance: number | null;
   queueImportance: number;
   zone: PriorityQueueZone;
   /** 0-based gap index within the target zone (`actionable`, `upcoming`, or `belowThreshold`). */
@@ -357,8 +358,8 @@ export class FolderViewState extends ProjectedViewState {
       computePeriodicSchedule(this.periodSpec, this.periodDays, anchor)?.next ?? ""
     );
   }
-  get importance(): number {
-    return clampImportance(this._data.importance ?? 0);
+  get importance(): number | null {
+    return normalizeImportance(this._data.importance);
   }
   get tomatoes(): number {
     return 0;
@@ -511,8 +512,8 @@ export class TaskItemViewState extends ProjectedViewState {
   get dependsOnIds(): string[] {
     return this._data.depends_on || [];
   }
-  get importance(): number {
-    return clampImportance(this._data.importance);
+  get importance(): number | null {
+    return normalizeImportance(this._data.importance);
   }
   get tomatoes(): number {
     return clampTomatoes(this._data.tomatoes);
@@ -693,8 +694,8 @@ export class NoteViewState extends ProjectedViewState {
   get nextDue(): string {
     return "";
   }
-  get importance(): number {
-    return 0;
+  get importance(): number | null {
+    return null;
   }
   get tomatoes(): number {
     return 0;
@@ -1941,12 +1942,14 @@ export class AppViewState {
   computeNodePriority(
     node: TreeNodeViewState,
     today: string = todayIso(),
-    override?: { importance?: number; startDate?: string | null }
+    override?: { importance?: number | null; startDate?: string | null }
   ): PriorityScoreResult {
     const spanDays = horizonSpanDays(this.priorityHorizon);
     const hLabel = horizonLabel(this.priorityHorizon);
     const importance =
-      override?.importance !== undefined ? clampImportance(override.importance) : node.importance;
+      override?.importance !== undefined
+        ? clampImportance(override.importance)
+        : clampImportance(node.importance);
     const startDateStr =
       override?.startDate !== undefined
         ? override.startDate
@@ -2139,7 +2142,7 @@ export class AppViewState {
     const node = this.getTreeNode(preview.itemId);
     if (!node) return null;
 
-    const importance = clampImportance(preview.importance);
+    const importance = normalizeImportance(preview.importance);
     const queueImportance = effectiveQueueImportance(importance);
     const today = todayIso();
     const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
@@ -2440,7 +2443,7 @@ export class AppViewState {
     const childrenByParent = this.childrenByParentId;
     const ids = new Set<string>();
     const visited = new Set<string>();
-    const walk = (parentId: string, periodicHostImportance: number) => {
+    const walk = (parentId: string, periodicHostImportance: number | null) => {
       for (const item of childrenByParent.get(parentId) || []) {
         if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
           continue;
@@ -2473,7 +2476,7 @@ export class AppViewState {
         }
       }
     };
-    walk(TREE_ROOT_ID, 0);
+    walk(TREE_ROOT_ID, null);
     return ids;
   }
 
@@ -2494,7 +2497,7 @@ export class AppViewState {
     const childrenByParent = this.childrenByParentId;
     const ids = new Set<string>();
     const visited = new Set<string>();
-    const walk = (parentId: string, periodicHostImportance: number) => {
+    const walk = (parentId: string, periodicHostImportance: number | null) => {
       for (const item of childrenByParent.get(parentId) || []) {
         if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
           continue;
@@ -2525,7 +2528,7 @@ export class AppViewState {
         }
       }
     };
-    walk(TREE_ROOT_ID, 0);
+    walk(TREE_ROOT_ID, null);
     return ids;
   }
 

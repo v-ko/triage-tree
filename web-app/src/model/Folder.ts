@@ -86,7 +86,7 @@ export interface FolderData extends TreeNodeData {
   period_anchor: string | null;
   period_leeway: string | null;
   done: boolean;
-  importance: number;
+  importance: number | null;
   frozen: boolean;
   leeway_until: string | null;
   leeway_since: string | null;
@@ -112,7 +112,7 @@ export class Folder extends TreeNode<FolderData> {
     periodAnchor?: string | null;
     periodLeeway?: string | null;
     done?: boolean;
-    importance?: number;
+    importance?: number | null;
     frozen?: boolean;
     leewayUntil?: string | null;
     leewaySince?: string | null;
@@ -141,7 +141,7 @@ export class Folder extends TreeNode<FolderData> {
       period_anchor: periodicFlag ? (opts.periodAnchor ?? null) : null,
       period_leeway: periodicFlag ? (opts.periodLeeway ?? null) : null,
       done: opts.done ?? false,
-      importance: opts.importance ?? 0,
+      importance: opts.importance ?? null,
       frozen: opts.frozen ?? false,
       leeway_until: periodicFlag ? null : (opts.leewayUntil ?? null),
       leeway_since: periodicFlag ? null : (opts.leewaySince ?? null),
@@ -181,8 +181,8 @@ export class Folder extends TreeNode<FolderData> {
   get done(): boolean {
     return Boolean(this._data.done);
   }
-  get importance(): number {
-    return this._data.importance ?? 0;
+  get importance(): number | null {
+    return this._data.importance ?? null;
   }
   get frozen(): boolean {
     return Boolean(this._data.frozen);

@@ -12,6 +12,7 @@
 
 import {
   clampImportance,
+  normalizeImportance,
   UNRATED_QUEUE_IMPORTANCE,
 } from "./taskLogic.ts";
 
@@ -43,13 +44,12 @@ export const MIN_RATED_IMPORTANCE = 0.01;
 const MIN_IMPORTANCE_EPS = 0.0001;
 const EDGE_STEP = 0.5;
 
-export function isUnratedImportance(rawImportance: number): boolean {
-  return clampImportance(rawImportance) === 0;
+export function isUnratedImportance(rawImportance: number | null | undefined): boolean {
+  return normalizeImportance(rawImportance) === null;
 }
 
-export function effectiveQueueImportance(rawImportance: number): number {
-  const clamped = clampImportance(rawImportance);
-  return clamped === 0 ? UNRATED_QUEUE_IMPORTANCE : clamped;
+export function effectiveQueueImportance(rawImportance: number | null | undefined): number {
+  return normalizeImportance(rawImportance) ?? UNRATED_QUEUE_IMPORTANCE;
 }
 
 /**

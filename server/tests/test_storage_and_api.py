@@ -1104,5 +1104,51 @@ def test_blob_upload_serve_and_project_background_persistence(tmp_path: Path) ->
         assert client2.get(f"/api/blobs/{blob_path}").content == png_bytes
 
 
+def test_nullable_importance_defaults_and_legacy_zero_migration(tmp_path: Path):
+    """Unrated items/folders default to None, and legacy SQLite importance=0 rows migrate to None."""
+    storage = StorageService(tmp_path)
+    storage.start()
+    try:
+        folder = storage.add_folder(title="Unrated Folder")
+        item = storage.add_item(title="Unrated Task", parent_id=folder.id)
+        rated = storage.add_item(title="Rated Task", parent_id=folder.id, importance=0.35)
+        assert folder.importance is None
+        assert item.importance is None
+        assert rated.importance == 0.35
+    finally:
+        storage.stop()
+
+    # Simulate legacy SQLite records storing importance=0.0 on both Folder and TaskItem
+    conn = sqlite3.connect(str(tmp_path / "triage_tree.db"))
+    try:
+        for row_id in (folder.id, item.id):
+            raw_json = conn.execute(
+                "SELECT data_json FROM entities WHERE id = ?", (row_id,)
+            ).fetchone()[0]
+            payload = json.loads(raw_json)
+            payload["importance"] = 0.0
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(payload), row_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Re-opening storage runs migration #10 and converts legacy 0.0 -> None without touching 0.35
+    storage2 = StorageService(tmp_path)
+    storage2.start()
+    try:
+        migrated_folder = storage2.store.find_one(id=folder.id)
+        migrated_item = storage2.store.find_one(id=item.id)
+        preserved_item = storage2.store.find_one(id=rated.id)
+        assert isinstance(migrated_folder, Folder) and migrated_folder.importance is None
+        assert isinstance(migrated_item, TaskItem) and migrated_item.importance is None
+        assert isinstance(preserved_item, TaskItem) and preserved_item.importance == 0.35
+    finally:
+        storage2.stop()
+
+
+
 
 

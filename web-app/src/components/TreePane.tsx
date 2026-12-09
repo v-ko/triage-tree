@@ -284,7 +284,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
         state.isNodeInProgress(r.item)) &&
       !r.item.isDone &&
       !r.item.isRejected &&
-      r.item.importance > 0
+      r.item.importance !== null
   ).length;
   const fallbackImpCount = rows.filter(
     (r) =>
@@ -294,7 +294,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       !r.effFrozen &&
       !r.item.isDone &&
       !r.item.isRejected &&
-      r.item.importance > 0
+      r.item.importance !== null
   ).length;
   const rescaleCount = focusedImpCount > 0 ? focusedImpCount : fallbackImpCount;
   const rescaleLabel = focusedImpCount > 0 ? "focused" : "non-frozen";
@@ -357,15 +357,15 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
             <button
               type="button"
               className="col-norm-btn"
-              disabled={rescaleCount === 0}
+              disabled={rescaleCount < 2}
               title={
-                rescaleCount > 0
-                  ? `Softmax-rescale ${rescaleCount} ${rescaleLabel} item${rescaleCount === 1 ? "" : "s"} to sum 10.0`
-                  : "Set importance on open items to rescale"
+                rescaleCount >= 2
+                  ? `Spread ${rescaleCount} ${rescaleLabel} items incrementally in log-space (click again to widen)`
+                  : "Rate at least 2 open items to spread"
               }
-              onClick={() => treeActions.rescaleImportances(state, 10.0)}
+              onClick={() => treeActions.rescaleImportances(state)}
             >
-              Σ10
+              Spread
             </button>
           </div>
         ) : (
@@ -381,15 +381,15 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               <button
                 type="button"
                 className="col-norm-btn"
-                disabled={rescaleCount === 0}
+                disabled={rescaleCount < 2}
                 title={
-                  rescaleCount > 0
-                    ? `Softmax-rescale ${rescaleCount} ${rescaleLabel} item${rescaleCount === 1 ? "" : "s"} to sum 10.0`
-                    : "Set importance on open items to rescale"
+                  rescaleCount >= 2
+                    ? `Spread ${rescaleCount} ${rescaleLabel} items incrementally in log-space (click again to widen)`
+                    : "Rate at least 2 open items to spread"
                 }
-                onClick={() => treeActions.rescaleImportances(state, 10.0)}
+                onClick={() => treeActions.rescaleImportances(state)}
               >
-                Σ10
+                Spread
               </button>
             </div>
           </>

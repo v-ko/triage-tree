@@ -27,7 +27,6 @@ import {
 import {
   addDaysIso,
   BUFFER_ROOT_ID,
-  clampImportance,
   clampTomatoes,
   computePeriodicSchedule,
   formatPeriodDays,
@@ -36,12 +35,13 @@ import {
   isReviewEligibleIgnoringImportance,
   type IssueStatus,
   type ItemKind,
+  normalizeImportance,
   normalizeLeewaySpec,
   normalizePeriodSpec,
   parsePeriodDays,
   PriorityHorizon,
   resolvePeriodicLeeway,
-  softmaxRescaleImportances,
+  spreadImportancesIncremental,
   TaskItem,
   todayIso,
   TREE_ROOT_ID,
@@ -90,7 +90,7 @@ export interface DetailDraft {
   kind: EditableItemKind;
   status: IssueStatus;
   done: boolean;
-  importance: number;
+  importance: number | null;
   frozen: boolean;
   hot: boolean;
   leewayUntil: string;
@@ -227,7 +227,7 @@ function collectStoreTreeRows(
   const rows: StoreRowSummary[] = [];
   const visited = new Set<string>();
 
-  const walk = (parentId: string, ancestorTimedFreeze: boolean, periodicHostImportance: number) => {
+  const walk = (parentId: string, ancestorTimedFreeze: boolean, periodicHostImportance: number | null) => {
     for (const node of TreeNode.sortByRank(childrenByParent.get(parentId) || [])) {
       if (visited.has(node.id)) continue;
       visited.add(node.id);
@@ -240,7 +240,7 @@ function collectStoreTreeRows(
       const nodeSummary = {
         nodeKind: (node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note") as ItemKind,
         status: node instanceof TaskItem ? node.status : ("" as IssueStatus),
-        importance: node instanceof TaskItem || node instanceof Folder ? node.importance : 0,
+        importance: node instanceof TaskItem || node instanceof Folder ? node.importance : null,
         inheritedImportance: periodicHostImportance,
         metadata: node.metadata,
         isBarePeriodicHost,
@@ -256,7 +256,7 @@ function collectStoreTreeRows(
       }
     }
   };
-  walk(TREE_ROOT_ID, false, 0);
+  walk(TREE_ROOT_ID, false, null);
   return rows;
 }
 
@@ -985,7 +985,8 @@ class TreeActions {
             tpl.status && tpl.status !== "done" && tpl.status !== "rejected"
               ? tpl.status
               : "ready";
-          const imp = tpl.importance > 0 ? tpl.importance : host.importance;
+          const imp =
+            tpl.importance !== null && tpl.importance > 0 ? tpl.importance : host.importance;
           const nextMeta = { ...tpl.metadata };
           const rawChildLeeway = (nextMeta["periodic-leeway"] || "").trim();
           const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
@@ -1084,11 +1085,15 @@ class TreeActions {
   }
 
   @action
-  setImportance(state: AppViewState, id: string, value: number): void {
+  setImportance(state: AppViewState, id: string, value: number | null): void {
     const store = triage.storage.store;
+    const clamped = normalizeImportance(value);
+    const existing = store.getNode(id);
+    if (!existing) return;
+    // Unsetting importance on a plain Note doesn't need to promote it to a TaskItem
+    if (existing instanceof Note && clamped === null) return;
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
-    const clamped = clampImportance(value);
     if (
       state.reviewMode &&
       !state.reviewSessionIds.includes(id) &&
@@ -1122,14 +1127,14 @@ class TreeActions {
   }
 
   @action
-  setImportanceSelected(state: AppViewState, value: number): void {
+  setImportanceSelected(state: AppViewState, value: number | null): void {
     for (const id of getTargetIdsForBulkAction(state, false)) {
       this.setImportance(state, id, value);
     }
   }
 
   @action
-  rescaleImportances(state: AppViewState, targetSum: number = 10.0): void {
+  rescaleImportances(state: AppViewState, step: number = 0.25): void {
     const store = triage.storage.store;
     const rows = state.visibleTreeRows;
     const focused = rows.filter(
@@ -1142,7 +1147,7 @@ class TreeActions {
           state.isNodeInProgress(r.item)) &&
         !r.item.isDone &&
         !r.item.isRejected &&
-        r.item.importance > 0
+        r.item.importance !== null
     );
     const pool =
       focused.length > 0
@@ -1155,15 +1160,15 @@ class TreeActions {
               !r.effFrozen &&
               !r.item.isDone &&
               !r.item.isRejected &&
-              r.item.importance > 0
+              r.item.importance !== null
           );
-    if (pool.length === 0) return;
+    if (pool.length < 2) return;
 
-    const rescaled = softmaxRescaleImportances(
-      pool.map((r) => ({ id: r.item.id, value: r.item.importance })),
-      targetSum
+    const spread = spreadImportancesIncremental(
+      pool.map((r) => ({ id: r.item.id, value: r.item.importance! })),
+      { step }
     );
-    for (const [id, nextVal] of rescaled.entries()) {
+    for (const [id, nextVal] of spread.entries()) {
       const target = store.getItem(id) ?? store.getFolder(id);
       if (!target) continue;
       target.replace({ importance: nextVal });
@@ -1321,7 +1326,7 @@ class TreeActions {
         periodAnchor: defAnchor,
         periodLeeway: null,
         done: !wantsPeriodicFlag && existing instanceof TaskItem ? existing.status === "done" : false,
-        importance: existing instanceof TaskItem ? existing.importance : 0,
+        importance: existing instanceof TaskItem ? existing.importance : null,
         frozen: existing instanceof TaskItem ? existing.frozen : false,
         leewayUntil: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.leewayUntil : null,
         leewaySince: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.leewaySince : null,
@@ -1337,7 +1342,7 @@ class TreeActions {
         created_at: existing.createdAt,
         description,
         status: existing instanceof Folder && existing.done ? "done" : "",
-        importance: existing instanceof Folder ? existing.importance : 0,
+        importance: existing instanceof Folder ? existing.importance : null,
         frozen: existing instanceof Folder ? existing.frozen : false,
         leeway_until: existing instanceof Folder ? existing.leewayUntil : null,
         leeway_since: existing instanceof Folder ? existing.leewaySince : null,
@@ -1443,7 +1448,7 @@ class TreeActions {
         : todayIso()
       : null;
 
-    const clampedImp = clampImportance(draft.importance);
+    const clampedImp = normalizeImportance(draft.importance);
     const existingDeps =
       existing instanceof TaskItem || existing instanceof Folder ? existing.dependsOn : [];
 
@@ -2238,7 +2243,7 @@ class TreeActions {
       if (cur !== null) state.importancePreview = null;
       return;
     }
-    const clamped = clampImportance(preview.importance);
+    const clamped = normalizeImportance(preview.importance);
     if (cur && cur.itemId === preview.itemId && cur.importance === clamped) return;
     state.importancePreview = { itemId: preview.itemId, importance: clamped };
   }

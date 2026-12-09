@@ -730,11 +730,56 @@ export function computeDerivedNodeStates(
   return memo;
 }
 
-export const UNRATED_QUEUE_IMPORTANCE = 1.0;
+export const DEFAULT_IMPORTANCE = 1.0;
+export const UNRATED_QUEUE_IMPORTANCE = DEFAULT_IMPORTANCE;
+export const LOG_SLIDER_MIN = 0.1;
+export const LOG_SLIDER_MAX = 10.0;
+export const MIN_IMPORTANCE = 0.0001;
+export const MAX_IMPORTANCE = 1000.0;
 
-export function clampImportance(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.min(10, Math.round(value * 10_000) / 10_000);
+/**
+ * Normalize an importance value: `null`, `undefined`, non-finite, or `<= 0` means unset (`null`);
+ * positive values clamp to `[MIN_IMPORTANCE, MAX_IMPORTANCE]` rounded to 4 decimal places.
+ */
+export function normalizeImportance(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  return Math.min(MAX_IMPORTANCE, Math.max(MIN_IMPORTANCE, Math.round(value * 10_000) / 10_000));
+}
+
+export function clampImportance(value: number | null | undefined): number {
+  return normalizeImportance(value) ?? 0;
+}
+
+/**
+ * Map a positive importance value onto the symmetric log10 slider `[0, 1]`
+ * where `0.10 -> 0.0`, `1.00 -> 0.5`, and `10.0 -> 1.0`.
+ */
+export function importanceToLogSliderPos(value: number): number {
+  const clamped = Math.max(LOG_SLIDER_MIN, Math.min(LOG_SLIDER_MAX, value));
+  return Math.max(0, Math.min(1, (Math.log10(clamped) + 1) / 2));
+}
+
+/**
+ * Map a normalized log10 slider position `t ∈ [0, 1]` back to an importance value in `[0.10, 10.0]`:
+ * - Snaps magnetically to `1.0` within `±snapCenterRadius` of `0.5` (default `0.04`).
+ * - Rounds to 2 decimals below `1.0` and 1 decimal at/above `1.0`.
+ */
+export function logSliderPosToImportance(
+  t: number,
+  opts?: { snapCenterRadius?: number }
+): number {
+  const clampedT = Math.max(0, Math.min(1, t));
+  const snapRadius = opts?.snapCenterRadius ?? 0.04;
+  if (snapRadius > 0 && Math.abs(clampedT - 0.5) <= snapRadius) {
+    return DEFAULT_IMPORTANCE;
+  }
+  const raw = Math.pow(10, 2 * clampedT - 1);
+  if (raw < 1) {
+    return Math.max(LOG_SLIDER_MIN, Math.round(raw * 100) / 100);
+  }
+  return Math.min(LOG_SLIDER_MAX, Math.round(raw * 10) / 10);
 }
 
 export function clampTomatoes(value: unknown): number {
@@ -869,12 +914,71 @@ export function computeStatusRollupGrid(
   return { cols: 0, rows: 1, size: 13, gap: 3, compact: true };
 }
 
-export function formatImportance(value: number): string {
-  return clampImportance(value).toFixed(1);
+/**
+ * Adaptive importance formatting (`0vxfl5h8`):
+ * - `null` / `<= 0` -> `""`
+ * - `< 1` -> 2 decimals (`0.35`, `0.10`)
+ * - `>= 1` -> 1 decimal (`1.0`, `2.5`, `10.0`)
+ */
+export function formatImportance(value: number | null | undefined): string {
+  const norm = normalizeImportance(value);
+  if (norm === null) return "";
+  return norm < 1 ? norm.toFixed(2) : norm.toFixed(1);
 }
 
-export function formatImportancePrecise(value: number): string {
-  return clampImportance(value).toFixed(2);
+/**
+ * Precise adaptive formatting for Priority Queue cards & scrub pills:
+ * - `< 1` -> 2 decimals (`0.35`, `0.50`)
+ * - `>= 1` -> 1 decimal when clean (`1.0`, `2.5`), 2 decimals when fine-nudged (`2.55`)
+ */
+export function formatImportancePrecise(value: number | null | undefined): string {
+  const norm = normalizeImportance(value);
+  if (norm === null) return DEFAULT_IMPORTANCE.toFixed(1);
+  if (norm < 1) return norm.toFixed(2);
+  const tenths = Math.round(norm * 10) / 10;
+  return Math.abs(norm - tenths) > 0.0049 ? norm.toFixed(2) : tenths.toFixed(1);
+}
+
+/**
+ * Incremental log-space sample spreader (`k9j2rquw`):
+ * Moves rated importances a fractional `step` (default 0.25) toward evenly spaced
+ * log10 quantiles in `[minVal, maxVal]` (default `0.15 .. 6.8`, symmetric around `1.0`).
+ * Preserves rank order, separates ties strictly on the first click, and leaves headroom
+ * at both ends of `[0.10, 10.0]`.
+ */
+export function spreadImportancesIncremental(
+  entries: readonly { id: string; value: number }[],
+  opts?: { step?: number; minVal?: number; maxVal?: number }
+): Map<string, number> {
+  const out = new Map<string, number>();
+  if (entries.length === 0) return out;
+  if (entries.length === 1) {
+    const only = normalizeImportance(entries[0].value);
+    if (only !== null) out.set(entries[0].id, only);
+    return out;
+  }
+
+  const step = Math.max(0.05, Math.min(1, opts?.step ?? 0.25));
+  const logMin = Math.log10(opts?.minVal ?? 0.15);
+  const logMax = Math.log10(opts?.maxVal ?? 6.8);
+
+  const indexed = entries.map((e, origIdx) => ({
+    id: e.id,
+    value: Math.max(MIN_IMPORTANCE, e.value),
+    origIdx,
+  }));
+  indexed.sort((a, b) => a.value - b.value || a.origIdx - b.origIdx);
+
+  const n = indexed.length;
+  for (let i = 0; i < n; i++) {
+    const curLog = Math.log10(indexed[i].value);
+    const targetLog = logMin + (i / (n - 1)) * (logMax - logMin);
+    const blendedLog = (1 - step) * curLog + step * targetLog;
+    const raw = Math.pow(10, blendedLog);
+    const rounded = normalizeImportance(raw) ?? DEFAULT_IMPORTANCE;
+    out.set(indexed[i].id, rounded);
+  }
+  return out;
 }
 
 /**
@@ -1121,17 +1225,21 @@ export function isReviewableNode(
   node: {
     nodeKind: ItemKind;
     status: IssueStatus;
-    importance: number;
-    /** Inherited importance from an enclosing Periodic host Folder (used by template children). */
-    inheritedImportance?: number;
+    importance: number | null;
+    /** Inherited importance from an enclosing rated ancestor or Periodic host. */
+    inheritedImportance?: number | null;
     metadata: Record<string, unknown>;
     isBarePeriodicHost?: boolean;
   },
   hasTimedFreeze: boolean
 ): boolean {
-  const ownImp = clampImportance(node.importance);
-  const effImp = ownImp > 0 ? ownImp : clampImportance(node.inheritedImportance ?? 0);
-  return isReviewEligibleIgnoringImportance(node, hasTimedFreeze) && effImp === 0;
+  const ownImp = normalizeImportance(node.importance);
+  const inhImp = normalizeImportance(node.inheritedImportance);
+  return (
+    isReviewEligibleIgnoringImportance(node, hasTimedFreeze) &&
+    ownImp === null &&
+    inhImp === null
+  );
 }
 
 export interface DepRowNode {

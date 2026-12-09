@@ -14,10 +14,16 @@ import {
 } from "../src/model/priorityQueue.ts";
 import {
   clampImportance,
+  formatImportance,
+  formatImportancePrecise,
   horizonCutoffIso,
+  importanceToLogSliderPos,
   isReviewableNode,
+  logSliderPosToImportance,
+  normalizeImportance,
   normalizeLeewaySpec,
   resolvePeriodicLeeway,
+  spreadImportancesIncremental,
 } from "../src/model/taskLogic.ts";
 
 test("passthrough priority formulas i (Importance) and l (Leeway) work directly while blended formulas stay intact", () => {
@@ -283,4 +289,55 @@ test("midpoint nudging walks cleanly across neighbors, threshold boundary, ties,
     computeNudgedImportance([{ id: "min", score: 0.01, belowThreshold: false }], "min", "down", 0),
     null
   );
+});
+
+test("nullable log-scale importance: symmetric mapping, center 1.0 snap, adaptive formatting, and incremental spread", () => {
+  // Null / <= 0 normalize to null; positive values preserve 4-decimal precision
+  assert.equal(normalizeImportance(null), null);
+  assert.equal(normalizeImportance(0), null);
+  assert.equal(normalizeImportance(-2), null);
+  assert.equal(normalizeImportance(0.35), 0.35);
+  assert.equal(normalizeImportance(1), 1);
+
+  // Symmetric log slider: 0.10 at 0, 1.0 at 0.5, 10.0 at 1.0, magnetic snap to 1.0 near center
+  assert.equal(importanceToLogSliderPos(0.1), 0);
+  assert.equal(importanceToLogSliderPos(1.0), 0.5);
+  assert.equal(importanceToLogSliderPos(10.0), 1);
+  assert.equal(logSliderPosToImportance(0), 0.1);
+  assert.equal(logSliderPosToImportance(0.5), 1.0);
+  assert.equal(logSliderPosToImportance(0.53), 1.0); // snapped within ±0.04
+  assert.equal(logSliderPosToImportance(0.47), 1.0); // snapped within ±0.04
+  assert.ok(logSliderPosToImportance(0.25) < 0.4 && logSliderPosToImportance(0.25) > 0.25);
+  assert.equal(logSliderPosToImportance(1.0), 10.0);
+
+  // Adaptive formatting: 2 decimals below 1, 1 decimal at/above 1 (precise shows 2nd decimal if non-zero)
+  assert.equal(formatImportance(null), "");
+  assert.equal(formatImportance(0.35), "0.35");
+  assert.equal(formatImportance(0.5), "0.50");
+  assert.equal(formatImportance(1.0), "1.0");
+  assert.equal(formatImportance(4.26), "4.3");
+  assert.equal(formatImportancePrecise(1.0), "1.0");
+  assert.equal(formatImportancePrecise(1.25), "1.25");
+  assert.equal(formatImportancePrecise(0.35), "0.35");
+
+  // Incremental spread preserves rank order, separates ties, and widens further on repeated steps
+  const clustered = [
+    { id: "a", value: 2.0 },
+    { id: "b", value: 2.0 },
+    { id: "c", value: 2.1 },
+    { id: "d", value: 2.2 },
+  ];
+  const step1 = spreadImportancesIncremental(clustered, 0.25);
+  assert.ok(step1.get("a")! < step1.get("b")!);
+  assert.ok(step1.get("b")! < step1.get("c")!);
+  assert.ok(step1.get("c")! < step1.get("d")!);
+  const span1 = step1.get("d")! / step1.get("a")!;
+  assert.ok(span1 > 2.2 / 2.0);
+
+  const step2 = spreadImportancesIncremental(
+    clustered.map((it) => ({ id: it.id, value: step1.get(it.id)! })),
+    0.25
+  );
+  const span2 = step2.get("d")! / step2.get("a")!;
+  assert.ok(span2 > span1);
 });

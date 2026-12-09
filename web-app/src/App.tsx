@@ -237,7 +237,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         }
       } else if (digit !== null && current) {
         e.preventDefault();
-        treeActions.setImportanceSelected(state, digit);
+        treeActions.setImportanceSelected(state, digit === 0 ? null : digit);
       } else if (
         (e.key === "Delete" || e.key === "Backspace") &&
         (state.selectedIds.size > 0 || (state.reviewMode && Boolean(state.reviewId)))

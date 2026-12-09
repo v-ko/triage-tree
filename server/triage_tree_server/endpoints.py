@@ -114,7 +114,7 @@ class CreateFolderRequest(BaseModel):
     period_leeway: str | None = None
     next_due: str | None = None
     done: bool = False
-    importance: float = 0.0
+    importance: float | None = None
     frozen: bool = False
     leeway_until: str | None = None
     leeway_since: str | None = None
@@ -134,7 +134,7 @@ class CreateItemRequest(BaseModel):
     notes: str = ""
     parent_id: str | None = None
     status: str = ""
-    importance: float = 0.0
+    importance: float | None = None
     tomatoes: int = 0
     frozen: bool = False
     leeway_until: str | None = None

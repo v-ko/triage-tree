@@ -7,6 +7,7 @@ import {
   computeTomatoGrid,
   DURATION_STEPS,
   durationStepToLeewaySpec,
+  formatImportance,
   formatLeewaySpecHuman,
   formatLeewaySpecShort,
   leewaySpecToDurationStep,
@@ -16,12 +17,12 @@ import {
 } from "../model/TaskItem";
 import { TomatoIcon } from "./Icons";
 
-function pixelToImportance(el: HTMLElement, clientX: number): number {
+function pixelToImportance(el: HTMLElement, clientX: number): number | null {
   const rect = el.getBoundingClientRect();
   const dx = clientX - rect.left;
-  if (dx <= 3) return 0;
+  if (dx <= 3) return null;
   const frac = Math.min(1, Math.max(0, dx / Math.max(1, rect.width)));
-  return Math.round(frac * 100) / 10;
+  return Math.max(0.1, Math.round(frac * 100) / 10);
 }
 
 function pixelToFreezeStep(el: HTMLElement, clientX: number): number {
@@ -232,13 +233,14 @@ export const PhaseCell: React.FC<{
 export const ImportanceCell: React.FC<{
   state: AppViewState;
   itemId: string;
-  importance: number;
+  importance: number | null;
   disabled?: boolean;
 }> = observer(({ state, itemId, importance, disabled = false }) => {
-  const [dragValue, setDragValue] = useState<number | null>(null);
+  const [dragState, setDragState] = useState<{ value: number | null } | null>(null);
   const ownsPreviewRef = useRef(false);
-  const displayVal = dragValue !== null ? dragValue : importance;
-  const fillPct = Math.max(0, Math.min(100, (displayVal / 10) * 100));
+  const isDragging = dragState !== null;
+  const displayVal = isDragging ? dragState.value : importance;
+  const fillPct = displayVal !== null ? Math.max(0, Math.min(100, (displayVal / 10) * 100)) : 0;
 
   useEffect(() => {
     return () => {
@@ -255,13 +257,13 @@ export const ImportanceCell: React.FC<{
 
   return (
     <div
-      className={`row-importance-col ${displayVal > 0 ? "has-value" : ""} ${
-        dragValue !== null ? "dragging" : ""
+      className={`row-importance-col ${displayVal !== null ? "has-value" : ""} ${
+        isDragging ? "dragging" : ""
       }`}
       title={
-        displayVal > 0
-          ? `Importance: ${displayVal.toFixed(1)} / 10.0 (click or drag to set; left edge clears)`
-          : "Click or drag to set importance (0.0 – 10.0)"
+        displayVal !== null
+          ? `Importance: ${formatImportance(displayVal)} (click or drag to set; left edge clears)`
+          : "Click or drag to set importance (0.10 – 10.0)"
       }
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => {
@@ -271,35 +273,35 @@ export const ImportanceCell: React.FC<{
         e.currentTarget.setPointerCapture(e.pointerId);
         const val = pixelToImportance(e.currentTarget, e.clientX);
         ownsPreviewRef.current = true;
-        setDragValue(val);
+        setDragState({ value: val });
         treeActions.setImportancePreview(state, { itemId, importance: val });
       }}
       onPointerMove={(e) => {
-        if (dragValue === null) return;
+        if (!isDragging) return;
         const val = pixelToImportance(e.currentTarget, e.clientX);
-        setDragValue(val);
+        setDragState({ value: val });
         treeActions.setImportancePreview(state, { itemId, importance: val });
       }}
       onPointerUp={(e) => {
-        if (dragValue === null) return;
+        if (!isDragging) return;
         const val = pixelToImportance(e.currentTarget, e.clientX);
         ownsPreviewRef.current = false;
-        setDragValue(null);
+        setDragState(null);
         treeActions.setImportancePreview(state, null);
         treeActions.setImportance(state, itemId, val);
       }}
       onPointerCancel={() => {
-        if (dragValue !== null) {
+        if (isDragging) {
           ownsPreviewRef.current = false;
-          setDragValue(null);
+          setDragState(null);
           treeActions.setImportancePreview(state, null);
         }
       }}
     >
-      {displayVal > 0 && (
+      {displayVal !== null && (
         <>
           <div className="imp-fill" style={{ width: `${fillPct}%` }} />
-          <span className="imp-label">{displayVal.toFixed(1)}</span>
+          <span className="imp-label">{formatImportance(displayVal)}</span>
         </>
       )}
     </div>
@@ -346,7 +348,7 @@ export const PriorityCell: React.FC<{
     clientX: number;
     topY: number;
   } | null>(null);
-  const [impDrag, setImpDrag] = useState<number | null>(null);
+  const [impDrag, setImpDrag] = useState<{ value: number | null } | null>(null);
   const ownsImpPreviewRef = useRef(false);
 
   useEffect(() => {
@@ -453,8 +455,8 @@ export const PriorityCell: React.FC<{
       ? Boolean(ownTplLeeway && ownTplLeeway !== "none")
       : phase !== null;
 
-  const displayImp = impDrag !== null ? impDrag : item.importance;
-  const impFillPct = Math.max(0, Math.min(100, (displayImp / 10) * 100));
+  const displayImp = impDrag !== null ? impDrag.value : item.importance;
+  const impFillPct = displayImp !== null ? Math.max(0, Math.min(100, (displayImp / 10) * 100)) : 0;
 
   const dragStartIso =
     isStartDragging && !isRelativeLeeway
@@ -467,7 +469,7 @@ export const PriorityCell: React.FC<{
     undefined,
     (isStartDragging && !isRelativeLeeway) || impDrag !== null
       ? {
-          importance: impDrag !== null ? impDrag : undefined,
+          importance: impDrag !== null ? impDrag.value : undefined,
           startDate: dragStartIso,
         }
       : undefined
@@ -477,7 +479,7 @@ export const PriorityCell: React.FC<{
     isStartDragging && !isRelativeLeeway
       ? startDrag.step > 0
       : Boolean(!hidePhase && item.leewayUntil);
-  const hasAnyScore = hasStartVal || displayImp > 0;
+  const hasAnyScore = hasStartVal || displayImp !== null;
   const clampedScore = Math.max(0, Math.min(10, livePriority.score));
   const scalarFillPct = hasAnyScore ? Math.max(4, Math.round((clampedScore / 10) * 100)) : 0;
   const scoreTier = !hasAnyScore
@@ -515,9 +517,9 @@ export const PriorityCell: React.FC<{
           : (phase?.tooltip ?? "No leeway or periodic schedule");
 
   const impTooltip =
-    displayImp > 0
-      ? `Importance: ${displayImp.toFixed(1)} / 10.0 (click or drag to set; left edge clears)`
-      : "Click or drag to set importance (0.0 – 10.0)";
+    displayImp !== null
+      ? `Importance: ${formatImportance(displayImp)} (click or drag to set; left edge clears)`
+      : "Click or drag to set importance (0.10 – 10.0)";
 
   const scrubPillLeft = startDrag
     ? Math.max(66, Math.min(window.innerWidth - 66, startDrag.clientX))
@@ -640,13 +642,13 @@ export const PriorityCell: React.FC<{
           {startLabel && <span className="priority-track-val">{startLabel}</span>}
         </div>
 
-        {/* Bottom half: Importance slider (0.0 – 10.0) */}
+        {/* Bottom half: Importance slider */}
         <div
           className={[
             "priority-track",
             "priority-track-imp",
             "draggable",
-            displayImp > 0 ? "has-value" : "",
+            displayImp !== null ? "has-value" : "",
             impDrag !== null ? "dragging" : "",
           ]
             .filter(Boolean)
@@ -660,13 +662,13 @@ export const PriorityCell: React.FC<{
             e.currentTarget.setPointerCapture(e.pointerId);
             const val = pixelToImportance(e.currentTarget, e.clientX);
             ownsImpPreviewRef.current = true;
-            setImpDrag(val);
+            setImpDrag({ value: val });
             treeActions.setImportancePreview(state, { itemId: item.id, importance: val });
           }}
           onPointerMove={(e) => {
             if (impDrag === null) return;
             const val = pixelToImportance(e.currentTarget, e.clientX);
-            setImpDrag(val);
+            setImpDrag({ value: val });
             treeActions.setImportancePreview(state, { itemId: item.id, importance: val });
           }}
           onPointerUp={(e) => {
@@ -685,14 +687,14 @@ export const PriorityCell: React.FC<{
             }
           }}
         >
-          {displayImp > 0 && (
+          {displayImp !== null && (
             <div className="priority-track-fill" style={{ width: `${impFillPct}%` }} />
           )}
           <span className="priority-track-watermark" aria-hidden="true">
             imp
           </span>
-          {displayImp > 0 && (
-            <span className="priority-track-val">{displayImp.toFixed(1)}</span>
+          {displayImp !== null && (
+            <span className="priority-track-val">{formatImportance(displayImp)}</span>
           )}
         </div>
       </div>
