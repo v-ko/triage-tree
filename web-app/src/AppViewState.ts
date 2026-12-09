@@ -108,8 +108,6 @@ import {
 } from "./model/priorityScore";
 import {
   classifyLeewayForHorizon,
-  compareImportanceEntries,
-  compareUpcomingEntries,
   partitionPriorityQueue,
   type PriorityQueueSortable,
   type PriorityQueueZone,
@@ -1456,6 +1454,21 @@ export class AppViewState {
     return this.nodePrismById.get(nodeId) ?? EMPTY_NODE_PRISM;
   }
 
+  /** All reachable descendant IDs of `nodeId` (excluding `nodeId` itself). */
+  getDescendantIds(nodeId: string): Set<string> {
+    const out = new Set<string>();
+    const byParent = this.childrenByParentId;
+    const walk = (pid: string) => {
+      for (const kid of byParent.get(pid) || []) {
+        if (out.has(kid.id)) continue;
+        out.add(kid.id);
+        walk(kid.id);
+      }
+    };
+    walk(nodeId);
+    return out;
+  }
+
   /** Rated ancestor IDs to highlight when hovering/dragging a child's Importance cell under an active prism. */
   get highlightedPrismAncestorIds(): ReadonlySet<string> {
     const id = this.activePrismItemId;
@@ -2037,73 +2050,48 @@ export class AppViewState {
    * Also includes the currently focused plain tree Note (if active & unfrozen) as a temporary
    * 1.00 candidate so it can be nudged up/down and promoted to an Issue on first nudge.
    */
-  get priorityQueueZones(): PriorityQueueZones {
+  /**
+   * Build partitioned Priority Queue zones, optionally simulating an uncommitted local
+   * importance change on one node (shared by `priorityQueueZones` and `priorityInsertPreview`
+   * so eligibility, parent collapsing, and ranks stay 100% consistent).
+   */
+  private _buildPriorityQueueZones(importanceOverride?: {
+    itemId: string;
+    importance: number | null;
+  }): PriorityQueueZones {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
-    const prismMap = this.nodePrismById;
+    const prismMap = importanceOverride
+      ? computeTreePrismMap(byParent, [TREE_ROOT_ID, BUFFER_ROOT_ID], importanceOverride)
+      : this.nodePrismById;
     const dependants = this.dependantsById;
     const kanbanTaskIds = this.kanbanLinkedTaskIds;
     const today = todayIso();
     const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
     const focalId = this.focalItemId;
     const candidates: PriorityQueueEntry[] = [];
+    const entryById = new Map<string, PriorityQueueEntry>();
+    const pendingFolders = new Map<
+      string,
+      { entry: PriorityQueueEntry; hasActiveDescendantWork: boolean }
+    >();
     const visited = new Set<string>();
     let order = 0;
 
-    // Count unrated open non-kanban descendant issues collapsed under a rated parent,
-    // plus whether the parent owns any active non-periodic issue/rated-folder work at all.
-    const inspectCollapsedDescendants = (
-      rootId: string,
-      ancFrozen: boolean,
-      ancPrivate: boolean
-    ): { collapsedCount: number; hasActiveChildWork: boolean } => {
-      let collapsedCount = 0;
-      let hasActiveChildWork = false;
-      const seenSub = new Set<string>([rootId]);
-
-      const scan = (parentId: string, frozenAcc: boolean, privAcc: boolean) => {
-        for (const kid of byParent.get(parentId) || []) {
-          if (seenSub.has(kid.id)) continue;
-          seenSub.add(kid.id);
-          if (kid.isArchivedSelf || kid.isPeriodicSelf) continue;
-          const effPriv = privAcc || kid.isPrivateSelf;
-          if (this.hidePrivate && effPriv) continue;
-          const closed = kid.isDone || kid.isRejected;
-          if (closed) continue;
-          const kidDerived = derivedMap.get(kid.id);
-          const effFrz = frozenAcc || Boolean(kidDerived?.frozen ?? kid.isFrozenSelf);
-          if (effFrz) continue;
-
-          const kidPrism = prismMap.get(kid.id) ?? EMPTY_NODE_PRISM;
-          if (kid.nodeKind === "issue") {
-            hasActiveChildWork = true;
-            if (kidPrism.localImportance === null && !kanbanTaskIds.has(kid.id)) {
-              collapsedCount += 1;
-            }
-            // If kid itself is rated, its own unrated children belong to kid, not rootId
-            if (kidPrism.localImportance === null) {
-              scan(kid.id, effFrz, effPriv);
-            }
-          } else if (kid.nodeKind === "folder") {
-            if (kidPrism.localImportance !== null) {
-              if (!kidDerived?.settled) hasActiveChildWork = true;
-              // Rated subfolder owns its own subtree in the queue
-            } else {
-              scan(kid.id, effFrz, effPriv);
-            }
-          }
-        }
-      };
-
-      scan(rootId, ancFrozen, ancPrivate);
-      return { collapsedCount, hasActiveChildWork };
+    const markPendingFoldersActive = (folderIds: readonly string[]) => {
+      for (const fid of folderIds) {
+        const pending = pendingFolders.get(fid);
+        if (pending) pending.hasActiveDescendantWork = true;
+      }
     };
 
     const walk = (
       parentId: string,
       chain: string[],
       ancFrozen: boolean,
-      ancPrivate: boolean
+      ancPrivate: boolean,
+      repAncestorId: string | null,
+      enclosingPendingFolders: string[]
     ) => {
       const children = byParent.get(parentId) || [];
       for (const node of children) {
@@ -2119,28 +2107,31 @@ export class AppViewState {
         const prism = prismMap.get(node.id) ?? EMPTY_NODE_PRISM;
         const closed = node.isRejected || node.isDone;
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
-        const effSettled = !closed && !effFrozen && Boolean(derived?.settled);
+        // Only suppress a rated folder when ALL its children are actually closed (`done`/`rejected`),
+        // NOT when children are `ready`/`in-progress` (`derived.settled` is true for ready work!).
+        const allChildrenClosed = node.nodeKind === "folder" && Boolean(derived?.done);
 
-        if (node.nodeKind === "folder" && !closed && !effFrozen && !effSettled && prism.localImportance !== null) {
-          const openBlockers = node.dependsOnIds.filter((depId) => {
-            const dep = this.getDepNode(depId);
-            return Boolean(dep && !this.isEffectivelyDone(depId));
-          });
-          if (openBlockers.length === 0) {
-            const { collapsedCount, hasActiveChildWork } = inspectCollapsedDescendants(
-              node.id,
-              effFrozen,
-              effPrivate
-            );
-            // Show rated Folder when it represents collapsed unrated issues OR has no active child work yet
-            if (collapsedCount > 0 || !hasActiveChildWork) {
+        let nextRepId = repAncestorId;
+        let nextPendingFolders = enclosingPendingFolders;
+
+        if (node.nodeKind === "folder") {
+          if (!closed && !effFrozen && !allChildrenClosed && prism.localImportance !== null) {
+            const openBlockers = node.dependsOnIds.filter((depId) => {
+              const dep = this.getDepNode(depId);
+              return Boolean(dep && !this.isEffectivelyDone(depId));
+            });
+            if (openBlockers.length === 0) {
+              markPendingFoldersActive(enclosingPendingFolders);
               const startDateStr = prism.effectiveLeewayUntil;
               const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
               const dueNow = Boolean(startDateStr && startDateStr <= today);
               const dueUpcoming = Boolean(startDateStr && !dueNow);
               const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
-              const priority = this.computeNodePriority(node, today);
-              candidates.push({
+              const priority = this.computeNodePriority(node, today, {
+                importance: queueImportance,
+                startDate: startDateStr || null,
+              });
+              const folderEntry: PriorityQueueEntry = {
                 id: node.id,
                 item: node,
                 chain,
@@ -2159,7 +2150,7 @@ export class AppViewState {
                 leewayBucket: bucket,
                 isNoteCandidate: false,
                 isFolderEntry: true,
-                collapsedChildCount: collapsedCount,
+                collapsedChildCount: 0,
                 localImportance: prism.localImportance,
                 parentMultiplier: prism.parentMultiplier,
                 hasRatedAncestor: prism.hasRatedAncestor,
@@ -2168,72 +2159,92 @@ export class AppViewState {
                 zone: "actionable",
                 priority,
                 treeOrder: order++,
-              });
+              };
+              pendingFolders.set(node.id, { entry: folderEntry, hasActiveDescendantWork: false });
+              entryById.set(node.id, folderEntry);
+              nextRepId = node.id;
+              nextPendingFolders = [...enclosingPendingFolders, node.id];
             }
           }
-        } else if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
-          // Collapse unrated issues when an ancestor is already explicitly rated (parent represents them)
-          const collapsedByRatedParent = prism.localImportance === null && prism.hasRatedAncestor;
-          if (!collapsedByRatedParent) {
+        } else if (node.nodeKind === "issue") {
+          if (!closed && !effFrozen) {
+            markPendingFoldersActive(enclosingPendingFolders);
+            const onKanban = kanbanTaskIds.has(node.id);
             const openBlockers = node.dependsOnIds.filter((depId) => {
               const dep = this.getDepNode(depId);
               return Boolean(dep && !this.isEffectivelyDone(depId));
             });
-            if (openBlockers.length === 0) {
-              const startDateStr = prism.effectiveLeewayUntil;
-              const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
-              const dueNow = Boolean(startDateStr && startDateStr <= today);
-              const dueUpcoming = Boolean(startDateStr && !dueNow);
-              const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
-              const priority = this.computeNodePriority(node, today);
-              const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
-              const collapsedChildCount =
-                prism.localImportance !== null
-                  ? inspectCollapsedDescendants(node.id, effFrozen, effPrivate).collapsedCount
-                  : 0;
-              candidates.push({
-                id: node.id,
-                item: node,
-                chain,
-                fromPeriodicHost,
-                hot: node.isHotSelf,
-                reviewNeeded: node.isReviewNeeded,
-                qaNeeded: node.isQaNeeded,
-                inProgress: node.isInProgressExplicit,
-                ready: node.isReady,
-                dueNow,
-                dueUpcoming,
-                dependantCount: (dependants.get(node.id) || []).length,
-                agents: this.getAgentsForNode(node.id),
-                startDate: startDateStr,
-                queueImportance,
-                leewayBucket: bucket,
-                isNoteCandidate: false,
-                isFolderEntry: false,
-                collapsedChildCount,
-                localImportance: prism.localImportance,
-                parentMultiplier: prism.parentMultiplier,
-                hasRatedAncestor: prism.hasRatedAncestor,
-                inheritedLeeway: Boolean(prism.inheritedLeewayAncestorId),
-                isUnrated: prism.localImportance === null && !prism.hasRatedAncestor,
-                zone: "actionable",
-                priority,
-                treeOrder: order++,
-              });
+            if (!onKanban && openBlockers.length === 0) {
+              // Collapse unrated eligible issues ONLY when a rendering rated ancestor actually exists
+              if (prism.localImportance === null && repAncestorId !== null) {
+                const rep = entryById.get(repAncestorId);
+                if (rep) rep.collapsedChildCount += 1;
+              } else {
+                const startDateStr = prism.effectiveLeewayUntil;
+                const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
+                const dueNow = Boolean(startDateStr && startDateStr <= today);
+                const dueUpcoming = Boolean(startDateStr && !dueNow);
+                const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
+                const priority = this.computeNodePriority(node, today, {
+                  importance: queueImportance,
+                  startDate: startDateStr || null,
+                });
+                const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
+                const issueEntry: PriorityQueueEntry = {
+                  id: node.id,
+                  item: node,
+                  chain,
+                  fromPeriodicHost,
+                  hot: node.isHotSelf,
+                  reviewNeeded: node.isReviewNeeded,
+                  qaNeeded: node.isQaNeeded,
+                  inProgress: node.isInProgressExplicit,
+                  ready: node.isReady,
+                  dueNow,
+                  dueUpcoming,
+                  dependantCount: (dependants.get(node.id) || []).length,
+                  agents: this.getAgentsForNode(node.id),
+                  startDate: startDateStr,
+                  queueImportance,
+                  leewayBucket: bucket,
+                  isNoteCandidate: false,
+                  isFolderEntry: false,
+                  collapsedChildCount: 0,
+                  localImportance: prism.localImportance,
+                  parentMultiplier: prism.parentMultiplier,
+                  hasRatedAncestor: prism.hasRatedAncestor,
+                  inheritedLeeway: Boolean(prism.inheritedLeewayAncestorId),
+                  isUnrated: prism.localImportance === null && !prism.hasRatedAncestor,
+                  zone: "actionable",
+                  priority,
+                  treeOrder: order++,
+                };
+                candidates.push(issueEntry);
+                entryById.set(node.id, issueEntry);
+                if (prism.localImportance !== null) {
+                  nextRepId = node.id;
+                }
+              }
             }
           }
         } else if (
           node.nodeKind === "note" &&
-          node.id === focalId &&
           !effFrozen &&
-          !node.url
+          !node.url &&
+          (node.id === focalId ||
+            (importanceOverride?.itemId === node.id && prism.localImportance !== null))
         ) {
+          const promotedByOverride =
+            importanceOverride?.itemId === node.id && prism.localImportance !== null;
           const startDateStr = prism.effectiveLeewayUntil;
           const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
           const dueNow = Boolean(startDateStr && startDateStr <= today);
           const dueUpcoming = Boolean(startDateStr && !dueNow);
           const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
-          const priority = this.computeNodePriority(node, today, { importance: queueImportance });
+          const priority = this.computeNodePriority(node, today, {
+            importance: queueImportance,
+            startDate: startDateStr || null,
+          });
           candidates.push({
             id: node.id,
             item: node,
@@ -2251,14 +2262,14 @@ export class AppViewState {
             startDate: startDateStr,
             queueImportance,
             leewayBucket: bucket,
-            isNoteCandidate: true,
+            isNoteCandidate: !promotedByOverride,
             isFolderEntry: false,
             collapsedChildCount: 0,
-            localImportance: null,
+            localImportance: prism.localImportance,
             parentMultiplier: prism.parentMultiplier,
             hasRatedAncestor: prism.hasRatedAncestor,
             inheritedLeeway: Boolean(prism.inheritedLeewayAncestorId),
-            isUnrated: !prism.hasRatedAncestor,
+            isUnrated: prism.localImportance === null && !prism.hasRatedAncestor,
             zone: "actionable",
             priority,
             treeOrder: order++,
@@ -2267,11 +2278,19 @@ export class AppViewState {
 
         const nextChain = node.title ? [...chain, node.title] : chain;
         const nextAncFrozen = ancFrozen || node.isFrozenSelf;
-        walk(node.id, nextChain, nextAncFrozen, effPrivate);
+        walk(node.id, nextChain, nextAncFrozen, effPrivate, nextRepId, nextPendingFolders);
       }
     };
 
-    walk(TREE_ROOT_ID, [], false, false);
+    walk(TREE_ROOT_ID, [], false, false, null, []);
+
+    // Emit each rated Folder card only when it actually collapsed eligible unrated children
+    // OR has no active descendant work at all (empty rated folder/epic).
+    for (const { entry, hasActiveDescendantWork } of pendingFolders.values()) {
+      if (entry.collapsedChildCount > 0 || !hasActiveDescendantWork) {
+        candidates.push(entry);
+      }
+    }
 
     const partitioned = partitionPriorityQueue(candidates, this.priorityMinScore);
     const actionable = partitioned.actionable.map((e) => ({ ...e, zone: "actionable" as const }));
@@ -2294,6 +2313,10 @@ export class AppViewState {
     };
   }
 
+  get priorityQueueZones(): PriorityQueueZones {
+    return this._buildPriorityQueueZones();
+  }
+
   get priorityQueueAllItems(): PriorityQueueEntry[] {
     return this.priorityQueueZones.all;
   }
@@ -2308,139 +2331,83 @@ export class AppViewState {
     const node = this.getTreeNode(preview.itemId);
     if (!node) return null;
 
-    const prism = this.getNodePrism(node.id);
     const localPreview = normalizeImportance(preview.importance);
-    const effectivePreview = computeEffectiveImportance(
-      localPreview,
-      prism.parentMultiplier,
-      prism.hasRatedAncestor
-    );
-    const queueImportance = effectivePreview ?? UNRATED_QUEUE_IMPORTANCE;
-    const today = todayIso();
-    const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
-    const zones = this.priorityQueueZones;
-    const existingEntry = zones.all.find((e) => e.item.id === node.id) ?? null;
+    const curZones = this.priorityQueueZones;
+    const hypZones = this._buildPriorityQueueZones({
+      itemId: node.id,
+      importance: localPreview,
+    });
+    const hypEntry = hypZones.all.find((e) => e.id === node.id) ?? null;
 
-    let hypothetical: PriorityQueueSortable;
-    let eligibleForQueue = false;
-    let leewayBucket: "actionable" | "upcoming" = "actionable";
-
-    if (existingEntry) {
-      leewayBucket = existingEntry.leewayBucket;
-      hypothetical = {
-        ...existingEntry,
+    if (!hypEntry) {
+      // Card would not appear in the Priority Queue after this edit (e.g. collapsed into rated parent,
+      // blocked, frozen, Kanban, or rated folder whose open children are all explicitly rated).
+      const prism = this.getNodePrism(node.id);
+      const eff = computeEffectiveImportance(
+        localPreview,
+        prism.parentMultiplier,
+        prism.hasRatedAncestor
+      );
+      const queueImportance = eff ?? UNRATED_QUEUE_IMPORTANCE;
+      const belowThreshold = this.priorityMinScore > 0 && queueImportance < this.priorityMinScore;
+      return {
+        itemId: node.id,
+        itemTitle: node.title || "Untitled",
+        importance: localPreview,
         queueImportance,
-      };
-      eligibleForQueue = true;
-    } else {
-      // Check if rating this node makes it eligible (plain Note, collapsed unrated Issue, or unrated Folder).
-      let inActiveUnfrozenTree = false;
-      const closed = node.isDone || node.isRejected;
-      const onKanban = node.nodeKind === "issue" && this.kanbanLinkedTaskIds.has(node.id);
-      const isSettledFolder = node.nodeKind === "folder" && Boolean(this.derivedNodeStates.get(node.id)?.settled);
-      const openBlockers = node.dependsOnIds.filter((depId) => {
-        const dep = this.getDepNode(depId);
-        return Boolean(dep && !this.isEffectivelyDone(depId));
-      });
-      if (
-        !closed &&
-        !node.isArchivedSelf &&
-        !node.isFrozenSelf &&
-        !node.isPeriodicSelf &&
-        !onKanban &&
-        !isSettledFolder &&
-        openBlockers.length === 0 &&
-        !(this.hidePrivate && this.isEffectivelyPrivate(node.id)) &&
-        (localPreview !== null || node.nodeKind === "note")
-      ) {
-        let curId = node.parentId;
-        const seen = new Set<string>();
-        let blockedAnc = false;
-        while (curId && curId !== TREE_ROOT_ID && curId !== BUFFER_ROOT_ID && !seen.has(curId)) {
-          seen.add(curId);
-          const anc = this.getTreeNode(curId);
-          if (!anc) break;
-          if (anc.isArchivedSelf || anc.isFrozenSelf || anc.isPeriodicSelf) {
-            blockedAnc = true;
-            break;
-          }
-          curId = anc.parentId;
-        }
-        inActiveUnfrozenTree = curId === TREE_ROOT_ID && !blockedAnc;
-      }
-      eligibleForQueue = inActiveUnfrozenTree;
-
-      const startDateStr = node.isPeriodicSelf ? node.nextDue : prism.effectiveLeewayUntil;
-      const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
-      leewayBucket = bucket;
-      const dueNow = Boolean(startDateStr && startDateStr <= today);
-      const dueUpcoming = Boolean(startDateStr && !dueNow);
-
-      hypothetical = {
-        id: node.id,
-        queueImportance,
-        leewayBucket,
-        reviewNeeded: node.isReviewNeeded,
-        qaNeeded: node.isQaNeeded,
-        inProgress: node.isInProgressExplicit,
-        ready: node.isReady,
-        dueNow,
-        dueUpcoming,
-        dependantCount: (this.dependantsById.get(node.id) || []).length,
-        startDate: startDateStr || "",
-        treeOrder: Number.MAX_SAFE_INTEGER,
+        zone: belowThreshold ? "belowThreshold" : "actionable",
+        insertSlot: 0,
+        predictedRank: 1,
+        currentIndex: -1,
+        eligibleForQueue: false,
+        belowThreshold,
       };
     }
 
-    const belowThreshold = this.priorityMinScore > 0 && queueImportance < this.priorityMinScore;
-    const targetZone: PriorityQueueZone = belowThreshold
-      ? "belowThreshold"
-      : leewayBucket === "upcoming"
-        ? "upcoming"
-        : "actionable";
-    const zoneList =
+    const targetZone = hypEntry.zone;
+    const hypZoneList =
       targetZone === "actionable"
-        ? zones.actionable
+        ? hypZones.actionable
         : targetZone === "upcoming"
-          ? zones.upcoming
-          : zones.belowThreshold;
-    const comparator =
-      targetZone === "upcoming" ? compareUpcomingEntries : compareImportanceEntries;
+          ? hypZones.upcoming
+          : hypZones.belowThreshold;
+    const curZoneList =
+      targetZone === "actionable"
+        ? curZones.actionable
+        : targetZone === "upcoming"
+          ? curZones.upcoming
+          : curZones.belowThreshold;
 
-    const currentIndex = zoneList.findIndex((e) => e.item.id === node.id);
-    let newRank = 0;
-    for (const other of zoneList) {
-      if (other.item.id === node.id) continue;
-      if (comparator(other, hypothetical) < 0) {
-        newRank += 1;
-      } else {
+    const hypIndex = hypZoneList.findIndex((e) => e.id === node.id);
+    const currentIndex = curZoneList.findIndex((e) => e.id === node.id);
+
+    // Map hypothetical post-edit rank back onto a slot index in the currently rendered zone list
+    let insertSlot = curZoneList.length;
+    for (let i = hypIndex + 1; i < hypZoneList.length; i++) {
+      const nextSurvivingIdx = curZoneList.findIndex((e) => e.id === hypZoneList[i].id);
+      if (nextSurvivingIdx !== -1) {
+        insertSlot = nextSurvivingIdx;
         break;
       }
     }
-
-    let insertSlot: number;
-    if (currentIndex === -1) {
-      insertSlot = newRank;
-    } else if (newRank < currentIndex) {
-      insertSlot = newRank;
-    } else if (newRank > currentIndex) {
-      insertSlot = newRank + 1;
-    } else {
-      const origScore = existingEntry ? existingEntry.queueImportance : queueImportance;
-      insertSlot = queueImportance < origScore ? currentIndex + 1 : currentIndex;
+    if (currentIndex !== -1 && insertSlot === currentIndex + 1) {
+      const origScore = curZoneList[currentIndex].queueImportance;
+      if (hypEntry.queueImportance >= origScore) {
+        insertSlot = currentIndex;
+      }
     }
 
     return {
       itemId: node.id,
       itemTitle: node.title || "Untitled",
       importance: localPreview,
-      queueImportance,
+      queueImportance: hypEntry.queueImportance,
       zone: targetZone,
       insertSlot,
-      predictedRank: newRank + 1,
+      predictedRank: hypIndex + 1,
       currentIndex,
-      eligibleForQueue,
-      belowThreshold,
+      eligibleForQueue: true,
+      belowThreshold: targetZone === "belowThreshold",
     };
   }
 

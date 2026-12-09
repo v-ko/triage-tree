@@ -782,6 +782,31 @@ export function logSliderPosToImportance(
   return Math.min(LOG_SLIDER_MAX, Math.round(raw * 10) / 10);
 }
 
+/** Discrete log-spaced stops for keyboard arrow stepping (never trapped by snap or rounding). */
+export const IMPORTANCE_KEYBOARD_STEPS: readonly number[] = [
+  0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0,
+  5.0, 6.0, 7.5, 9.0, 10.0,
+];
+
+export function stepImportanceKeyboard(
+  current: number | null,
+  direction: 1 | -1
+): number | null {
+  const cur = normalizeImportance(current);
+  if (direction > 0) {
+    if (cur === null) return IMPORTANCE_KEYBOARD_STEPS[0];
+    for (const stop of IMPORTANCE_KEYBOARD_STEPS) {
+      if (stop > cur + 1e-6) return stop;
+    }
+    return IMPORTANCE_KEYBOARD_STEPS[IMPORTANCE_KEYBOARD_STEPS.length - 1];
+  }
+  if (cur === null) return null;
+  for (let i = IMPORTANCE_KEYBOARD_STEPS.length - 1; i >= 0; i--) {
+    if (IMPORTANCE_KEYBOARD_STEPS[i] < cur - 1e-6) return IMPORTANCE_KEYBOARD_STEPS[i];
+  }
+  return null;
+}
+
 export interface NodePrismInput {
   id: string;
   importance: number | null;
@@ -789,14 +814,15 @@ export interface NodePrismInput {
   leewaySince: string | null;
   isPeriodicSelf?: boolean;
   isArchivedSelf?: boolean;
+  metadata?: Record<string, unknown>;
 }
 
 export interface NodePrismState {
   /** Stored local importance multiplier on the node itself (`null` if unset). */
   localImportance: number | null;
-  /** Product of explicit importance values on all ancestors (`1.0` when no ancestor is rated). */
+  /** Unclamped product of explicit importance values on all ancestors (`1.0` when no ancestor is rated). */
   parentMultiplier: number;
-  /** Effective multiplied importance: `null` if neither self nor any ancestor is rated; else `(local ?? 1) × parentMultiplier`. */
+  /** Effective multiplied importance: `null` if neither self nor any ancestor is rated; else clamped `(local ?? 1) × parentMultiplier`. */
   effectiveImportance: number | null;
   /** True iff at least one ancestor has explicit `importance !== null`. */
   hasRatedAncestor: boolean;
@@ -804,11 +830,11 @@ export interface NodePrismState {
   ratedAncestorIds: string[];
   /** True iff `localImportance === null` and `hasRatedAncestor` (inherits from parent prism). */
   isInheritedImportance: boolean;
-  /** Own `leewayUntil` if set, otherwise nearest ancestor's `leewayUntil` (or `""`). */
+  /** Own `leewayUntil` if set, otherwise nearest ancestor's `leewayUntil` (or `""` if none / `"leeway-override": "none"`). */
   effectiveLeewayUntil: string;
   /** Paired `leewaySince` matching `effectiveLeewayUntil`. */
   effectiveLeewaySince: string;
-  /** Nearest ancestor ID providing inherited leeway, or `null` if own/none. */
+  /** Nearest ancestor ID providing inherited leeway, or `null` if own/none/overridden. */
   inheritedLeewayAncestorId: string | null;
 }
 
@@ -847,18 +873,20 @@ export function solveLocalImportance(
 
 /**
  * Walk a tree from `rootIds` (e.g. `[TREE_ROOT_ID]`) and compute multiplicative prism
- * importance and inherited leeway for every reachable node.
+ * importance (carrying unclamped log10 products across levels and clamping only at output)
+ * and inherited leeway (respecting explicit `"leeway-override": "none"`) for every reachable node.
  */
 export function computeTreePrismMap<T extends NodePrismInput>(
   childrenByParent: ReadonlyMap<string, readonly T[]>,
-  rootIds: readonly string[]
+  rootIds: readonly string[],
+  importanceOverride?: { itemId: string; importance: number | null }
 ): Map<string, NodePrismState> {
   const result = new Map<string, NodePrismState>();
   const visited = new Set<string>();
 
   const walk = (
     parentId: string,
-    parentMultiplier: number,
+    ancLog10Sum: number,
     hasRatedAncestor: boolean,
     ratedAncestorIds: string[],
     ancLeewayUntil: string,
@@ -871,19 +899,31 @@ export function computeTreePrismMap<T extends NodePrismInput>(
       visited.add(node.id);
       if (node.isArchivedSelf) continue;
 
-      const localImp = normalizeImportance(node.importance);
-      const effectiveImportance = computeEffectiveImportance(
-        localImp,
-        parentMultiplier,
-        hasRatedAncestor
-      );
+      const rawImp =
+        importanceOverride && node.id === importanceOverride.itemId
+          ? importanceOverride.importance
+          : node.importance;
+      const localImp = normalizeImportance(rawImp);
+      const parentMultiplier = ancLog10Sum === 0 ? DEFAULT_IMPORTANCE : Math.pow(10, ancLog10Sum);
+      const effectiveImportance =
+        localImp === null && !hasRatedAncestor
+          ? null
+          : normalizeImportance(
+              Math.pow(10, ancLog10Sum + (localImp !== null ? Math.log10(localImp) : 0))
+            );
 
       const ownLeewayUntil = node.isPeriodicSelf ? "" : (node.leewayUntil || "").trim();
       const ownLeewaySince = node.isPeriodicSelf ? "" : (node.leewaySince || "").trim();
-      const effectiveLeewayUntil = ownLeewayUntil || ancLeewayUntil;
-      const effectiveLeewaySince = ownLeewayUntil ? ownLeewaySince : ancLeewaySince;
+      const blocksLeewayInheritance =
+        !ownLeewayUntil && String(node.metadata?.["leeway-override"] ?? "").trim() === "none";
+      const effectiveLeewayUntil = ownLeewayUntil || (blocksLeewayInheritance ? "" : ancLeewayUntil);
+      const effectiveLeewaySince = ownLeewayUntil
+        ? ownLeewaySince
+        : blocksLeewayInheritance
+          ? ""
+          : ancLeewaySince;
       const inheritedLeewayAncestorId =
-        !ownLeewayUntil && ancLeewayUntil ? ancLeewayId : null;
+        !ownLeewayUntil && !blocksLeewayInheritance && ancLeewayUntil ? ancLeewayId : null;
 
       result.set(node.id, {
         localImportance: localImp,
@@ -897,20 +937,21 @@ export function computeTreePrismMap<T extends NodePrismInput>(
         inheritedLeewayAncestorId,
       });
 
-      const nextMultiplier =
-        localImp !== null
-          ? Math.min(MAX_IMPORTANCE, Math.max(MIN_IMPORTANCE, parentMultiplier * localImp))
-          : parentMultiplier;
+      const nextLog10Sum = localImp !== null ? ancLog10Sum + Math.log10(localImp) : ancLog10Sum;
       const nextHasRated = hasRatedAncestor || localImp !== null;
       const nextRatedIds =
         localImp !== null ? [...ratedAncestorIds, node.id] : ratedAncestorIds;
-      const nextLeewayUntil = ownLeewayUntil || ancLeewayUntil;
-      const nextLeewaySince = ownLeewayUntil ? ownLeewaySince : ancLeewaySince;
-      const nextLeewayId = ownLeewayUntil ? node.id : ancLeewayId;
+      const nextLeewayUntil = effectiveLeewayUntil;
+      const nextLeewaySince = effectiveLeewaySince;
+      const nextLeewayId = ownLeewayUntil
+        ? node.id
+        : blocksLeewayInheritance
+          ? null
+          : ancLeewayId;
 
       walk(
         node.id,
-        nextMultiplier,
+        nextLog10Sum,
         nextHasRated,
         nextRatedIds,
         nextLeewayUntil,
@@ -921,7 +962,7 @@ export function computeTreePrismMap<T extends NodePrismInput>(
   };
 
   for (const rootId of rootIds) {
-    walk(rootId, DEFAULT_IMPORTANCE, false, [], "", "", null);
+    walk(rootId, 0, false, [], "", "", null);
   }
   return result;
 }

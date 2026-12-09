@@ -15,7 +15,7 @@ import {
   splitNoteTitleAndBody,
 } from "../model/Note";
 import type { PriorityFormulaId } from "../model/priorityScore";
-import { computeNudgeBounds, computeNudgedImportance } from "../model/priorityQueue";
+import { computeValidNudgedLocal } from "../model/priorityQueue";
 import {
   clearSelectionState,
   pruneSelection,
@@ -121,7 +121,19 @@ function getRootMostIds(state: AppViewState, ids: Set<string>): string[] {
 }
 
 function getTargetIdsForBulkAction(state: AppViewState, rootMostOnly: boolean): string[] {
-  if (state.reviewMode && state.reviewId) return [state.reviewId];
+  if (state.reviewMode && state.reviewId) {
+    // If the user deliberately clicked another row (e.g. a Folder) during Review, target that row
+    if (
+      state.selectedId &&
+      state.selectedId !== state.reviewId &&
+      state.selectedIds.has(state.selectedId)
+    ) {
+      return rootMostOnly
+        ? getRootMostIds(state, state.selectedIds)
+        : Array.from(state.selectedIds);
+    }
+    return [state.reviewId];
+  }
   if (state.selectedIds.size) {
     return rootMostOnly
       ? getRootMostIds(state, state.selectedIds)
@@ -288,6 +300,15 @@ function advanceReviewAfterMutation(state: AppViewState, prevRowIdx: number | nu
   const next = rows.slice(start).find((r) => r.reviewable) || reviewable[reviewable.length - 1];
   state.reviewId = next.id;
   setSingleSelection(state, next.id);
+}
+
+/** Reconcile Review Mode cursor against the live store after external/bulk writes (suggestions, undo/redo). */
+export function reconcileReviewSelection(state: AppViewState): void {
+  if (!state.reviewMode) return;
+  const prevIdx = state.reviewId
+    ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
+    : 0;
+  advanceReviewAfterMutation(state, prevIdx >= 0 ? prevIdx : 0);
 }
 
 function selectAfterDelete(
@@ -676,17 +697,27 @@ class TreeActions {
         : null;
 
     const cleanUntil = until.trim();
+    const nextMeta =
+      "leeway-override" in target.metadata
+        ? (() => {
+            const copy = { ...target.metadata };
+            delete copy["leeway-override"];
+            return copy;
+          })()
+        : null;
     if (cleanUntil) {
       const nextSince =
         target.leewayUntil === cleanUntil && target.leewaySince ? target.leewaySince : todayIso();
       target.replace({
         leeway_until: cleanUntil,
         leeway_since: nextSince,
+        ...(nextMeta ? { metadata: nextMeta } : {}),
       });
     } else {
       target.replace({
         leeway_until: null,
         leeway_since: null,
+        ...(nextMeta ? { metadata: nextMeta } : {}),
       });
     }
     store.updateOne(target);
@@ -914,6 +945,13 @@ class TreeActions {
 
     if (templateRoots.length === 0) {
       const baseTitle = host.title.trim() || "Untitled";
+      const bareMeta: Record<string, string> = {
+        "periodic-host": host.id,
+        "periodic-occ": occIso,
+      };
+      if (normalizeLeewaySpec(host.periodLeeway, false) === "none") {
+        bareMeta["leeway-override"] = "none";
+      }
       const spawned = TaskItem.create(host.parentId, `${baseTitle} (${occIso})`, topRanks[0], {
         description: host.description,
         status: "ready",
@@ -923,7 +961,7 @@ class TreeActions {
         leeway_since: hostLeeway.leewaySince,
         private: host.isPrivate,
         created_at: nowIso,
-        metadata: { "periodic-host": host.id, "periodic-occ": occIso },
+        metadata: bareMeta,
       });
       changes.push(Change.create(spawned));
       for (const att of hostAttachments) {
@@ -963,6 +1001,10 @@ class TreeActions {
 
         if (tpl instanceof Folder) {
           const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
+          const folderImp =
+            isRoot && host.importance !== null
+              ? normalizeImportance((tpl.importance ?? 1) * host.importance)
+              : tpl.importance;
           const cloned = Folder.create({
             id: newId,
             parentId: newParent,
@@ -973,7 +1015,7 @@ class TreeActions {
             isProject: tpl.isProject,
             isPeriodic: false,
             done: false,
-            importance: tpl.importance,
+            importance: folderImp,
             frozen: false,
             leewayUntil: null,
             leewaySince: null,
@@ -990,19 +1032,24 @@ class TreeActions {
             tpl.status && tpl.status !== "done" && tpl.status !== "rejected"
               ? tpl.status
               : "ready";
+          // Fold host's prism multiplier onto direct spawned roots; nested descendants keep local multiplier
           const imp =
-            tpl.importance !== null && tpl.importance > 0 ? tpl.importance : host.importance;
+            isRoot && host.importance !== null
+              ? normalizeImportance((tpl.importance ?? 1) * host.importance)
+              : tpl.importance;
           const nextMeta = { ...tpl.metadata };
           const rawChildLeeway = (nextMeta["periodic-leeway"] || "").trim();
           const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
           delete nextMeta["periodic-leeway"];
           nextMeta["periodic-host"] = host.id;
           nextMeta["periodic-occ"] = occIso;
-          const itemLeeway = resolvePeriodicLeeway(
-            occIso,
-            nextOccIso,
-            normChildLeeway || host.periodLeeway
-          );
+          const effLeewaySpec = normChildLeeway || host.periodLeeway;
+          const itemLeeway = resolvePeriodicLeeway(occIso, nextOccIso, effLeewaySpec);
+          if (effLeewaySpec === "none") {
+            nextMeta["leeway-override"] = "none";
+          } else {
+            delete nextMeta["leeway-override"];
+          }
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
@@ -1033,17 +1080,19 @@ class TreeActions {
           delete strMeta["periodic-leeway"];
           strMeta["periodic-host"] = host.id;
           strMeta["periodic-occ"] = occIso;
-          const noteLeeway = resolvePeriodicLeeway(
-            occIso,
-            nextOccIso,
-            normChildLeeway || host.periodLeeway
-          );
+          const effLeewaySpec = normChildLeeway || host.periodLeeway;
+          const noteLeeway = resolvePeriodicLeeway(occIso, nextOccIso, effLeewaySpec);
+          if (effLeewaySpec === "none") {
+            strMeta["leeway-override"] = "none";
+          } else {
+            delete strMeta["leeway-override"];
+          }
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
             description: body,
             status: "ready",
-            importance: host.importance,
+            importance: isRoot ? host.importance : null,
             tomatoes: 0,
             frozen: false,
             leeway_until: noteLeeway.leewayUntil,
@@ -1111,14 +1160,9 @@ class TreeActions {
       : null;
     target.replace({ importance: clamped });
     store.updateOne(target);
-    // If rating an ancestor (e.g. a Folder) excluded the currently reviewed unrated child, advance smoothly
-    if (
-      state.reviewMode &&
-      clamped !== null &&
-      state.reviewId &&
-      state.reviewId !== id &&
-      !state.reviewSessionItemIds.has(state.reviewId)
-    ) {
+    // Reconcile against live store directly (not stale MobX projection) in case rating an ancestor
+    // excluded the currently reviewed unrated child from the Review session.
+    if (state.reviewMode && clamped !== null && state.reviewId && state.reviewId !== id) {
       advanceReviewAfterMutation(state, prevIdx);
     }
   }
@@ -1182,14 +1226,46 @@ class TreeActions {
           );
     if (pool.length < 2) return;
 
+    // Spread on effective (prism-multiplied) importance so queue order is always preserved,
+    // then solve local values top-down against updated ancestor multipliers to avoid compounding.
     const spread = spreadImportancesIncremental(
-      pool.map((r) => ({ id: r.item.id, value: r.item.importance! })),
+      pool.map((r) => ({
+        id: r.item.id,
+        value: r.prism.effectiveImportance ?? r.item.importance!,
+      })),
       { step }
     );
-    for (const [id, nextVal] of spread.entries()) {
-      const target = store.getItem(id) ?? store.getFolder(id);
+    const updatedLocalById = new Map<string, number>();
+    const computeUpdatedParentMult = (nodeId: string): number => {
+      let logSum = 0;
+      const seen = new Set<string>([nodeId]);
+      let cur = store.getNode(nodeId);
+      let pid = cur?.parentId;
+      while (pid && pid !== TREE_ROOT_ID && pid !== BUFFER_ROOT_ID && !seen.has(pid)) {
+        seen.add(pid);
+        const anc = store.getNode(pid);
+        if (!anc) break;
+        const ancLocal = updatedLocalById.has(anc.id)
+          ? updatedLocalById.get(anc.id)!
+          : anc instanceof Folder || anc instanceof TaskItem
+            ? normalizeImportance(anc.importance)
+            : null;
+        if (ancLocal !== null) logSum += Math.log10(ancLocal);
+        pid = anc.parentId;
+      }
+      return logSum === 0 ? 1 : Math.pow(10, logSum);
+    };
+
+    for (const r of pool) {
+      const targetEff = spread.get(r.item.id);
+      if (targetEff === undefined) continue;
+      const target = store.getItem(r.item.id) ?? store.getFolder(r.item.id);
       if (!target) continue;
-      target.replace({ importance: nextVal });
+      const parentMult = computeUpdatedParentMult(r.item.id);
+      const nextLocal = solveLocalImportance(targetEff, parentMult);
+      if (nextLocal === null) continue;
+      updatedLocalById.set(r.item.id, nextLocal);
+      target.replace({ importance: nextLocal });
       store.updateOne(target);
     }
   }
@@ -2401,16 +2477,17 @@ class TreeActions {
       belowThreshold: e.zone === "belowThreshold",
     }));
     const prism = state.getNodePrism(id);
-    const bounds = computeNudgeBounds(prism.parentMultiplier);
-    const targetEffective = computeNudgedImportance(
+    const localImportance = computeValidNudgedLocal(
       ladder,
       id,
       direction,
       state.priorityMinScore,
-      bounds
+      {
+        parentMultiplier: prism.parentMultiplier,
+        hasRatedAncestor: prism.hasRatedAncestor,
+        descendantIds: state.getDescendantIds(id),
+      }
     );
-    if (targetEffective === null) return false;
-    const localImportance = solveLocalImportance(targetEffective, prism.parentMultiplier);
     if (localImportance === null) return false;
     this.setImportance(state, id, localImportance);
     return true;

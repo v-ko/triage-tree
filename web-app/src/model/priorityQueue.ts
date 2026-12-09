@@ -12,9 +12,11 @@
 
 import {
   clampImportance,
+  computeEffectiveImportance,
   MAX_IMPORTANCE,
   MIN_IMPORTANCE,
   normalizeImportance,
+  solveLocalImportance,
   UNRATED_QUEUE_IMPORTANCE,
 } from "./taskLogic.ts";
 
@@ -141,23 +143,30 @@ export interface NudgeBounds {
 }
 
 /**
- * Effective importance bounds for nudging a node whose ancestors contribute `parentMultiplier`.
- * Keeps standard `[0.01, 10]` bounds when `parentMultiplier === 1`, while scaling cleanly
- * for prism-multiplied effective scores without artificially clamping below `10`.
+ * Reachable effective importance bounds for nudging a node whose ancestors contribute
+ * `parentMultiplier`. Ensures every score in `[minScore, maxScore]` is actually achievable
+ * via a stored local multiplier in `[MIN_IMPORTANCE, MAX_IMPORTANCE]`.
  */
 export function computeNudgeBounds(parentMultiplier: number = 1): {
   minScore: number;
   maxScore: number;
 } {
   const mult = Number.isFinite(parentMultiplier) && parentMultiplier > 0 ? parentMultiplier : 1;
-  const minScore = Math.min(
+  const reachableMin = Math.min(
+    MAX_IMPORTANCE,
+    Math.max(MIN_IMPORTANCE, Math.round(MIN_IMPORTANCE * mult * 10_000) / 10_000)
+  );
+  const preferredMin = Math.min(
     MIN_RATED_IMPORTANCE,
     Math.max(MIN_IMPORTANCE, Math.round(MIN_RATED_IMPORTANCE * mult * 10_000) / 10_000)
   );
-  const maxScore = Math.max(
-    10,
-    Math.min(MAX_IMPORTANCE, Math.round(10 * mult * 10_000) / 10_000)
+  const minScore = Math.max(reachableMin, preferredMin);
+  const reachableMax = Math.min(MAX_IMPORTANCE, Math.max(MIN_IMPORTANCE, MAX_IMPORTANCE * mult));
+  const preferredMax = Math.min(
+    MAX_IMPORTANCE,
+    Math.max(10, Math.round(10 * mult * 10_000) / 10_000)
   );
+  const maxScore = Math.max(minScore, Math.min(reachableMax, preferredMax));
   return { minScore, maxScore };
 }
 
@@ -328,4 +337,68 @@ export function computeNudgedImportance(
     return cur.score <= minScore ? null : minScore;
   }
   return stepDownFrom(hi, minScore);
+}
+
+/**
+ * Compute and validate the stored **local** importance multiplier for nudging `itemId`
+ * `"up"` or `"down"`, accounting for:
+ * - Co-moving descendants (`descendantIds`) that scale proportionally with `itemId` and
+ *   therefore cannot be overtaken by changing `itemId`'s importance alone.
+ * - Reachable effective bounds & 4-decimal local quantization (rejecting no-op nudges or
+ *   quantization-defeated threshold crossings).
+ *
+ * Shared by both UI button enablement (`PriorityPane`) and mutation (`treeActions.nudgePriorityItem`).
+ */
+export function computeValidNudgedLocal(
+  ladder: readonly ImportanceLadderItem[],
+  itemId: string,
+  direction: "up" | "down",
+  threshold: number,
+  opts: {
+    parentMultiplier: number;
+    hasRatedAncestor: boolean;
+    descendantIds?: ReadonlySet<string>;
+  }
+): number | null {
+  const filteredLadder =
+    opts.descendantIds && opts.descendantIds.size > 0
+      ? ladder.filter((e) => e.id === itemId || !opts.descendantIds!.has(e.id))
+      : ladder;
+  const idx = filteredLadder.findIndex((e) => e.id === itemId);
+  if (idx < 0) return null;
+
+  const cur = filteredLadder[idx];
+  const bounds = computeNudgeBounds(opts.parentMultiplier);
+  const targetEffective = computeNudgedImportance(
+    filteredLadder,
+    itemId,
+    direction,
+    threshold,
+    bounds
+  );
+  if (targetEffective === null) return null;
+
+  const local = solveLocalImportance(targetEffective, opts.parentMultiplier);
+  if (local === null) return null;
+
+  const actualEffective = computeEffectiveImportance(
+    local,
+    opts.parentMultiplier,
+    opts.hasRatedAncestor
+  );
+  if (actualEffective === null) return null;
+
+  if (direction === "up") {
+    if (actualEffective <= cur.score) return null;
+    // Verify threshold crossing succeeded after quantization when crossing from below to above
+    if (threshold > 0 && cur.belowThreshold && targetEffective >= threshold && actualEffective < threshold) {
+      return null;
+    }
+  } else {
+    if (actualEffective >= cur.score) return null;
+    if (threshold > 0 && !cur.belowThreshold && targetEffective < threshold && actualEffective >= threshold) {
+      return null;
+    }
+  }
+  return local;
 }

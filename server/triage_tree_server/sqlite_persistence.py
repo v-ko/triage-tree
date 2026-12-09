@@ -875,6 +875,45 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
+    # 10b. Rewrite pending Suggestion deltas carrying legacy numeric importance <= 0 -> None
+    migrated_sugg_imp = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Suggestion'"
+    ).fetchall():
+        try:
+            sugg = json.loads(raw_json)
+            delta_raw = sugg.get("delta_json")
+            delta = json.loads(delta_raw) if isinstance(delta_raw, str) else None
+        except Exception:
+            continue
+        if not isinstance(delta, dict):
+            continue
+        sugg_changed = False
+        for change_val in delta.values():
+            if not (isinstance(change_val, list) and len(change_val) == 3):
+                continue
+            for side in (change_val[1], change_val[2]):
+                if not isinstance(side, dict):
+                    continue
+                if "importance" in side:
+                    imp_val = side["importance"]
+                    if isinstance(imp_val, (int, float)) and not isinstance(imp_val, bool) and imp_val <= 0:
+                        side["importance"] = None
+                        sugg_changed = True
+        if sugg_changed:
+            sugg["delta_json"] = json.dumps(delta, ensure_ascii=False)
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(sugg, ensure_ascii=False), ent_id),
+            )
+            migrated_sugg_imp += 1
+    if migrated_sugg_imp:
+        log.info(
+            "Migrated %d pending Suggestion deltas (importance 0 -> null) in %s",
+            migrated_sugg_imp,
+            db_path,
+        )
+
     _backfill_missing_default_fields(conn, db_path)
 
 

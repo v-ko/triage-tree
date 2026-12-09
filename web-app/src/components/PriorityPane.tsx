@@ -6,7 +6,7 @@ import { kanbanActions } from "../actions/kanban";
 import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { treeActions } from "../actions/tree";
 import { findSelectedKanbanColumn } from "../model/Kanban";
-import { computeNudgeBounds, computeNudgedImportance } from "../model/priorityQueue";
+import { computeValidNudgedLocal } from "../model/priorityQueue";
 import { formatImportance, formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
 import { CopyIcon, KanbanAddIcon, SunIcon } from "./Icons";
 import { StatusMenuButton } from "./StatusMenuButton";
@@ -392,13 +392,21 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         ? `Effective ${impLabel} (local ×${formatImportance(localImportance)} × parent ${formatImportance(parentMultiplier)})`
         : `Importance ${impLabel}`;
     const showNudgeControls = isSelected && zone !== "upcoming";
-    const nudgeBounds = computeNudgeBounds(parentMultiplier);
+    const nudgeOpts = showNudgeControls
+      ? {
+          parentMultiplier,
+          hasRatedAncestor: entry.hasRatedAncestor,
+          descendantIds: state.getDescendantIds(item.id),
+        }
+      : null;
     const canNudgeUp =
       showNudgeControls &&
-      computeNudgedImportance(ladderItems, item.id, "up", state.priorityMinScore, nudgeBounds) !== null;
+      nudgeOpts !== null &&
+      computeValidNudgedLocal(ladderItems, item.id, "up", state.priorityMinScore, nudgeOpts) !== null;
     const canNudgeDown =
       showNudgeControls &&
-      computeNudgedImportance(ladderItems, item.id, "down", state.priorityMinScore, nudgeBounds) !== null;
+      nudgeOpts !== null &&
+      computeValidNudgedLocal(ladderItems, item.id, "down", state.priorityMinScore, nudgeOpts) !== null;
     const canSendToKanban = !isNoteCandidate && !isFolderEntry;
 
     return (
@@ -650,8 +658,12 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                   }}
                 >
                   <span className="priority-ctx-icon">⏭</span>
-                  <span className="status-menu-label">Skip for today</span>
-                  <span className="priority-ctx-hint">Tomorrow</span>
+                  <span className="status-menu-label">
+                    {ctxMenu.entry.isFolderEntry ? "Skip folder for today" : "Skip for today"}
+                  </span>
+                  <span className="priority-ctx-hint">
+                    {ctxMenu.entry.isFolderEntry ? "Branch → Tomorrow" : "Tomorrow"}
+                  </span>
                 </button>
                 <div className="status-menu-sep" />
               </>

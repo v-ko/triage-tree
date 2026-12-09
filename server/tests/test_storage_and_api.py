@@ -918,7 +918,8 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             "Optional cleanup",
         ]
         assert spawned_kids[0].importance == 8.0
-        assert spawned_kids[1].importance == 7.0  # inherited from host
+        assert spawned_kids[1].importance is None  # inherits host multiplier folded onto spawned folder sf
+        assert sf.importance == 7.0
         # tpl_a inherits host period_leeway="3d"; tpl_b overrides to "1w"; tpl_c overrides to "none"
         assert spawned_kids[0].leeway_since == "2026-04-01"
         assert spawned_kids[0].leeway_until == "2026-04-04"
@@ -927,6 +928,7 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert "periodic-leeway" not in spawned_kids[1].metadata
         assert spawned_kids[2].leeway_since is None
         assert spawned_kids[2].leeway_until is None
+        assert spawned_kids[2].metadata.get("leeway-override") == "none"
         assert spawned_kids[1].depends_on == [spawned_kids[0].id]  # internal dep remapped!
         assert spawned_kids[0].id != tpl_a.id and spawned_kids[1].id != tpl_b.id
 

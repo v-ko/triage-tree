@@ -417,6 +417,19 @@ export const ImportanceCell: React.FC<{
           }
         }
       }}
+      onLostPointerCapture={() => {
+        if (isDragging) {
+          ownsPreviewRef.current = false;
+          setDragState(null);
+          treeActions.setImportancePreview(state, null);
+          if (ownsPrismHighlightRef.current) {
+            ownsPrismHighlightRef.current = false;
+            if (state.activePrismItemId === itemId) {
+              treeActions.setActivePrismItem(state, null);
+            }
+          }
+        }
+      }}
     >
       <div className="imp-center-tick" aria-hidden="true" />
       {barVal !== null && <div className="imp-fill" style={{ width: `${fillPct}%` }} />}
@@ -897,6 +910,17 @@ export const PriorityCell: React.FC<{
             treeActions.setImportance(state, item.id, val);
           }}
           onPointerCancel={() => {
+            if (impDrag !== null) {
+              ownsImpPreviewRef.current = false;
+              setImpDrag(null);
+              treeActions.setImportancePreview(state, null);
+              if (ownsPrismHighlightRef.current && state.activePrismItemId === item.id) {
+                ownsPrismHighlightRef.current = false;
+                treeActions.setActivePrismItem(state, null);
+              }
+            }
+          }}
+          onLostPointerCapture={() => {
             if (impDrag !== null) {
               ownsImpPreviewRef.current = false;
               setImpDrag(null);

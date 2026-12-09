@@ -3,7 +3,9 @@ import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { Note } from "../model/Note";
+import { normalizeImportance } from "../model/TaskItem";
 import { noteActions } from "./notes";
+import { reconcileReviewSelection } from "./tree";
 import { triage } from "../facade";
 
 class SuggestionActions {
@@ -92,11 +94,29 @@ class SuggestionActions {
         }
       }
 
-      combined.mergeWithPriority(new Delta(structuredClone(deltaData)));
+      const clonedDelta = structuredClone(deltaData);
+      // Normalize any legacy numeric 0 importance inside Suggestion changes to null (preserving omitted keys)
+      for (const cdata of Object.values(clonedDelta)) {
+        if (!Array.isArray(cdata) || cdata.length !== 3) continue;
+        for (const side of [cdata[1], cdata[2]]) {
+          if (!side || typeof side !== "object") continue;
+          const rec = side as Record<string, unknown>;
+          if (
+            "importance" in rec &&
+            typeof rec.importance === "number" &&
+            rec.importance <= 0
+          ) {
+            rec.importance = normalizeImportance(rec.importance);
+          }
+        }
+      }
+
+      combined.mergeWithPriority(new Delta(clonedDelta));
       combined.addChange(Change.delete(sugg));
 
       triage.setNextUndoLabel(sugg.note || "Accept suggestion");
       store.applyDelta(combined);
+      reconcileReviewSelection(state);
 
       state.suggestionErrors.delete(suggestionId);
       if (state.selectedSuggestionId === suggestionId) state.selectedSuggestionId = null;
@@ -139,6 +159,7 @@ class SuggestionActions {
           ...state.redoStack,
           { ...entry, delta: applied.reversed().copy().data },
         ];
+        reconcileReviewSelection(state);
         noteActions.setStatusBanner(state, { kind: "info", message: `Undid: ${entry.label}` }, 1800);
       } else {
         noteActions.setStatusBanner(
@@ -170,6 +191,7 @@ class SuggestionActions {
       state.redoStack = state.redoStack.slice(0, -1);
       if (!applied.isEmpty()) {
         state.undoStack = [...state.undoStack, { ...entry, delta: applied.copy().data }];
+        reconcileReviewSelection(state);
         noteActions.setStatusBanner(state, { kind: "info", message: `Redid: ${entry.label}` }, 1800);
       } else {
         noteActions.setStatusBanner(

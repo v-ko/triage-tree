@@ -1911,7 +1911,7 @@ async function run() {
     const prismChildB = (
       await apiJson("/api/items", {
         method: "POST",
-        body: JSON.stringify({ title: "Prism Child B", parent_id: prismFolder }),
+        body: JSON.stringify({ title: "Prism Child B", parent_id: prismFolder, status: "ready" }),
       })
     ).id;
     await waitFor(

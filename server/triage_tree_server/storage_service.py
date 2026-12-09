@@ -261,6 +261,9 @@ class StorageService:
             if not template_roots:
                 # 0-child Periodic host fallback: spawn 1 TaskItem from the host itself
                 base_title = host.title.strip() or "Untitled"
+                bare_meta = {"periodic-host": host.id, "periodic-occ": occ_iso}
+                if normalize_leeway_spec(host.period_leeway, allow_cycle=False) == "none":
+                    bare_meta["leeway-override"] = "none"
                 spawned_task = TaskItem(
                     parent_id=host.parent_id,
                     title=f"{base_title} ({occ_iso})",
@@ -272,7 +275,7 @@ class StorageService:
                     leeway_since=host_leeway_since,
                     private=host.private,
                     rank=top_ranks[rank_cursor],
-                    metadata={"periodic-host": host.id, "periodic-occ": occ_iso},
+                    metadata=bare_meta,
                 )
                 rank_cursor += 1
                 changes.append(Change.create(spawned_task))
@@ -325,6 +328,11 @@ class StorageService:
                     meta = dict(tpl.metadata)
                     meta["periodic-host"] = host.id
                     meta["periodic-occ"] = occ_iso
+                    folder_imp = (
+                        _normalize_importance((tpl.importance if tpl.importance is not None else 1.0) * host.importance)
+                        if is_root and host.importance is not None
+                        else tpl.importance
+                    )
                     cloned: TreeNode = Folder(
                         id=new_id,
                         parent_id=new_parent,
@@ -339,7 +347,7 @@ class StorageService:
                         period_anchor=None,
                         period_leeway=None,
                         done=False,
-                        importance=tpl.importance,
+                        importance=folder_imp,
                         frozen=False,
                         leeway_until=None,
                         leeway_since=None,
@@ -365,15 +373,20 @@ class StorageService:
                     )
                     meta["periodic-host"] = host.id
                     meta["periodic-occ"] = occ_iso
+                    if eff_leeway == "none":
+                        meta["leeway-override"] = "none"
+                    else:
+                        meta.pop("leeway-override", None)
                     status = (
                         tpl.status
                         if tpl.status and tpl.status not in ("done", "rejected")
                         else "ready"
                     )
+                    # Fold host's prism multiplier onto direct spawned roots; nested descendants keep local multiplier
                     imp = (
-                        tpl.importance
-                        if tpl.importance is not None and tpl.importance > 0
-                        else host.importance
+                        _normalize_importance((tpl.importance if tpl.importance is not None else 1.0) * host.importance)
+                        if is_root and host.importance is not None
+                        else tpl.importance
                     )
                     cloned = TaskItem(
                         id=new_id,
@@ -413,6 +426,10 @@ class StorageService:
                         )
                         meta["periodic-host"] = host.id
                         meta["periodic-occ"] = occ_iso
+                        if eff_leeway == "none":
+                            meta["leeway-override"] = "none"
+                        else:
+                            meta.pop("leeway-override", None)
                         cloned = TaskItem(
                             id=new_id,
                             parent_id=new_parent,
@@ -421,7 +438,7 @@ class StorageService:
                             title=title,
                             description=body,
                             status="ready",
-                            importance=host.importance,
+                            importance=host.importance if is_root else None,
                             tomatoes=0,
                             frozen=False,
                             leeway_until=note_leeway_until,

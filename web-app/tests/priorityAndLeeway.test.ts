@@ -9,6 +9,7 @@ import {
   classifyLeewayForHorizon,
   computeNudgeBounds,
   computeNudgedImportance,
+  computeValidNudgedLocal,
   effectiveQueueImportance,
   partitionPriorityQueue,
   type PriorityQueueSortable,
@@ -28,6 +29,7 @@ import {
   resolvePeriodicLeeway,
   solveLocalImportance,
   spreadImportancesIncremental,
+  stepImportanceKeyboard,
 } from "../src/model/taskLogic.ts";
 
 test("passthrough priority formulas i (Importance) and l (Leeway) work directly while blended formulas stay intact", () => {
@@ -457,4 +459,69 @@ test("multiplicative prism, ancestor leeway inheritance, review exclusion, and p
   const localSolved = solveLocalImportance(targetEff, parentMult);
   assert.equal(localSolved, 3.5);
   assert.equal(localSolved! * parentMult, 14.0);
+
+  // Unclamped log-space propagation: 4 nested 10.0 folders + 0.1 leaf -> 1000 (not 100)
+  const deepTree = new Map<string, NodePrismInput[]>([
+    ["__root__", [{ id: "d1", importance: 10, leewayUntil: "2026-09-01", leewaySince: "2026-04-01" }]],
+    ["d1", [{ id: "d2", importance: 10, leewayUntil: null, leewaySince: null }]],
+    ["d2", [{ id: "d3", importance: 10, leewayUntil: null, leewaySince: null }]],
+    ["d3", [{ id: "d4", importance: 10, leewayUntil: null, leewaySince: null }]],
+    [
+      "d4",
+      [
+        {
+          id: "leaf",
+          importance: 0.1,
+          leewayUntil: null,
+          leewaySince: null,
+          metadata: { "leeway-override": "none" },
+        },
+      ],
+    ],
+  ]);
+  const deepPrism = computeTreePrismMap(deepTree, ["__root__"]);
+  assert.equal(deepPrism.get("leaf")!.effectiveImportance, 1000);
+  // Explicit "leeway-override": "none" blocks ancestor leeway inheritance
+  assert.equal(deepPrism.get("leaf")!.effectiveLeewayUntil, "");
+
+  // Validated nudging disables unreachable moves (parent=1000, local=0.0001 -> eff=0.1 cannot go lower)
+  assert.equal(
+    computeValidNudgedLocal(
+      [{ id: "min-leaf", score: 0.1, belowThreshold: false }],
+      "min-leaf",
+      "down",
+      0,
+      { parentMultiplier: 1000, hasRatedAncestor: true }
+    ),
+    null
+  );
+  // Nudging a Folder down skips its co-moving rated child and overtakes the next unrelated card
+  const folderNudge = computeValidNudgedLocal(
+    [
+      { id: "folder", score: 2.0, belowThreshold: false },
+      { id: "rated-kid", score: 1.8, belowThreshold: false },
+      { id: "unrelated", score: 1.4, belowThreshold: false },
+    ],
+    "folder",
+    "down",
+    0,
+    { parentMultiplier: 1, hasRatedAncestor: false, descendantIds: new Set(["rated-kid"]) }
+  );
+  assert.ok(folderNudge !== null && folderNudge < 1.4);
+
+  // Keyboard stepping moves cleanly past 1.0, 0.10, and 10.0 without trapping
+  assert.equal(stepImportanceKeyboard(1.0, 1), 1.2);
+  assert.equal(stepImportanceKeyboard(1.0, -1), 0.9);
+  assert.equal(stepImportanceKeyboard(0.1, 1), 0.12);
+  assert.equal(stepImportanceKeyboard(0.1, -1), null);
+  assert.equal(stepImportanceKeyboard(10.0, -1), 9.0);
+
+  // Importance passthrough ("i") preserves prism-multiplied scores above 10
+  const passthroughHigh = computePriorityScore("i", {
+    importance: 20.0,
+    daysToStart: null,
+    periodDays: null,
+    periodSource: "unscheduled",
+  });
+  assert.equal(passthroughHigh.score, 20.0);
 });

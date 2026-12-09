@@ -238,8 +238,8 @@ export const PRIORITY_FORMULAS: readonly PriorityFormulaSpec[] = [
     formulaText: "I",
     reasoning:
       "Direct passthrough using Importance alone (0–10), ignoring leeway dates so the queue ranks purely by rated importance.",
-    evaluateScheduled: (I) => clamp(I, 0, 10),
-    evaluateUnscheduled: (I) => clamp(I, 0, 10),
+    evaluateScheduled: (I) => Math.max(0, I),
+    evaluateUnscheduled: (I) => Math.max(0, I),
   },
   {
     id: "l",
@@ -290,21 +290,23 @@ export function computePriorityScore(
   input: PriorityScoreInput
 ): PriorityScoreResult {
   const spec = getPriorityFormula(formulaId);
-  const clampedImp = clamp(input.importance, 0, 10);
+  const rawImp = Number.isFinite(input.importance) ? Math.max(0, input.importance) : 0;
+  // Importance passthrough ("i") reflects full prism-multiplied scores; blended formulas clamp I to [0, 10].
+  const effectiveImp = formulaId === "i" ? rawImp : clamp(rawImp, 0, 10);
 
   let rawScore: number;
   let tau: number | null = null;
 
   if (input.daysToStart !== null && input.periodDays !== null && input.periodDays > 0) {
     tau = input.daysToStart / input.periodDays;
-    rawScore = spec.evaluateScheduled(clampedImp, tau);
+    rawScore = spec.evaluateScheduled(effectiveImp, tau);
   } else {
-    rawScore = spec.evaluateUnscheduled ? spec.evaluateUnscheduled(clampedImp) : clampedImp;
+    rawScore = spec.evaluateUnscheduled ? spec.evaluateUnscheduled(effectiveImp) : effectiveImp;
   }
 
   const score = Math.round(rawScore * 10) / 10;
   const deltaLabel = formatDeltaDaysCompact(input.daysToStart);
-  const impLabel = clampedImp.toFixed(1);
+  const impLabel = effectiveImp.toFixed(1);
   const scoreLabel = score.toFixed(1);
   const repr = `${spec.letter}(${deltaLabel}, ${impLabel})=${scoreLabel}`;
 
