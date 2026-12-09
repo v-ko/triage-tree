@@ -1,6 +1,9 @@
+/**
+ * Clipboard copy/paste procedures and target resolution helpers.
+ */
 import type { AppViewState, TreeNodeViewState } from "../AppViewState";
-import { noteActions } from "./notes";
-import { treeActions } from "./tree";
+import { noteActions } from "../actions/notes";
+import { treeActions } from "../actions/tree";
 import { BUFFER_ROOT_ID } from "../model/TaskItem";
 import {
   formatItemsChatRef,

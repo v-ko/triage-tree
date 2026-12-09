@@ -3,6 +3,14 @@ import { observer } from "mobx-react-lite";
 import { AgentViewState, AppViewState, VisibleTreeRow } from "../AppViewState";
 import { DropPosition, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
+import {
+  forkAgentToItem,
+  openInT3,
+  openT3Chat,
+  openThread,
+  renameT3Agent,
+  setT3ThreadTargetState,
+} from "../procedures/t3";
 import { triage } from "../facade";
 import { extractDroppedResourceUris } from "../model/Note";
 import { buildRowBgImageStyle } from "../model/folderBackground";
@@ -240,7 +248,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             compact
             onOpen={(e) => {
               e.stopPropagation();
-              void noteActions.openThread(state, ag.t3Ref, webUrl);
+              void openThread(state, ag.t3Ref, webUrl);
             }}
             altOpenLabel={
               state.threadOpenTarget === "t3"
@@ -251,9 +259,9 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               isLocalT3
                 ? () => {
                     if (state.threadOpenTarget === "t3") {
-                      void noteActions.openT3Chat(state, ag.id);
+                      void openT3Chat(state, ag.id);
                     } else {
-                      void noteActions.openInT3(state, ag.t3Ref, webUrl);
+                      void openInT3(state, ag.t3Ref, webUrl);
                     }
                   }
                 : undefined
@@ -261,15 +269,13 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             onSelectState={
               isLocalT3
                 ? (target, opts) =>
-                    void noteActions
-                      .setT3ThreadTargetState(state, ag.id, target, opts)
-                      .catch(() => {})
+                    void setT3ThreadTargetState(state, ag.id, target, opts).catch(() => {})
                 : undefined
             }
             onRename={
               isLocalT3
                 ? async (opts) => {
-                    await noteActions.renameT3Agent(ag.id, opts);
+                    await renameT3Agent(ag.id, opts);
                   }
                 : undefined
             }
@@ -454,7 +460,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                 if (isFork) {
                   const ag = state.agentsById.get(agId);
                   if (ag && ag.isLocalT3(state.t3EnvironmentId)) {
-                    void noteActions.forkAgentToItem(state, ag.id, item.id);
+                    void forkAgentToItem(state, ag.id, item.id);
                   } else {
                     noteActions.setStatusBanner(
                       state,

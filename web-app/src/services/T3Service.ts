@@ -1,7 +1,8 @@
-import { runInAction } from "mobx";
 import { SERVER_BASE_URL } from "../config";
 import type { AppViewState } from "../AppViewState";
+import { appActions } from "../actions/app";
 import type { AgentDisplayState, T3PendingRequest } from "../model/Agent";
+import { readErrorDetail } from "./httpUtils";
 
 export type T3DisplayState = AgentDisplayState;
 export type { T3PendingRequest };
@@ -120,22 +121,6 @@ interface T3StatusResponse {
   catalog?: T3Catalog;
 }
 
-async function readErrorDetail(resp: Response): Promise<string> {
-  const raw = await resp.text().catch(() => "");
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { detail?: unknown };
-      if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
-        return parsed.detail.trim();
-      }
-    } catch {
-      // Plain text error body
-    }
-    return raw;
-  }
-  return resp.statusText || `HTTP ${resp.status}`;
-}
-
 /**
  * Lightweight client for T3 Code bridge status/catalog and imperative commands.
  * All live `T3Thread` entity state flows over the single SivKit `/store/ws` connection.
@@ -181,27 +166,23 @@ export class T3Service {
       if (resp.ok) {
         const data = (await resp.json()) as T3StatusResponse;
         connected = Boolean(data.connected);
-        runInAction(() => {
-          if (!this._state) return;
-          this._state.t3Connected = connected;
-          if (data.environment_id !== undefined) {
-            this._state.t3EnvironmentId = data.environment_id ?? null;
-          }
-          if (data.active_thread_id !== undefined) {
-            this._state.t3ActiveThreadId = data.active_thread_id ?? null;
-          }
-          if (data.catalog) {
-            this._state.t3Catalog = data.catalog;
-          }
-        });
+        if (this._state) {
+          appActions.applyT3Status(this._state, {
+            connected,
+            environmentId: data.environment_id !== undefined ? (data.environment_id ?? null) : undefined,
+            activeThreadId:
+              data.active_thread_id !== undefined ? (data.active_thread_id ?? null) : undefined,
+            catalog: data.catalog,
+          });
+        }
       }
     } catch {
-      runInAction(() => {
-        if (this._state) {
-          this._state.t3Connected = false;
-          this._state.t3ActiveThreadId = null;
-        }
-      });
+      if (this._state) {
+        appActions.applyT3Status(this._state, {
+          connected: false,
+          activeThreadId: null,
+        });
+      }
     }
 
     if (!this._stopped) {

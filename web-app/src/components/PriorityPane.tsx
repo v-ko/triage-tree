@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState, type PriorityQueueEntry, type PriorityQueueZone } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
-import { copyItemRefsToClipboard } from "../actions/clipboard";
+import { copyItemRefsToClipboard } from "../procedures/clipboard";
 import { treeActions } from "../actions/tree";
 import { findSelectedKanbanColumn } from "../model/Kanban";
 import { computeValidNudgedLocal } from "../model/priorityQueue";

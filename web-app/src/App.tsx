@@ -10,7 +10,7 @@ import {
   getPasteTargetParentId,
   getSelectedCopyIds,
   pasteTextAsChildItems,
-} from "./actions/clipboard";
+} from "./procedures/clipboard";
 import { isCopyShortcut } from "./model/itemRef";
 import {
   isNewItemShortcut,

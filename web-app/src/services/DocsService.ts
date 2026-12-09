@@ -1,4 +1,5 @@
 import { SERVER_BASE_URL } from "../config";
+import { readErrorDetail } from "./httpUtils";
 
 export type LocalDocOpenMode = "gr" | "vscode";
 
@@ -21,22 +22,6 @@ export interface DeleteLocalDocResult {
   ok: boolean;
   deleted: boolean;
   path: string;
-}
-
-async function readErrorDetail(resp: Response): Promise<string> {
-  const raw = await resp.text().catch(() => "");
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { detail?: unknown };
-      if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
-        return parsed.detail.trim();
-      }
-    } catch {
-      // Plain text error body
-    }
-    return raw;
-  }
-  return resp.statusText || `HTTP ${resp.status}`;
 }
 
 /** Client for local plan & Guided Review document actions (VS Code/GR open + Qt file picker). */

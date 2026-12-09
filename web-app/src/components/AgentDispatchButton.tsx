@@ -6,6 +6,7 @@ import {
   defaultDispatchKindForItem,
   noteActions,
 } from "../actions/notes";
+import { dispatchAssignedAgent } from "../procedures/t3";
 import { triage } from "../facade";
 import { isAgentWorktreeCompatible, isLockRespectingAction } from "../model/Worktree";
 
@@ -94,7 +95,7 @@ export const AgentDispatchButton: React.FC<{
       if (busy || !state.t3Connected) return;
       setBusy(true);
       try {
-        await noteActions.dispatchAssignedAgent(state, item.id, qKind, { force: true });
+        await dispatchAssignedAgent(state, item.id, qKind, { force: true });
       } catch {
         // Error banner already shown by action
       } finally {
@@ -225,7 +226,7 @@ export const AgentDispatchButton: React.FC<{
     if (busy || (!willQueue && !state.t3Connected)) return;
     setBusy(true);
     try {
-      await noteActions.dispatchAssignedAgent(state, item.id, defaultKind, { force });
+      await dispatchAssignedAgent(state, item.id, defaultKind, { force });
     } catch (err) {
       console.error("Failed to dispatch agent prompt:", err);
     } finally {

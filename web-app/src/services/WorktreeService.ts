@@ -1,27 +1,12 @@
 import { SERVER_BASE_URL } from "../config";
 import type { AgentDispatchKind } from "../actions/notes";
+import { readErrorDetail } from "./httpUtils";
 import type {
   IssueWorktreeBindingData,
   ProjectWorkspaceData,
   QueuedActionData,
   WorktreeSlotData,
 } from "../model/Worktree";
-
-async function readErrorDetail(resp: Response): Promise<string> {
-  const raw = await resp.text().catch(() => "");
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { detail?: unknown };
-      if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
-        return parsed.detail.trim();
-      }
-    } catch {
-      // plain text body
-    }
-    return raw;
-  }
-  return resp.statusText || `HTTP ${resp.status}`;
-}
 
 export interface DispatchIssueResponse {
   status: "dispatched" | "queued";

@@ -1,26 +1,13 @@
-import { runInAction } from "mobx";
-import { action } from "sivkit/registries/Action";
 import { getLogger } from "sivkit/logging";
-import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
-import { loadFromDict, type SerializedEntityData } from "sivkit/model/Entity";
+import { type SerializedEntityData } from "sivkit/model/Entity";
 import { AppViewState } from "./AppViewState";
 import { ConfigStorage, ConfigStore } from "./ConfigStorage";
 import { TriageStorage } from "./TriageStorage";
+import { appActions } from "./actions/app";
 import { mainProjection } from "./actions/projector";
 import { configStoreWsUrl, storeWsUrl } from "./config";
-import {
-  classifyOrgAction,
-  mergeOrgActionCounts,
-  OrgActivityStats,
-  totalOrgActionCount,
-  type OrgActionCounts,
-} from "./model/OrgActivityStats";
-import {
-  extractActionKey,
-  formatActionLabel,
-  pushUndoEntry,
-} from "./model/undoHistory";
+import { classifyOrgAction, totalOrgActionCount } from "./model/OrgActivityStats";
 import { BlobService } from "./services/BlobService";
 import { DocsService } from "./services/DocsService";
 import { LinkOverlayService } from "./services/LinkOverlayService";
@@ -35,6 +22,10 @@ import { WorktreeService } from "./services/WorktreeService";
 
 const log = getLogger("TriageFacade");
 
+/**
+ * Thin SivKit application facade wiring storage, sync, services, and view-state lifecycle.
+ * All observable ViewState and Store mutations are delegated to `@action` modules.
+ */
 class TriageFacade {
   t3 = new T3Service();
   docs = new DocsService();
@@ -44,12 +35,16 @@ class TriageFacade {
   storage = new TriageStorage(
     storeWsUrl(),
     (delta, store) => mainProjection(this.appViewState, delta, store),
-    (connected) => this._setConnected(connected)
+    (connected) => {
+      if (this._appViewState) appActions.setConnected(this._appViewState, connected);
+    }
   );
   configStorage = new ConfigStorage(
     configStoreWsUrl(),
     (_delta, store) => this._projectConfig(store),
-    (connected) => this._setConfigConnected(connected)
+    (connected) => {
+      if (this._appViewState) appActions.setConfigConnected(this._appViewState, connected);
+    }
   );
   linkOverlay = new LinkOverlayService();
 
@@ -61,7 +56,9 @@ class TriageFacade {
   constructor() {
     this.storage.setUndoHooks({
       onUserDelta: (actionName, delta) => this._recordUserDelta(actionName, delta),
-      onPushFailed: (entryId) => this._dropFailedUndoEntry(entryId),
+      onPushFailed: (entryId) => {
+        if (this._appViewState) appActions.dropUndoEntry(this._appViewState, entryId);
+      },
       onOrgUserDelta: (actionName, delta) => this._recordOrgUserDelta(actionName, delta),
     });
   }
@@ -69,34 +66,15 @@ class TriageFacade {
   private _recordOrgUserDelta(actionName: string, delta: Delta): void {
     const increments = classifyOrgAction(actionName, delta.data);
     if (totalOrgActionCount(increments) === 0) return;
-    this._applyOrgActivityIncrements(increments);
-  }
-
-  @action({ issuer: "service" })
-  private _applyOrgActivityIncrements(increments: OrgActionCounts): void {
-    const store = this.storage.store;
-    const existing = store.getOrgActivityStats();
-    if (existing) {
-      const nextCounts = mergeOrgActionCounts(existing.counts, increments);
-      existing.replace({ counts: nextCounts as Record<string, number> });
-      store.updateOne(existing);
-    } else {
-      store.insertOne(
-        OrgActivityStats.create({
-          counts: mergeOrgActionCounts({}, increments) as Record<string, number>,
-        })
-      );
-    }
+    appActions.applyOrgActivityIncrements(increments);
   }
 
   setNextUndoLabel(label: string | null): void {
     this._nextUndoLabel = label;
   }
 
-  @action
   recordBufferCapture(data: SerializedEntityData): void {
-    const delta = Delta.fromChanges([Change.create(loadFromDict(data))]);
-    this.storage.receiveServerDelta(delta);
+    const delta = appActions.recordBufferCapture(data);
     this._recordUserDelta(data.type_name === "TaskItem" ? "addTreeItem" : "addBufferNote", delta);
   }
 
@@ -105,32 +83,11 @@ class TriageFacade {
     this._nextUndoLabel = null;
     if (!this._appViewState || delta.isEmpty()) return null;
 
-    const id = `undo-${++this._undoSeq}`;
-    const actionKey = extractActionKey(actionName);
-    const label = formatActionLabel(actionName, customLabel);
-    const nextStack = pushUndoEntry(this._appViewState.undoStack, {
-      id,
-      actionKey,
-      label,
-      delta: delta.copy().data,
-    });
-    this._appViewState.undoStack = nextStack;
-    this._appViewState.redoStack = [];
-    const top = nextStack[nextStack.length - 1];
-    return top ? top.id : null;
-  }
-
-  private _dropFailedUndoEntry(entryId: string): void {
-    if (!this._appViewState) return;
-    runInAction(() => {
-      if (!this._appViewState) return;
-      const idx = this._appViewState.undoStack.findIndex((e) => e.id === entryId);
-      if (idx >= 0) {
-        this._appViewState.undoStack = [
-          ...this._appViewState.undoStack.slice(0, idx),
-          ...this._appViewState.undoStack.slice(idx + 1),
-        ];
-      }
+    return appActions.recordUndoEntry(this._appViewState, {
+      id: `undo-${++this._undoSeq}`,
+      actionName,
+      customLabel,
+      deltaData: delta.copy().data,
     });
   }
 
@@ -149,16 +106,11 @@ class TriageFacade {
     this._disposeUiPersistence = null;
     this._appViewState = viewState;
     const hintPref = readThemeHint();
-    runInAction(() => {
-      viewState.themePreference = hintPref;
-      viewState.themeResolvedMode = this.theme.resolveMode(hintPref);
-    });
+    appActions.applyThemeState(viewState, hintPref, this.theme.resolveMode(hintPref));
     this.theme.initialize(viewState, (resolved) => {
-      runInAction(() => {
-        if (this._appViewState && this._appViewState.themePreference === "auto") {
-          this._appViewState.themeResolvedMode = resolved;
-        }
-      });
+      if (this._appViewState) {
+        appActions.applyAutoResolvedTheme(this._appViewState, resolved);
+      }
     });
     if (opts.persistUi !== false) {
       this._disposeUiPersistence = bindUiStatePersistence(viewState);
@@ -173,34 +125,17 @@ class TriageFacade {
     log.info("Triage Tree WebSocket sync connected");
   }
 
-  @action
-  private _setConnected(connected: boolean): void {
-    if (this._appViewState) {
-      this._appViewState.connected = connected;
-    }
-  }
-
-  @action
-  private _setConfigConnected(connected: boolean): void {
-    if (this._appViewState) {
-      this._appViewState.configConnected = connected;
-    }
-  }
-
   private _projectConfig(store: ConfigStore): void {
     if (!this._appViewState) return;
     const settings = store.getUserSettings();
     const pref = settings ? settings.themePreference : "auto";
     const resolved = this.theme.resolveMode(pref);
     writeThemeHint(pref);
-    runInAction(() => {
-      if (!this._appViewState) return;
-      if (settings) {
-        this._appViewState.threadOpenTarget = settings.threadOpenTarget;
-        this._appViewState.defaultT3ProjectId = settings.defaultT3ProjectId;
-      }
-      this._appViewState.themePreference = pref;
-      this._appViewState.themeResolvedMode = resolved;
+    appActions.applySyncedUserSettings(this._appViewState, {
+      themePreference: pref,
+      themeResolvedMode: resolved,
+      threadOpenTarget: settings?.threadOpenTarget,
+      defaultT3ProjectId: settings?.defaultT3ProjectId,
     });
   }
 }

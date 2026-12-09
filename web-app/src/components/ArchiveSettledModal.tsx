@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState, type ArchivableSettledAgent } from "../AppViewState";
-import { treeActions } from "../actions/tree";
+import { archiveSettled } from "../procedures/archive";
 import { noteActions } from "../actions/notes";
 import { CheckMarkIcon, DoneIcon, RejectIcon, SparklesIcon } from "./Icons";
 
@@ -154,7 +154,7 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
       if (!canConfirm || submitting) return;
       setSubmitting(true);
       try {
-        const res = await treeActions.archiveSettled(
+        const res = await archiveSettled(
           state,
           selectedItems.map((c) => c.item.id),
           selectedAgents.map((c) => c.agent.id),

@@ -2,6 +2,14 @@ import React, { useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState, NoteViewState } from "../AppViewState";
 import { noteActions, type T3TargetState } from "../actions/notes";
+import { openLocalDoc } from "../procedures/docs";
+import {
+  openInT3,
+  openT3Chat,
+  openThread,
+  renameT3Agent,
+  setT3ThreadTargetState,
+} from "../procedures/t3";
 import { isLocalT3Ref, t3ThreadWebUrl } from "../model/Note";
 import type { DragPayload } from "./TreePane";
 import { DocNoteIcon, ExternalLinkIcon, LinkNoteIcon, ReviewDocIcon } from "./Icons";
@@ -43,7 +51,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
       if (!t3Ref || !isLocalT3 || busy) return;
       setBusy(true);
       try {
-        await noteActions.setT3ThreadTargetState(state, t3Ref.threadId, target, opts);
+        await setT3ThreadTargetState(state, t3Ref.threadId, target, opts);
       } catch {
         // Live WS state remains authoritative if the command fails
       } finally {
@@ -54,11 +62,11 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
     const handleOpen = (e: React.MouseEvent) => {
       e.stopPropagation();
       if (t3Ref) {
-        void noteActions.openThread(state, t3Ref, webUrl);
+        void openThread(state, t3Ref, webUrl);
         return;
       }
       if (filePath) {
-        void noteActions.openLocalDoc(state, note.url, "gr");
+        void openLocalDoc(state, note.url, "gr");
         return;
       }
       if (/^https?:\/\//i.test(note.url)) {
@@ -151,16 +159,16 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
                 isLocalT3
                   ? () => {
                       if (state.threadOpenTarget === "t3") {
-                        void noteActions.openT3Chat(state, t3Ref.threadId);
+                        void openT3Chat(state, t3Ref.threadId);
                       } else {
-                        void noteActions.openInT3(state, t3Ref, webUrl);
+                        void openInT3(state, t3Ref, webUrl);
                       }
                     }
                   : undefined
               }
               onSelectState={(target, opts) => void runTargetState(target, opts)}
               onRename={async (opts) => {
-                await noteActions.renameT3Agent(t3Ref.threadId, opts);
+                await renameT3Agent(t3Ref.threadId, opts);
               }}
             />
           ) : (
@@ -202,7 +210,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               title={`Open thread in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"}`}
               onClick={(e) => {
                 e.stopPropagation();
-                void noteActions.openThread(state, t3Ref, webUrl);
+                void openThread(state, t3Ref, webUrl);
               }}
             >
               <ExternalLinkIcon />
@@ -216,7 +224,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               title="Open raw file in VS Code"
               onClick={(e) => {
                 e.stopPropagation();
-                void noteActions.openLocalDoc(state, note.url, "vscode");
+                void openLocalDoc(state, note.url, "vscode");
               }}
             >
               <ExternalLinkIcon />

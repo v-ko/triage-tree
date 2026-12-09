@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AppViewState, NoteViewState } from "../AppViewState";
-import { copyTextToClipboard } from "../actions/clipboard";
+import { copyTextToClipboard } from "../procedures/clipboard";
+import { deleteLocalDocFile, openLocalDoc } from "../procedures/docs";
 import { noteActions } from "../actions/notes";
 import {
   CopyIcon,
@@ -108,7 +109,7 @@ export const LinkContextMenu: React.FC<LinkContextMenuProps> = ({ state, menu, o
     setDeleting(true);
     setDeleteError(null);
     try {
-      await noteActions.deleteLocalDocFile(state, confirmNote.id);
+      await deleteLocalDocFile(state, confirmNote.id);
       setConfirmNote(null);
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : String(err));
@@ -136,7 +137,7 @@ export const LinkContextMenu: React.FC<LinkContextMenuProps> = ({ state, menu, o
                   role="menuitem"
                   onClick={() => {
                     onClose();
-                    void noteActions.openLocalDoc(state, note.url, isMarkdownDoc ? "gr" : "vscode");
+                    void openLocalDoc(state, note.url, isMarkdownDoc ? "gr" : "vscode");
                   }}
                 >
                   <span className="item-ctx-icon">
@@ -156,7 +157,7 @@ export const LinkContextMenu: React.FC<LinkContextMenuProps> = ({ state, menu, o
                     role="menuitem"
                     onClick={() => {
                       onClose();
-                      void noteActions.openLocalDoc(state, note.url, "vscode");
+                      void openLocalDoc(state, note.url, "vscode");
                     }}
                   >
                     <span className="item-ctx-icon human">

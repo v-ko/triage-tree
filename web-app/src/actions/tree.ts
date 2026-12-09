@@ -1446,19 +1446,6 @@ class TreeActions {
     return archiveActions.archiveItems(state, ids, opts);
   }
 
-  async archiveSettled(
-    state: AppViewState,
-    itemIds: readonly string[],
-    agentIds: readonly string[],
-    keepAgentIds: readonly string[] = []
-  ): Promise<{
-    archivedItems: number;
-    archivedAgents: number;
-    failedAgents: Array<{ id: string; name: string; error: string }>;
-  }> {
-    return archiveActions.archiveSettled(state, itemIds, agentIds, keepAgentIds);
-  }
-
   @action
   setMetaEntry(state: AppViewState, id: string, key: string, value: string): void {
     const cleanKey = key.trim();

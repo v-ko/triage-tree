@@ -1,19 +1,11 @@
-import { runInAction } from "mobx";
 import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
-import { SERVER_BASE_URL } from "../config";
 import { triage } from "../facade";
-import { ensureTaskItemInStore, treeActions } from "./tree";
+import { ensureTaskItemInStore } from "./tree";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
-import {
-  isLocalT3Ref,
-  normalizeResourceUri,
-  Note,
-  parseFileUri,
-  type T3ThreadRef,
-} from "../model/Note";
+import { normalizeResourceUri, Note, parseFileUri } from "../model/Note";
 import { Folder } from "../model/Folder";
 import { setSingleSelection } from "../model/selection";
 import {
@@ -23,8 +15,6 @@ import {
   TREE_ROOT_ID,
 } from "../model/TaskItem";
 import { TreeNode } from "../model/TreeNode";
-import type { LocalDocOpenMode } from "../services/DocsService";
-import type { T3StateAction } from "../services/T3Service";
 
 export type T3TargetState =
   | "regular"
@@ -87,45 +77,6 @@ class NoteActions {
   @action
   setActiveChatThread(state: AppViewState, threadId: string | null): void {
     state.activeChatThreadId = threadId || null;
-  }
-
-  async openT3Chat(state: AppViewState, threadId: string): Promise<void> {
-    if (!threadId) return;
-    try {
-      await triage.t3.openChatWindow(threadId);
-    } catch (err) {
-      const fullMsg = err instanceof Error ? err.message : String(err);
-      console.error("[TriageTree] Failed to open Chat window:", fullMsg, err);
-      const lines = fullMsg
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean);
-      const summary =
-        lines.length > 1
-          ? `${lines[0]} — ${lines[lines.length - 1]} (full details in console)`
-          : fullMsg;
-      this.setStatusBanner(
-        state,
-        { kind: "error", message: `Could not open Chat window: ${summary}` },
-        10000
-      );
-    }
-  }
-
-  async addBufferNote(state: AppViewState, text: string): Promise<void> {
-    const response = await fetch(`${SERVER_BASE_URL}/api/buffer`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    if (!response.ok) throw new Error(`Could not add capture (${response.status}).`);
-
-    const { chain: _chain, ...created } = await response.json();
-    triage.recordBufferCapture(created);
-    if (created.type_name === "TaskItem") {
-      treeActions.revealAndSelect(state, created.id, { focusTree: true });
-      this.setStatusBanner(state, { kind: "info", message: `Added to tree: ${created.title}` }, 2500);
-    }
   }
 
   @action
@@ -411,44 +362,6 @@ class NoteActions {
     store.updateOne(agent);
   }
 
-  async dispatchAssignedAgent(
-    state: AppViewState,
-    itemId: string,
-    kind: AgentDispatchKind,
-    opts?: { force?: boolean }
-  ): Promise<void> {
-    const store = triage.storage.store;
-    const item = store.getItem(itemId);
-    if (!item) return;
-    const agent = store.agentsOf(item.id)[0];
-    if (!agent || !(agent instanceof T3Thread)) return;
-
-    try {
-      const res = await triage.worktrees.dispatchIssue(item.id, kind, Boolean(opts?.force));
-      if (res.status === "queued") {
-        const holder = res.locked_by_title ? ` (locked by "${res.locked_by_title}")` : "";
-        this.setStatusBanner(
-          state,
-          { kind: "info", message: `Queued ${kind} for "${item.title}"${holder}` },
-          4000
-        );
-      } else if (res.locked_notice) {
-        this.setStatusBanner(
-          state,
-          {
-            kind: "info",
-            message: `Sent ${kind} with read-only worktree lock reminder`,
-          },
-          4000
-        );
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setStatusBanner(state, { kind: "error", message: msg }, 7000);
-      throw err;
-    }
-  }
-
   @action
   unassignItem(
     _state: AppViewState,
@@ -582,171 +495,6 @@ class NoteActions {
     return changes.length;
   }
 
-  async setT3ThreadState(
-    threadId: string,
-    stateAction: T3StateAction,
-    opts?: { snoozedUntil?: string }
-  ): Promise<void> {
-    await triage.t3.updateThreadState(threadId, stateAction, opts);
-  }
-
-  async renameT3Agent(
-    threadId: string,
-    opts: { title?: string; randomName?: boolean }
-  ): Promise<string> {
-    const res = await triage.t3.renameThread(threadId, opts);
-    return res.title;
-  }
-
-  async forkAgentToItem(
-    state: AppViewState,
-    sourceThreadId: string,
-    targetItemId: string
-  ): Promise<void> {
-    if (!state.t3Connected) {
-      this.setStatusBanner(
-        state,
-        { kind: "error", message: "Cannot fork agent — not connected to local T3 Code server." },
-        5000
-      );
-      return;
-    }
-    this.setStatusBanner(state, { kind: "info", message: "Forking agent…" });
-    try {
-      await triage.t3.forkThread(sourceThreadId, { targetItemId, notify: false });
-      this.setStatusBanner(state, null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setStatusBanner(state, { kind: "error", message: `Fork failed: ${msg}` }, 6000);
-    }
-  }
-
-  async forkAgentToBuffer(
-    state: AppViewState,
-    sourceThreadId: string
-  ): Promise<void> {
-    if (!state.t3Connected) {
-      this.setStatusBanner(
-        state,
-        { kind: "error", message: "Cannot fork agent — not connected to local T3 Code server." },
-        5000
-      );
-      return;
-    }
-    this.setStatusBanner(state, { kind: "info", message: "Forking agent…" });
-    try {
-      await triage.t3.forkThread(sourceThreadId, { addToBuffer: true });
-      this.setStatusBanner(state, null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setStatusBanner(state, { kind: "error", message: `Fork failed: ${msg}` }, 6000);
-    }
-  }
-
-  async openLocalDoc(
-    state: AppViewState,
-    uri: string,
-    mode: LocalDocOpenMode = "gr"
-  ): Promise<void> {
-    try {
-      const res = await triage.docs.openLocalDoc(uri, mode);
-      if (mode === "gr" && res.opened_via === "vscode-fallback") {
-        const why = res.fallback_reason ? ` (${res.fallback_reason})` : "";
-        this.setStatusBanner(
-          state,
-          { kind: "info", message: `Opened in VS Code${why}` },
-          4000
-        );
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setStatusBanner(
-        state,
-        { kind: "error", message: `Could not open document: ${msg}` },
-        6000
-      );
-    }
-  }
-
-  async pickAndAttachLocalDoc(
-    state: AppViewState,
-    parentId: string
-  ): Promise<Note | null> {
-    try {
-      const startDir = state.getBoundT3WorkspaceRoot(parentId) ?? undefined;
-      const res = await triage.docs.pickLocalFile(startDir);
-      if (res.cancelled || !res.uri) return null;
-      if (parentId !== TREE_ROOT_ID && !triage.storage.store.getNode(parentId)) {
-        this.setStatusBanner(
-          state,
-          { kind: "info", message: "Target item was deleted — link skipped." },
-          4000
-        );
-        return null;
-      }
-      return this.addNote(state, parentId, res.uri, "");
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setStatusBanner(
-        state,
-        { kind: "error", message: `File picker failed: ${msg}` },
-        6000
-      );
-      return null;
-    }
-  }
-
-  async deleteLocalDocFile(state: AppViewState, noteId: string): Promise<void> {
-    const note = triage.storage.store.getNote(noteId);
-    if (!note || !note.url) return;
-    const label = note.fileBasename || note.url;
-    await triage.docs.deleteLocalDoc(note.url);
-    this.deleteNote(state, noteId);
-    this.setStatusBanner(
-      state,
-      { kind: "info", message: `Permanently deleted ${label}` },
-      4000
-    );
-  }
-
-  async openInT3(
-    state: AppViewState,
-    ref: T3ThreadRef,
-    fallbackWebUrl?: string | null
-  ): Promise<void> {
-    const envId = ref.environmentId || state.t3EnvironmentId;
-    try {
-      await triage.t3.openThreadInT3(ref.threadId, envId);
-      runInAction(() => {
-        state.t3ActiveThreadId = ref.threadId;
-      });
-    } catch {
-      if (fallbackWebUrl) {
-        window.open(fallbackWebUrl, "_blank", "noopener,noreferrer");
-      }
-    }
-  }
-
-  /**
-   * Unified entry point for opening any T3 thread/agent across the app.
-   * Respects the synced UserSettings `thread_open_target` ("triage-tree" | "t3").
-   * Remote threads (different T3 environment) always open in T3.
-   */
-  async openThread(
-    state: AppViewState,
-    ref: T3ThreadRef,
-    fallbackWebUrl?: string | null
-  ): Promise<void> {
-    if (
-      state.threadOpenTarget === "triage-tree" &&
-      isLocalT3Ref(ref, state.t3EnvironmentId)
-    ) {
-      await this.openT3Chat(state, ref.threadId);
-      return;
-    }
-    await this.openInT3(state, ref, fallbackWebUrl);
-  }
-
   @action
   setAgentReadState(_state: AppViewState, threadId: string, read: boolean): void {
     const store = triage.storage.store;
@@ -793,58 +541,6 @@ class NoteActions {
       display_state: nextDisplay,
     });
     store.updateOne(updated);
-  }
-
-  async setT3ThreadTargetState(
-    state: AppViewState,
-    threadId: string,
-    target: T3TargetState,
-    opts?: { snoozedUntil?: string }
-  ): Promise<void> {
-    const agent = state.agentsById.get(threadId);
-    if (target === "cancel") {
-      await triage.t3.cancelTurn(threadId);
-      return;
-    }
-    if (target === "frozen") {
-      if (agent?.settled) {
-        await triage.t3.updateThreadState(threadId, "unsettle");
-      }
-      await triage.t3.updateThreadState(threadId, "snooze", {
-        snoozedUntil: opts?.snoozedUntil,
-      });
-      return;
-    }
-    if (target === "settled") {
-      if (agent?.snoozed) {
-        await triage.t3.updateThreadState(threadId, "unsnooze");
-      }
-      await triage.t3.updateThreadState(threadId, "settle");
-      return;
-    }
-    if (target === "archive" || target === "unarchive") {
-      await triage.t3.updateThreadState(threadId, target);
-      return;
-    }
-    if (target === "regular") {
-      this.setAgentReadState(state, threadId, true);
-      if (agent?.settled) {
-        await triage.t3.updateThreadState(threadId, "unsettle");
-      }
-      if (agent?.snoozed) {
-        await triage.t3.updateThreadState(threadId, "unsnooze");
-      }
-      return;
-    }
-    if (target === "done") {
-      this.setAgentReadState(state, threadId, false);
-      if (agent?.settled) {
-        await triage.t3.updateThreadState(threadId, "unsettle");
-      }
-      if (agent?.snoozed) {
-        await triage.t3.updateThreadState(threadId, "unsnooze");
-      }
-    }
   }
 }
 

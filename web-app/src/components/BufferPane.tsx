@@ -4,6 +4,15 @@ import { AppViewState, NoteViewState, ResolvedSuggestion } from "../AppViewState
 import { treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
 import { tandemActions } from "../actions/tandem";
+import {
+  addBufferNote,
+  forkAgentToBuffer,
+  openInT3,
+  openT3Chat,
+  openThread,
+  renameT3Agent,
+  setT3ThreadTargetState,
+} from "../procedures/t3";
 import { triage } from "../facade";
 import { BUFFER_ROOT_ID } from "../model/TaskItem";
 import {
@@ -134,7 +143,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
     if (submitting || !input.trim()) return;
     setSubmitting(true);
     try {
-      await noteActions.addBufferNote(state, input);
+      await addBufferNote(state, input);
       setInput("");
     } catch (error) {
       console.error("Buffer capture failed", error);
@@ -195,7 +204,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
               if (isFork) {
                 const ag = state.agentsById.get(agId);
                 if (ag && ag.isLocalT3(state.t3EnvironmentId)) {
-                  void noteActions.forkAgentToBuffer(state, ag.id);
+                  void forkAgentToBuffer(state, ag.id);
                 } else {
                   noteActions.setStatusBanner(
                     state,
@@ -359,7 +368,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   fillWidth
                   onOpen={(e) => {
                     e.stopPropagation();
-                    void noteActions.openThread(state, agent.t3Ref, webUrl);
+                    void openThread(state, agent.t3Ref, webUrl);
                   }}
                   altOpenLabel={
                     state.threadOpenTarget === "t3"
@@ -370,9 +379,9 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                     isLocalT3
                       ? () => {
                           if (state.threadOpenTarget === "t3") {
-                            void noteActions.openT3Chat(state, agent.id);
+                            void openT3Chat(state, agent.id);
                           } else {
-                            void noteActions.openInT3(state, agent.t3Ref, webUrl);
+                            void openInT3(state, agent.t3Ref, webUrl);
                           }
                         }
                       : undefined
@@ -380,15 +389,13 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   onSelectState={
                     isLocalT3
                       ? (target, opts) =>
-                          void noteActions
-                            .setT3ThreadTargetState(state, agent.id, target, opts)
-                            .catch(() => {})
+                          void setT3ThreadTargetState(state, agent.id, target, opts).catch(() => {})
                       : undefined
                   }
                   onRename={
                     isLocalT3
                       ? async (opts) => {
-                          await noteActions.renameT3Agent(agent.id, opts);
+                          await renameT3Agent(agent.id, opts);
                         }
                       : undefined
                   }

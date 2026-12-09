@@ -3,7 +3,15 @@ import { observer } from "mobx-react-lite";
 import { AgentViewState, AppViewState, TreeNodeViewState } from "../AppViewState";
 import { type DetailDraft, type EditableItemKind, treeActions } from "../actions/tree";
 import { noteActions } from "../actions/notes";
-import { copyItemRefsToClipboard } from "../actions/clipboard";
+import { copyItemRefsToClipboard } from "../procedures/clipboard";
+import { openLocalDoc, pickAndAttachLocalDoc } from "../procedures/docs";
+import {
+  openInT3,
+  openT3Chat,
+  openThread,
+  renameT3Agent,
+  setT3ThreadTargetState,
+} from "../procedures/t3";
 import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
@@ -511,7 +519,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
     if (pickingFile) return;
     setPickingFile(true);
     try {
-      await noteActions.pickAndAttachLocalDoc(state, item.id);
+      await pickAndAttachLocalDoc(state, item.id);
     } finally {
       setPickingFile(false);
     }
@@ -593,7 +601,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             fillWidth
             onOpen={(e) => {
               e.stopPropagation();
-              void noteActions.openThread(state, ag.t3Ref, webUrl);
+              void openThread(state, ag.t3Ref, webUrl);
             }}
             altOpenLabel={
               state.threadOpenTarget === "t3"
@@ -604,9 +612,9 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               isLocalT3
                 ? () => {
                     if (state.threadOpenTarget === "t3") {
-                      void noteActions.openT3Chat(state, ag.id);
+                      void openT3Chat(state, ag.id);
                     } else {
-                      void noteActions.openInT3(state, ag.t3Ref, webUrl);
+                      void openInT3(state, ag.t3Ref, webUrl);
                     }
                   }
                 : undefined
@@ -614,15 +622,13 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
             onSelectState={
               isLocalT3
                 ? (target, opts) =>
-                    void noteActions
-                      .setT3ThreadTargetState(state, ag.id, target, opts)
-                      .catch(() => {})
+                    void setT3ThreadTargetState(state, ag.id, target, opts).catch(() => {})
                 : undefined
             }
             onRename={
               isLocalT3
                 ? async (opts) => {
-                    await noteActions.renameT3Agent(ag.id, opts);
+                    await renameT3Agent(ag.id, opts);
                   }
                 : undefined
             }
@@ -1442,7 +1448,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                         type="button"
                         className="detail-attach-link"
                         title={`${tooltip}\nClick to open in VS Code (Guided Review) · right-click for options`}
-                        onClick={() => void noteActions.openLocalDoc(state, n.url, "gr")}
+                        onClick={() => void openLocalDoc(state, n.url, "gr")}
                       >
                         {label}
                       </button>

@@ -4,6 +4,7 @@ import { ChatThread, type ChatMessage } from "@misli/chat-ui";
 import "@misli/chat-ui/styles.css";
 import { AppViewState } from "../AppViewState";
 import { noteActions } from "../actions/notes";
+import { openInT3, setT3ThreadState, setT3ThreadTargetState } from "../procedures/t3";
 import { t3ChatWsUrl } from "../config";
 import { triage } from "../facade";
 import { parseT3ThreadUri, t3ThreadWebUrl } from "../model/Note";
@@ -235,7 +236,7 @@ const ChatWindowSession: React.FC<ChatWindowSessionProps> = observer(
       setActionBusy(true);
       setError(null);
       try {
-        await noteActions.setT3ThreadState(threadId, action);
+        await setT3ThreadState(threadId, action);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -360,7 +361,7 @@ const ChatWindowSession: React.FC<ChatWindowSessionProps> = observer(
                 disabled={actionBusy}
                 title="Unread in TriageTree — click to mark Read"
                 onClick={() =>
-                  void noteActions.setT3ThreadTargetState(state, threadId, "regular")
+                  void setT3ThreadTargetState(state, threadId, "regular")
                 }
               >
                 Mark read
@@ -371,7 +372,7 @@ const ChatWindowSession: React.FC<ChatWindowSessionProps> = observer(
                 className="chat-hdr-pill"
                 disabled={actionBusy}
                 title="Mark unread in TriageTree"
-                onClick={() => void noteActions.setT3ThreadTargetState(state, threadId, "done")}
+                onClick={() => void setT3ThreadTargetState(state, threadId, "done")}
               >
                 Unread
               </button>
@@ -386,7 +387,7 @@ const ChatWindowSession: React.FC<ChatWindowSessionProps> = observer(
                   threadId,
                   environmentId: state.t3EnvironmentId,
                 };
-                void noteActions.openInT3(state, ref, webUrl);
+                void openInT3(state, ref, webUrl);
               }}
             >
               <ExternalLinkIcon />

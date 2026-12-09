@@ -1,25 +1,10 @@
 import { SERVER_BASE_URL } from "../config";
+import { readErrorDetail } from "./httpUtils";
 
 export interface UploadBlobResult {
   blob_path: string;
   mime_type: string;
   size: number;
-}
-
-async function readErrorDetail(resp: Response): Promise<string> {
-  const raw = await resp.text().catch(() => "");
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { detail?: unknown };
-      if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
-        return parsed.detail.trim();
-      }
-    } catch {
-      // Plain text error body
-    }
-    return raw;
-  }
-  return resp.statusText || `HTTP ${resp.status}`;
 }
 
 export function blobUrl(blobPath: string): string {

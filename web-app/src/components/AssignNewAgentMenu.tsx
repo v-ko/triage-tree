@@ -8,7 +8,8 @@ import {
   copyItemRefsToClipboard,
   getContextMenuCopyIds,
   pasteClipboardAsChildItems,
-} from "../actions/clipboard";
+} from "../procedures/clipboard";
+import { openThread } from "../procedures/t3";
 import { triage } from "../facade";
 import type {
   T3CatalogModel,
@@ -249,7 +250,7 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
         const fallbackUrl = envId
           ? `https://app.t3.codes/threads/${encodeURIComponent(envId)}/${encodeURIComponent(res.thread_id)}`
           : null;
-        void noteActions.openThread(
+        void openThread(
           state,
           { threadId: res.thread_id, environmentId: envId },
           fallbackUrl
