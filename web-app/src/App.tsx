@@ -71,7 +71,16 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
 
       const activeEl = document.activeElement as HTMLElement | null;
       const tag = activeEl?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable) {
+      const isTextEditable =
+        tag === "TEXTAREA" ||
+        Boolean(activeEl?.isContentEditable) ||
+        (tag === "INPUT" &&
+          !["range", "checkbox", "radio", "button", "submit", "reset", "color", "file"].includes(
+            (activeEl as HTMLInputElement).type?.toLowerCase() || ""
+          ));
+      const isFormControl = isTextEditable || tag === "INPUT" || tag === "SELECT";
+
+      if (isTextEditable) {
         if (e.key === "Escape") activeEl?.blur();
         return;
       }
@@ -96,6 +105,11 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           void copyItemRefsToClipboard(state, copyIds);
           return;
         }
+      }
+
+      if (isFormControl) {
+        if (e.key === "Escape") activeEl?.blur();
+        return;
       }
 
       // Never intercept browser/OS modifier shortcuts (Ctrl+F, Ctrl+P, Ctrl+R, Alt+Arrow, etc.)

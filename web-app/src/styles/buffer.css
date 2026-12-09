@@ -83,8 +83,75 @@
 }
 
 .priority-list {
+  flex: 1;
+  overflow-y: auto;
   position: relative;
-  padding-top: 12px;
+  display: block;
+}
+.priority-list-items {
+  padding: 12px 12px 24px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.priority-pin-spacer {
+  height: 0;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.priority-pin-spacer.is-reflowing {
+  transition: height 220ms ease;
+}
+.priority-section-divider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 2px 2px 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-faded);
+  user-select: none;
+}
+.priority-section-divider.is-upcoming {
+  color: var(--blue-text);
+}
+.priority-section-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+  color: var(--text-muted);
+}
+.priority-threshold-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 2px;
+  user-select: none;
+}
+.priority-threshold-line {
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.priority-threshold-pill {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  color: var(--accent);
+  white-space: nowrap;
 }
 .priority-insert-line {
   position: relative;
@@ -450,6 +517,112 @@
 .priority-card.selected {
   border-color: var(--drop);
   background: var(--bg-selected-soft);
+}
+.priority-card.is-upcoming:not(.selected) {
+  background: color-mix(in srgb, var(--blue-bg) 35%, var(--bg));
+  border-color: color-mix(in srgb, var(--blue-border) 70%, var(--border));
+}
+.priority-card.is-below-threshold:not(.selected) {
+  opacity: 0.6;
+  background: var(--bg-subtle);
+  border-style: dashed;
+}
+.priority-card.is-below-threshold:hover,
+.priority-card.is-below-threshold.selected {
+  opacity: 1;
+}
+.priority-card.is-note-candidate {
+  border-style: dashed;
+}
+.priority-nudge-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: -2px;
+}
+.priority-nudge-btn {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.priority-nudge-btn:hover:not(:disabled) {
+  background: var(--blue-bg);
+  border-color: var(--blue-border);
+  color: var(--blue-text);
+}
+.priority-nudge-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.priority-nudge-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.priority-imp-pill {
+  font-weight: 700;
+  padding: 1px 5px;
+}
+.priority-imp-pill.high {
+  background: var(--hot-bg);
+  border-color: var(--hot-border-strong);
+  color: var(--prio-high-text);
+}
+.priority-imp-pill.mid {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--prio-mid-text);
+}
+.priority-imp-pill.low {
+  background: var(--bg-muted);
+  border-color: var(--border-strong);
+  color: var(--prio-low-text);
+}
+.priority-imp-pill.unrated {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-faded);
+  font-weight: 600;
+}
+.priority-badge.note-candidate {
+  background: var(--bg-muted);
+  border-style: dashed;
+  color: var(--text-muted);
+}
+.priority-ctx-menu {
+  width: 210px;
+}
+.priority-ctx-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.priority-ctx-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.priority-ctx-hint {
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--text-faded);
+  flex-shrink: 0;
 }
 .priority-card-top {
   display: flex;

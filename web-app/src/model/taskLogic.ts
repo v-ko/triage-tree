@@ -730,9 +730,11 @@ export function computeDerivedNodeStates(
   return memo;
 }
 
+export const UNRATED_QUEUE_IMPORTANCE = 1.0;
+
 export function clampImportance(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.min(10, Math.round(value * 10) / 10);
+  return Math.min(10, Math.round(value * 10_000) / 10_000);
 }
 
 export function clampTomatoes(value: unknown): number {
@@ -869,6 +871,10 @@ export function computeStatusRollupGrid(
 
 export function formatImportance(value: number): string {
   return clampImportance(value).toFixed(1);
+}
+
+export function formatImportancePrecise(value: number): string {
+  return clampImportance(value).toFixed(2);
 }
 
 /**
@@ -1098,11 +1104,13 @@ export function isReviewEligibleIgnoringImportance(
     nodeKind: ItemKind;
     status: IssueStatus;
     metadata: Record<string, unknown>;
+    /** True for a Periodic Folder with no template children (it spawns itself as a task). */
+    isBarePeriodicHost?: boolean;
   },
   hasTimedFreeze: boolean
 ): boolean {
   return (
-    node.nodeKind !== "folder" &&
+    (node.nodeKind !== "folder" || Boolean(node.isBarePeriodicHost)) &&
     !isClosedStatus(node.status) &&
     String(node.metadata["skip-review"]) !== "true" &&
     !hasTimedFreeze
@@ -1114,12 +1122,14 @@ export function isReviewableNode(
     nodeKind: ItemKind;
     status: IssueStatus;
     importance: number;
+    /** Inherited importance from an enclosing Periodic host Folder (used by template children). */
+    inheritedImportance?: number;
     metadata: Record<string, unknown>;
+    isBarePeriodicHost?: boolean;
   },
   hasTimedFreeze: boolean
 ): boolean {
-  return (
-    isReviewEligibleIgnoringImportance(node, hasTimedFreeze) &&
-    clampImportance(node.importance) === 0
-  );
+  const ownImp = clampImportance(node.importance);
+  const effImp = ownImp > 0 ? ownImp : clampImportance(node.inheritedImportance ?? 0);
+  return isReviewEligibleIgnoringImportance(node, hasTimedFreeze) && effImp === 0;
 }

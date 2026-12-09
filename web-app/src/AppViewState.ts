@@ -100,10 +100,20 @@ import {
   type PriorityFormulaId,
   type PriorityScoreResult,
 } from "./model/priorityScore";
+import {
+  classifyLeewayForHorizon,
+  compareImportanceEntries,
+  compareUpcomingEntries,
+  effectiveQueueImportance,
+  isUnratedImportance,
+  partitionPriorityQueue,
+  type PriorityQueueSortable,
+  type PriorityQueueZone,
+} from "./model/priorityQueue";
 import { loadUiState, type RightPaneMode } from "./services/UiStatePersistence";
 import type { UndoEntry } from "./model/undoHistory";
 
-export type { RightPaneMode, UndoEntry };
+export type { PriorityQueueZone, RightPaneMode, UndoEntry };
 export type TreeNodeViewState = FolderViewState | TaskItemViewState | NoteViewState;
 
 export interface CollapsedChildStatusEntry {
@@ -123,25 +133,29 @@ const STATUS_ROLLUP_ORDER: Record<IssueStatus, number> = {
   rejected: 6,
 };
 
-export interface PriorityQueueSortable {
-  reviewNeeded: boolean;
-  qaNeeded: boolean;
-  inProgress: boolean;
-  ready: boolean;
-  dueNow: boolean;
-  dueUpcoming: boolean;
-  dependantCount: number;
-  startDate: string;
-  priority: PriorityScoreResult;
-  treeOrder: number;
-}
-
 export interface PriorityQueueEntry extends PriorityQueueSortable {
-  item: TaskItemViewState;
+  item: TaskItemViewState | NoteViewState;
   chain: string[];
   fromPeriodicHost: boolean;
   hot: boolean;
   agents: AgentViewState[];
+  /** True when the entry is the currently focused plain tree Note shown as a temporary 1.00 candidate. */
+  isNoteCandidate: boolean;
+  /** True when stored importance is 0 (positioned visually at 1.00 until rated/nudged). */
+  isUnrated: boolean;
+  /** Assigned queue zone after partitioning by threshold & leeway. */
+  zone: PriorityQueueZone;
+  /** Optional formula score retained for compatibility / tooltip context. */
+  priority: PriorityScoreResult;
+}
+
+export interface PriorityQueueZones {
+  actionable: PriorityQueueEntry[];
+  upcoming: PriorityQueueEntry[];
+  belowThreshold: PriorityQueueEntry[];
+  aboveThreshold: PriorityQueueEntry[];
+  all: PriorityQueueEntry[];
+  importanceLadder: PriorityQueueEntry[];
 }
 
 export interface ImportancePreviewState {
@@ -153,42 +167,18 @@ export interface PriorityInsertPreview {
   itemId: string;
   itemTitle: string;
   importance: number;
-  priority: PriorityScoreResult;
-  /** 0-based gap index in `priorityQueueItems` (0 = before first card, entries.length = after last card). */
+  queueImportance: number;
+  zone: PriorityQueueZone;
+  /** 0-based gap index within the target zone (`actionable`, `upcoming`, or `belowThreshold`). */
   insertSlot: number;
-  /** 1-based predicted rank among visible Priority Queue items. */
+  /** 1-based predicted rank within the target zone. */
   predictedRank: number;
-  /** Index of the item's existing card in `priorityQueueItems`, or -1 if not currently shown. */
+  /** Index of the item's existing card in the target zone, or -1 if not currently in it. */
   currentIndex: number;
   /** Whether the item belongs in the active Priority Queue (false for frozen/blocked/closed/kanban/folder reference previews). */
   eligibleForQueue: boolean;
-  /** Whether the previewed score falls below the active `priorityMinScore` threshold. */
+  /** Whether the previewed importance falls below the active `priorityMinScore` threshold. */
   belowThreshold: boolean;
-}
-
-function priorityEntryStatusTier(e: PriorityQueueSortable): number {
-  if (e.reviewNeeded) return 6;
-  if (e.qaNeeded) return 5;
-  if (e.inProgress) return 4;
-  if (e.ready) return 3;
-  if (e.dueNow) return 2;
-  if (e.dueUpcoming) return 1;
-  return 0;
-}
-
-function comparePriorityQueueEntries(a: PriorityQueueSortable, b: PriorityQueueSortable): number {
-  if (b.priority.score !== a.priority.score) {
-    return b.priority.score - a.priority.score;
-  }
-  const tierDiff = priorityEntryStatusTier(b) - priorityEntryStatusTier(a);
-  if (tierDiff !== 0) return tierDiff;
-  if (a.startDate && b.startDate && a.startDate !== b.startDate) {
-    return a.startDate.localeCompare(b.startDate);
-  }
-  if (b.dependantCount !== a.dependantCount) {
-    return b.dependantCount - a.dependantCount;
-  }
-  return a.treeOrder - b.treeOrder;
 }
 
 export interface VisibleTreeRow {
@@ -1242,6 +1232,7 @@ export class AppViewState {
       dependantsById: computed,
       visibleTreeRows: computed,
       reviewableItemIds: computed,
+      priorityQueueZones: computed,
       priorityQueueAllItems: computed,
       priorityQueueItems: computed,
       priorityInsertPreview: computed,
@@ -1993,18 +1984,23 @@ export class AppViewState {
   }
 
   /**
-   * Unfiltered active Priority Queue entries ranked by:
-   * computed priority score (selected formula of start date, horizon/period, and importance)
-   * -> status tier -> earliest start date -> unblocks count (desc) -> tree order.
+   * Partitioned Priority Queue zones (Horizon pushes beyond-cutoff leeway items into the Leeway group; never hides):
+   * 1. `actionable` (importance >= threshold, no leeway or leeway <= horizon) — sorted by importance
+   * 2. `upcoming` (importance >= threshold, leeway > horizon) — sorted by earliest leeway asc
+   * 3. `belowThreshold` (importance < threshold) — sorted by importance
+   *
+   * Also includes the currently focused plain tree Note (if active & unfrozen) as a temporary
+   * 1.00 candidate so it can be nudged up/down and promoted to an Issue on first nudge.
    */
-  get priorityQueueAllItems(): PriorityQueueEntry[] {
+  get priorityQueueZones(): PriorityQueueZones {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
     const dependants = this.dependantsById;
     const kanbanTaskIds = this.kanbanLinkedTaskIds;
     const today = todayIso();
     const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
-    const entries: PriorityQueueEntry[] = [];
+    const focalId = this.focalItemId;
+    const candidates: PriorityQueueEntry[] = [];
     const visited = new Set<string>();
     let order = 0;
 
@@ -2029,18 +2025,20 @@ export class AppViewState {
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
 
         if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
-          const startDateStr = node.leewayUntil;
-          const dueNow = Boolean(startDateStr && startDateStr <= today);
-          const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
-
           const openBlockers = node.dependsOnIds.filter((depId) => {
             const dep = this.getDepNode(depId);
             return Boolean(dep && !this.isEffectivelyDone(depId));
           });
           if (openBlockers.length === 0) {
+            const startDateStr = node.leewayUntil;
+            const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
+            const dueNow = Boolean(startDateStr && startDateStr <= today);
+            const dueUpcoming = Boolean(startDateStr && !dueNow);
+            const queueImportance = effectiveQueueImportance(node.importance);
             const priority = this.computeNodePriority(node, today);
             const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
-            entries.push({
+            candidates.push({
+              id: node.id,
               item: node,
               chain,
               fromPeriodicHost,
@@ -2054,10 +2052,46 @@ export class AppViewState {
               dependantCount: (dependants.get(node.id) || []).length,
               agents: this.getAgentsForNode(node.id),
               startDate: startDateStr || "",
+              queueImportance,
+              leewayBucket: bucket,
+              isNoteCandidate: false,
+              isUnrated: isUnratedImportance(node.importance),
+              zone: "actionable",
               priority,
               treeOrder: order++,
             });
           }
+        } else if (
+          node.nodeKind === "note" &&
+          node.id === focalId &&
+          !effFrozen &&
+          !node.url
+        ) {
+          const queueImportance = effectiveQueueImportance(0);
+          const priority = this.computeNodePriority(node, today, { importance: queueImportance });
+          candidates.push({
+            id: node.id,
+            item: node,
+            chain,
+            fromPeriodicHost: false,
+            hot: false,
+            reviewNeeded: false,
+            qaNeeded: false,
+            inProgress: false,
+            ready: false,
+            dueNow: false,
+            dueUpcoming: false,
+            dependantCount: 0,
+            agents: [],
+            startDate: "",
+            queueImportance,
+            leewayBucket: "actionable",
+            isNoteCandidate: true,
+            isUnrated: true,
+            zone: "actionable",
+            priority,
+            treeOrder: order++,
+          });
         }
 
         const nextChain = node.title ? [...chain, node.title] : chain;
@@ -2068,15 +2102,33 @@ export class AppViewState {
 
     walk(TREE_ROOT_ID, [], false, false);
 
-    entries.sort(comparePriorityQueueEntries);
+    const partitioned = partitionPriorityQueue(candidates, this.priorityMinScore);
+    const actionable = partitioned.actionable.map((e) => ({ ...e, zone: "actionable" as const }));
+    const upcoming = partitioned.upcoming.map((e) => ({ ...e, zone: "upcoming" as const }));
+    const belowThreshold = partitioned.belowThreshold.map((e) => ({
+      ...e,
+      zone: "belowThreshold" as const,
+    }));
+    const aboveThreshold = [...actionable, ...upcoming];
+    const all = [...aboveThreshold, ...belowThreshold];
+    const importanceLadder = [...actionable, ...belowThreshold];
 
-    return entries;
+    return {
+      actionable,
+      upcoming,
+      belowThreshold,
+      aboveThreshold,
+      all,
+      importanceLadder,
+    };
+  }
+
+  get priorityQueueAllItems(): PriorityQueueEntry[] {
+    return this.priorityQueueZones.all;
   }
 
   get priorityQueueItems(): PriorityQueueEntry[] {
-    const all = this.priorityQueueAllItems;
-    if (this.priorityMinScore <= 0) return all;
-    return all.filter((e) => e.priority.score >= this.priorityMinScore);
+    return this.priorityQueueZones.aboveThreshold;
   }
 
   get priorityInsertPreview(): PriorityInsertPreview | null {
@@ -2086,18 +2138,21 @@ export class AppViewState {
     if (!node) return null;
 
     const importance = clampImportance(preview.importance);
+    const queueImportance = effectiveQueueImportance(importance);
     const today = todayIso();
-    const priority = this.computeNodePriority(node, today, { importance });
-    const allEntries = this.priorityQueueAllItems;
-    const existingEntry = allEntries.find((e) => e.item.id === node.id) ?? null;
+    const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
+    const zones = this.priorityQueueZones;
+    const existingEntry = zones.all.find((e) => e.item.id === node.id) ?? null;
 
     let hypothetical: PriorityQueueSortable;
     let eligibleForQueue = false;
+    let leewayBucket: "actionable" | "upcoming" = "actionable";
 
     if (existingEntry) {
+      leewayBucket = existingEntry.leewayBucket;
       hypothetical = {
         ...existingEntry,
-        priority,
+        queueImportance,
       };
       eligibleForQueue = true;
     } else {
@@ -2125,12 +2180,16 @@ export class AppViewState {
       }
       eligibleForQueue = inActiveUnfrozenTree;
 
-      const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
       const startDateStr = node.isPeriodicSelf ? node.nextDue : node.leewayUntil;
+      const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
+      leewayBucket = bucket;
       const dueNow = Boolean(startDateStr && startDateStr <= today);
-      const dueUpcoming = Boolean(startDateStr && !dueNow && startDateStr <= horizonCutoff);
+      const dueUpcoming = Boolean(startDateStr && !dueNow);
 
       hypothetical = {
+        id: node.id,
+        queueImportance,
+        leewayBucket,
         reviewNeeded: node.isReviewNeeded,
         qaNeeded: node.isQaNeeded,
         inProgress: node.isInProgressExplicit,
@@ -2139,48 +2198,54 @@ export class AppViewState {
         dueUpcoming,
         dependantCount: (this.dependantsById.get(node.id) || []).length,
         startDate: startDateStr || "",
-        priority,
         treeOrder: Number.MAX_SAFE_INTEGER,
       };
     }
 
-    const visible = this.priorityQueueItems;
-    const currentIndex = visible.findIndex((e) => e.item.id === node.id);
-    const belowThreshold = this.priorityMinScore > 0 && priority.score < this.priorityMinScore;
+    const belowThreshold = this.priorityMinScore > 0 && queueImportance < this.priorityMinScore;
+    const targetZone: PriorityQueueZone = belowThreshold
+      ? "belowThreshold"
+      : leewayBucket === "upcoming"
+        ? "upcoming"
+        : "actionable";
+    const zoneList =
+      targetZone === "actionable"
+        ? zones.actionable
+        : targetZone === "upcoming"
+          ? zones.upcoming
+          : zones.belowThreshold;
+    const comparator =
+      targetZone === "upcoming" ? compareUpcomingEntries : compareImportanceEntries;
 
+    const currentIndex = zoneList.findIndex((e) => e.item.id === node.id);
     let newRank = 0;
-    if (belowThreshold) {
-      newRank = currentIndex >= 0 ? visible.length - 1 : visible.length;
-    } else {
-      for (const other of visible) {
-        if (other.item.id === node.id) continue;
-        if (comparePriorityQueueEntries(other, hypothetical) < 0) {
-          newRank += 1;
-        } else {
-          break;
-        }
+    for (const other of zoneList) {
+      if (other.item.id === node.id) continue;
+      if (comparator(other, hypothetical) < 0) {
+        newRank += 1;
+      } else {
+        break;
       }
     }
 
     let insertSlot: number;
-    if (belowThreshold) {
-      insertSlot = visible.length;
-    } else if (currentIndex === -1) {
+    if (currentIndex === -1) {
       insertSlot = newRank;
     } else if (newRank < currentIndex) {
       insertSlot = newRank;
     } else if (newRank > currentIndex) {
       insertSlot = newRank + 1;
     } else {
-      const origScore = existingEntry ? existingEntry.priority.score : priority.score;
-      insertSlot = priority.score < origScore ? currentIndex + 1 : currentIndex;
+      const origScore = existingEntry ? existingEntry.queueImportance : queueImportance;
+      insertSlot = queueImportance < origScore ? currentIndex + 1 : currentIndex;
     }
 
     return {
       itemId: node.id,
       itemTitle: node.title || "Untitled",
       importance,
-      priority,
+      queueImportance,
+      zone: targetZone,
       insertSlot,
       predictedRank: newRank + 1,
       currentIndex,
@@ -2373,20 +2438,40 @@ export class AppViewState {
     const childrenByParent = this.childrenByParentId;
     const ids = new Set<string>();
     const visited = new Set<string>();
-    const walk = (parentId: string) => {
+    const walk = (parentId: string, periodicHostImportance: number) => {
       for (const item of childrenByParent.get(parentId) || []) {
         if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
           continue;
         }
         visited.add(item.id);
-        if (item.isPeriodicSelf) continue;
+        const visibleKids = (childrenByParent.get(item.id) || []).filter(
+          (k) => !k.isArchivedSelf && !(this.hidePrivate && k.isPrivateSelf)
+        );
+        const isBarePeriodicHost = item.isPeriodicSelf && visibleKids.length === 0;
         // A date on an unfrozen item sets leeway. A timed freeze also defers its children.
         const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
-        if (isReviewableNode(item, hasTimedFreeze)) ids.add(item.id);
-        if (!hasTimedFreeze) walk(item.id);
+        if (
+          isReviewableNode(
+            {
+              nodeKind: item.nodeKind,
+              status: item.status,
+              importance: item.importance,
+              inheritedImportance: periodicHostImportance,
+              metadata: item.metadata,
+              isBarePeriodicHost,
+            },
+            hasTimedFreeze
+          )
+        ) {
+          ids.add(item.id);
+        }
+        if (!hasTimedFreeze) {
+          const nextPeriodicImp = item.isPeriodicSelf ? item.importance : periodicHostImportance;
+          walk(item.id, nextPeriodicImp);
+        }
       }
     };
-    walk(TREE_ROOT_ID);
+    walk(TREE_ROOT_ID, 0);
     return ids;
   }
 
@@ -2407,24 +2492,38 @@ export class AppViewState {
     const childrenByParent = this.childrenByParentId;
     const ids = new Set<string>();
     const visited = new Set<string>();
-    const walk = (parentId: string) => {
+    const walk = (parentId: string, periodicHostImportance: number) => {
       for (const item of childrenByParent.get(parentId) || []) {
         if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
           continue;
         }
         visited.add(item.id);
-        if (item.isPeriodicSelf) continue;
+        const visibleKids = (childrenByParent.get(item.id) || []).filter(
+          (k) => !k.isArchivedSelf && !(this.hidePrivate && k.isPrivateSelf)
+        );
+        const isBarePeriodicHost = item.isPeriodicSelf && visibleKids.length === 0;
         const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
+        const reviewSummary = {
+          nodeKind: item.nodeKind,
+          status: item.status,
+          importance: item.importance,
+          inheritedImportance: periodicHostImportance,
+          metadata: item.metadata,
+          isBarePeriodicHost,
+        };
         if (
-          isReviewableNode(item, hasTimedFreeze) ||
-          (sessionSet.has(item.id) && isReviewEligibleIgnoringImportance(item, hasTimedFreeze))
+          isReviewableNode(reviewSummary, hasTimedFreeze) ||
+          (sessionSet.has(item.id) && isReviewEligibleIgnoringImportance(reviewSummary, hasTimedFreeze))
         ) {
           ids.add(item.id);
         }
-        if (!hasTimedFreeze) walk(item.id);
+        if (!hasTimedFreeze) {
+          const nextPeriodicImp = item.isPeriodicSelf ? item.importance : periodicHostImportance;
+          walk(item.id, nextPeriodicImp);
+        }
       }
     };
-    walk(TREE_ROOT_ID);
+    walk(TREE_ROOT_ID, 0);
     return ids;
   }
 

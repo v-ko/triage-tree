@@ -15,6 +15,7 @@ import {
   splitNoteTitleAndBody,
 } from "../model/Note";
 import type { PriorityFormulaId } from "../model/priorityScore";
+import { computeNudgedImportance } from "../model/priorityQueue";
 import {
   clearSelectionState,
   pruneSelection,
@@ -24,6 +25,7 @@ import {
   toggleSelectionItem,
 } from "../model/selection";
 import {
+  addDaysIso,
   BUFFER_ROOT_ID,
   clampImportance,
   clampTomatoes,
@@ -225,33 +227,36 @@ function collectStoreTreeRows(
   const rows: StoreRowSummary[] = [];
   const visited = new Set<string>();
 
-  const walk = (parentId: string, ancestorTimedFreeze: boolean, inPeriodicTemplate: boolean) => {
+  const walk = (parentId: string, ancestorTimedFreeze: boolean, periodicHostImportance: number) => {
     for (const node of TreeNode.sortByRank(childrenByParent.get(parentId) || [])) {
       if (visited.has(node.id)) continue;
       visited.add(node.id);
       const isPeriodicHost = node instanceof Folder && node.isPeriodic;
+      const visibleKids = childrenByParent.get(node.id) || [];
+      const isBarePeriodicHost = isPeriodicHost && visibleKids.length === 0;
       const hasTimedFreeze =
         ancestorTimedFreeze ||
         (!(node instanceof Note) && node.frozen && Boolean(node.leewayUntil));
       const nodeSummary = {
         nodeKind: (node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note") as ItemKind,
         status: node instanceof TaskItem ? node.status : ("" as IssueStatus),
-        importance: node instanceof TaskItem ? node.importance : 0,
+        importance: node instanceof TaskItem || node instanceof Folder ? node.importance : 0,
+        inheritedImportance: periodicHostImportance,
         metadata: node.metadata,
+        isBarePeriodicHost,
       };
       const reviewable =
-        !inPeriodicTemplate &&
-        !isPeriodicHost &&
-        (isReviewableNode(nodeSummary, hasTimedFreeze) ||
-          (sessionIds.has(node.id) &&
-            isReviewEligibleIgnoringImportance(nodeSummary, hasTimedFreeze)));
+        isReviewableNode(nodeSummary, hasTimedFreeze) ||
+        (sessionIds.has(node.id) &&
+          isReviewEligibleIgnoringImportance(nodeSummary, hasTimedFreeze));
       rows.push({ id: node.id, reviewable });
       if (!collapsedIds.has(node.id)) {
-        walk(node.id, hasTimedFreeze, inPeriodicTemplate || isPeriodicHost);
+        const nextPeriodicImp = isPeriodicHost ? node.importance : periodicHostImportance;
+        walk(node.id, hasTimedFreeze, nextPeriodicImp);
       }
     }
   };
-  walk(TREE_ROOT_ID, false, false);
+  walk(TREE_ROOT_ID, false, 0);
   return rows;
 }
 
@@ -2344,6 +2349,25 @@ class TreeActions {
   selectPriorityEntry(state: AppViewState, id: string, openDetail?: boolean): void {
     this.revealAndSelect(state, id, { openDetail });
     state.treeScrollRequest = { itemId: id };
+  }
+
+  @action
+  nudgePriorityItem(state: AppViewState, id: string, direction: "up" | "down"): boolean {
+    const ladder = state.priorityQueueZones.importanceLadder.map((e) => ({
+      id: e.id,
+      score: e.queueImportance,
+      belowThreshold: e.zone === "belowThreshold",
+    }));
+    const nextImportance = computeNudgedImportance(ladder, id, direction, state.priorityMinScore);
+    if (nextImportance === null) return false;
+    this.setImportance(state, id, nextImportance);
+    return true;
+  }
+
+  @action
+  skipForToday(state: AppViewState, id: string): void {
+    const tomorrow = addDaysIso(1, todayIso());
+    this.setDueDate(state, id, tomorrow);
   }
 
   @action

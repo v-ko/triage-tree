@@ -1,17 +1,14 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
-import { AppViewState } from "../AppViewState";
+import { AppViewState, type PriorityQueueEntry, type PriorityQueueZone } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
+import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { treeActions } from "../actions/tree";
 import { findSelectedKanbanColumn } from "../model/Kanban";
-import { PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
-import {
-  formatFormulaTooltip,
-  getPriorityFormula,
-  PRIORITY_FORMULAS,
-  type PriorityFormulaId,
-} from "../model/priorityScore";
-import { KanbanAddIcon, SunIcon } from "./Icons";
+import { computeNudgedImportance } from "../model/priorityQueue";
+import { formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
+import { CopyIcon, KanbanAddIcon, SunIcon } from "./Icons";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { DragPayload } from "./TreePane";
 
@@ -20,31 +17,165 @@ interface PriorityPaneProps {
   dragRef: React.MutableRefObject<DragPayload | null>;
 }
 
+interface CardContextMenuState {
+  entry: PriorityQueueEntry;
+  x: number;
+  y: number;
+}
+
+const PIN_REFLOW_DELAY_MS = 900;
+const PIN_REFLOW_TRANSITION_MS = 240;
+
 export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, dragRef }) => {
   const [showPolicy, setShowPolicy] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<CardContextMenuState | null>(null);
+  const [ctxPos, setCtxPos] = useState<{ top: number; left: number } | null>(null);
+  const [nudgeTick, setNudgeTick] = useState(0);
+
   const listRef = useRef<HTMLDivElement | null>(null);
+  const topSpacerRef = useRef<HTMLDivElement | null>(null);
+  const botSpacerRef = useRef<HTMLDivElement | null>(null);
   const insertLineRef = useRef<HTMLDivElement | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef<number | null>(null);
   const wasPreviewingRef = useRef<boolean>(false);
-  const allEntries = state.priorityQueueAllItems;
-  const entries = state.priorityQueueItems;
+
+  const pinRef = useRef<{ itemId: string; anchorOffset: number } | null>(null);
+  const reflowTimerRef = useRef<number | null>(null);
+  const reflowCleanupTimerRef = useRef<number | null>(null);
+
+  const zones = state.priorityQueueZones;
+  const { actionable, upcoming, belowThreshold, aboveThreshold, all, importanceLadder } = zones;
   const kanbanCount = state.kanbanLinkedTaskIds.size;
   const targetKanbanCol = findSelectedKanbanColumn(state.kanbanColumns);
   const kanbanTargetTitle = targetKanbanCol
     ? `Add to Kanban ("${targetKanbanCol.title}")`
     : 'Add to Kanban ("Selected")';
-  const activeFormula = getPriorityFormula(state.priorityFormula);
   const thresholdActive = state.priorityMinScore > 0;
+  const activeHorizonLabel =
+    PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ??
+    state.priorityHorizon;
   const bufferTotal = state.bufferTotalCount;
   const unratedTotal = state.reviewableItemIds.size;
   const insertPreview = state.priorityInsertPreview;
-  const showInsertLine = Boolean(
-    insertPreview &&
-      (entries.length > 0 || (thresholdActive && allEntries.length > 0 && !insertPreview.belowThreshold))
-  );
+  const showInsertLine = Boolean(insertPreview && (all.length > 0 || insertPreview.eligibleForQueue));
   const previewItemId = insertPreview?.itemId ?? null;
+  const previewZone = insertPreview?.zone ?? null;
   const previewSlot = insertPreview?.insertSlot ?? -1;
 
+  const ladderItems = importanceLadder.map((e) => ({
+    id: e.id,
+    score: e.queueImportance,
+    belowThreshold: e.zone === "belowThreshold",
+  }));
+
+  const orderSignature = all
+    .map((e) => `${e.id}:${e.zone}:${e.queueImportance}`)
+    .join("|");
+
+  const clearPin = useCallback((animate: boolean) => {
+    if (reflowTimerRef.current !== null) {
+      window.clearTimeout(reflowTimerRef.current);
+      reflowTimerRef.current = null;
+    }
+    if (reflowCleanupTimerRef.current !== null) {
+      window.clearTimeout(reflowCleanupTimerRef.current);
+      reflowCleanupTimerRef.current = null;
+    }
+    pinRef.current = null;
+    const topEl = topSpacerRef.current;
+    const botEl = botSpacerRef.current;
+    if (!topEl || !botEl) return;
+
+    const curTop = parseFloat(topEl.style.height) || 0;
+    const curBot = parseFloat(botEl.style.height) || 0;
+    if (curTop === 0 && curBot === 0) {
+      topEl.classList.remove("is-reflowing");
+      botEl.classList.remove("is-reflowing");
+      return;
+    }
+
+    if (animate) {
+      topEl.classList.add("is-reflowing");
+      botEl.classList.add("is-reflowing");
+      topEl.style.height = "0px";
+      botEl.style.height = "0px";
+      reflowCleanupTimerRef.current = window.setTimeout(() => {
+        topEl.classList.remove("is-reflowing");
+        botEl.classList.remove("is-reflowing");
+        reflowCleanupTimerRef.current = null;
+      }, PIN_REFLOW_TRANSITION_MS);
+    } else {
+      topEl.classList.remove("is-reflowing");
+      botEl.classList.remove("is-reflowing");
+      topEl.style.height = "0px";
+      botEl.style.height = "0px";
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (reflowTimerRef.current !== null) window.clearTimeout(reflowTimerRef.current);
+      if (reflowCleanupTimerRef.current !== null) window.clearTimeout(reflowCleanupTimerRef.current);
+    };
+  }, []);
+
+  // Release stationary pin smoothly when selection moves to a different item or pane collapses
+  useEffect(() => {
+    if (state.priorityCollapsed) {
+      clearPin(false);
+      return;
+    }
+    if (pinRef.current && state.focalItemId !== pinRef.current.itemId) {
+      clearPin(true);
+    }
+  }, [state.priorityCollapsed, state.focalItemId, clearPin]);
+
+  // Keep the nudged card stationary under the pointer/thumb, including top/bottom edge cases
+  useLayoutEffect(() => {
+    const pin = pinRef.current;
+    const listEl = listRef.current;
+    const topEl = topSpacerRef.current;
+    const botEl = botSpacerRef.current;
+    if (!pin || !listEl || !topEl || !botEl || state.priorityCollapsed) return;
+
+    const cardEl = listEl.querySelector<HTMLElement>(
+      `.priority-card[data-id="${CSS.escape(pin.itemId)}"]`
+    );
+    if (!cardEl) {
+      clearPin(false);
+      return;
+    }
+
+    const curTopPad = parseFloat(topEl.style.height) || 0;
+    const curBotPad = parseFloat(botEl.style.height) || 0;
+    const cardViewportTop =
+      cardEl.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+    const natTop = cardViewportTop + listEl.scrollTop - curTopPad;
+    const natContentH = listEl.scrollHeight - curTopPad - curBotPad;
+
+    let nextTopPad = 0;
+    let nextScrollTop = 0;
+    if (natTop >= pin.anchorOffset) {
+      nextTopPad = 0;
+      nextScrollTop = natTop - pin.anchorOffset;
+    } else {
+      nextTopPad = pin.anchorOffset - natTop;
+      nextScrollTop = 0;
+    }
+    const nextBotPad = Math.max(
+      0,
+      nextScrollTop + listEl.clientHeight - (nextTopPad + natContentH)
+    );
+
+    topEl.classList.remove("is-reflowing");
+    botEl.classList.remove("is-reflowing");
+    topEl.style.height = `${Math.round(nextTopPad)}px`;
+    botEl.style.height = `${Math.round(nextBotPad)}px`;
+    listEl.scrollTop = Math.round(nextScrollTop);
+  }, [orderSignature, nudgeTick, state.priorityCollapsed, clearPin]);
+
+  // Auto-scroll to insertion preview line while dragging Importance in the tree
   useLayoutEffect(() => {
     const listEl = listRef.current;
     if (!listEl || state.priorityCollapsed) {
@@ -65,7 +196,10 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         const viewH = listEl.clientHeight;
         const maxScroll = Math.max(0, listEl.scrollHeight - viewH);
         if (maxScroll > 0 && viewH > 0) {
-          const lineY = lineEl.offsetTop;
+          const lineY =
+            lineEl.getBoundingClientRect().top -
+            listEl.getBoundingClientRect().top +
+            listEl.scrollTop;
           const curTop = listEl.scrollTop;
           const margin = Math.min(Math.floor(viewH * 0.35), 120);
           let nextTop = curTop;
@@ -89,7 +223,82 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         savedScrollTopRef.current = null;
       }
     }
-  }, [state.priorityCollapsed, showInsertLine, previewItemId, previewSlot, entries.length]);
+  }, [state.priorityCollapsed, showInsertLine, previewItemId, previewZone, previewSlot, all.length]);
+
+  // Context menu positioning & dismiss handlers
+  useLayoutEffect(() => {
+    if (!ctxMenu) {
+      setCtxPos(null);
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const estW = 216;
+    const estH = ctxMenu.entry.zone === "actionable" ? 136 : 92;
+    let left = ctxMenu.x;
+    let top = ctxMenu.y;
+    if (left + estW > vw - 10) left = Math.max(10, vw - estW - 10);
+    if (top + estH > vh - 10) top = Math.max(10, vh - estH - 10);
+    setCtxPos({ top, left });
+  }, [ctxMenu]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onPointerDown = (e: MouseEvent) => {
+      if (ctxMenuRef.current?.contains(e.target as Node)) return;
+      close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
+
+  const handleNudge = (e: React.MouseEvent, itemId: string, direction: "up" | "down") => {
+    e.stopPropagation();
+    const listEl = listRef.current;
+    if (listEl) {
+      const cardEl = listEl.querySelector<HTMLElement>(
+        `.priority-card[data-id="${CSS.escape(itemId)}"]`
+      );
+      if (cardEl) {
+        if (reflowCleanupTimerRef.current !== null) {
+          window.clearTimeout(reflowCleanupTimerRef.current);
+          reflowCleanupTimerRef.current = null;
+        }
+        topSpacerRef.current?.classList.remove("is-reflowing");
+        botSpacerRef.current?.classList.remove("is-reflowing");
+        const anchorOffset =
+          cardEl.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+        pinRef.current = { itemId, anchorOffset };
+      }
+    }
+
+    const moved = treeActions.nudgePriorityItem(state, itemId, direction);
+    if (moved) {
+      setNudgeTick((t) => t + 1);
+    }
+
+    if (reflowTimerRef.current !== null) {
+      window.clearTimeout(reflowTimerRef.current);
+    }
+    reflowTimerRef.current = window.setTimeout(() => {
+      clearPin(true);
+    }, PIN_REFLOW_DELAY_MS);
+  };
+
   const bufferTooltip = (() => {
     if (bufferTotal <= 0) return "";
     const parts: string[] = [];
@@ -110,7 +319,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
 
   const renderInsertLine = () => {
     if (!insertPreview) return null;
-    const scoreText = insertPreview.priority.score.toFixed(1);
+    const scoreText = formatImportancePrecise(insertPreview.queueImportance);
     const label = insertPreview.belowThreshold
       ? `${scoreText} (< ${state.priorityMinScore.toFixed(1)})`
       : insertPreview.eligibleForQueue
@@ -121,6 +330,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
         ref={insertLineRef}
         className={`priority-insert-line ${insertPreview.belowThreshold ? "is-below-threshold" : ""} ${!insertPreview.eligibleForQueue ? "is-reference" : ""}`}
         data-insert-index={insertPreview.insertSlot}
+        data-insert-zone={insertPreview.zone}
         data-predicted-rank={insertPreview.predictedRank}
         data-preview-item-id={insertPreview.itemId}
         data-preview-score={scoreText}
@@ -133,6 +343,335 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     );
   };
 
+  const renderCard = (entry: PriorityQueueEntry, zoneIdx: number, zone: PriorityQueueZone) => {
+    const {
+      item,
+      chain,
+      fromPeriodicHost,
+      hot,
+      reviewNeeded,
+      qaNeeded,
+      inProgress,
+      ready,
+      dueNow,
+      dueUpcoming,
+      dependantCount,
+      agents,
+      queueImportance,
+      isNoteCandidate,
+      isUnrated,
+    } = entry;
+    const isSelected = state.focalItemId === item.id;
+    const isPreviewSource = showInsertLine && insertPreview?.itemId === item.id;
+    const assigneeLabel = item.humanAssignee
+      ? item.isAssigneeSelf
+        ? state.selfName
+        : item.humanAssignee
+      : agents.length > 0
+        ? agents.map((a) => a.name).join(", ")
+        : "";
+    const impTierClass = isUnrated
+      ? "unrated"
+      : queueImportance >= 7
+        ? "high"
+        : queueImportance >= 4
+          ? "mid"
+          : "low";
+    const impLabel = formatImportancePrecise(queueImportance);
+    const impTooltip = isUnrated
+      ? isNoteCandidate
+        ? "Unrated note — positioned at 1.00; nudge ↑/↓ to rate and promote to an issue"
+        : "Unrated — positioned at 1.00; nudge ↑/↓ to rate"
+      : `Importance ${impLabel}`;
+    const showNudgeControls = isSelected && zone !== "upcoming";
+    const canNudgeUp =
+      showNudgeControls &&
+      computeNudgedImportance(ladderItems, item.id, "up", state.priorityMinScore) !== null;
+    const canNudgeDown =
+      showNudgeControls &&
+      computeNudgedImportance(ladderItems, item.id, "down", state.priorityMinScore) !== null;
+
+    return (
+      <React.Fragment key={item.id}>
+        {showInsertLine && previewZone === zone && previewSlot === zoneIdx && renderInsertLine()}
+        <div
+          data-id={item.id}
+          data-zone={zone}
+          className={[
+            "priority-card",
+            isSelected ? "selected" : "",
+            hot ? "is-hot" : "",
+            isPreviewSource ? "is-preview-source" : "",
+            zone === "upcoming" ? "is-upcoming" : "",
+            zone === "belowThreshold" ? "is-below-threshold" : "",
+            isNoteCandidate ? "is-note-candidate" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          draggable={!isNoteCandidate}
+          onDragStart={(e) => {
+            if (isNoteCandidate) return;
+            dragRef.current = {
+              source: "priority",
+              ids: [item.id],
+              title: item.title,
+            };
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", item.id);
+          }}
+          onDragEnd={() => {
+            if (dragRef.current?.source === "priority") {
+              dragRef.current = null;
+            }
+          }}
+          onClick={() => {
+            const active = document.activeElement as HTMLElement | null;
+            if (active && (active.tagName === "INPUT" || active.tagName === "SELECT")) {
+              active.blur();
+            }
+            window.getSelection()?.removeAllRanges();
+            treeActions.selectPriorityEntry(state, item.id);
+          }}
+          onDoubleClick={() => treeActions.selectPriorityEntry(state, item.id, true)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const active = document.activeElement as HTMLElement | null;
+            if (active && (active.tagName === "INPUT" || active.tagName === "SELECT")) {
+              active.blur();
+            }
+            window.getSelection()?.removeAllRanges();
+            treeActions.selectPriorityEntry(state, item.id);
+            setCtxMenu({ entry, x: e.clientX, y: e.clientY });
+          }}
+          title={
+            zone === "actionable"
+              ? "Click to select in tree, double-click for details, right-click to Skip for today, or drag onto Kanban"
+              : "Click to select in tree, double-click for details, or drag onto Kanban"
+          }
+        >
+          {showNudgeControls && (
+            <div
+              className="priority-nudge-controls"
+              onMouseDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="priority-nudge-btn"
+                disabled={!canNudgeUp}
+                aria-label="Raise importance one slot"
+                title={canNudgeUp ? "Move up (raise importance)" : "Already at maximum importance (10.00)"}
+                onClick={(e) => handleNudge(e, item.id, "up")}
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                className="priority-nudge-btn"
+                disabled={!canNudgeDown}
+                aria-label="Lower importance one slot"
+                title={canNudgeDown ? "Move down (lower importance)" : "Already at minimum importance (0.01)"}
+                onClick={(e) => handleNudge(e, item.id, "down")}
+              >
+                ▼
+              </button>
+            </div>
+          )}
+
+          <div className="priority-card-main">
+            <div className="priority-card-top">
+              {zone === "actionable" && <span className="priority-rank">#{zoneIdx + 1}</span>}
+              <span className="priority-card-title">{item.title || "Untitled"}</span>
+              <span
+                className={`priority-val-badge priority-imp-pill ${impTierClass}`}
+                title={impTooltip}
+              >
+                {impLabel}
+              </span>
+            </div>
+
+            {chain.length > 0 && (
+              <div className="priority-card-chain" title={chain.join(" / ")}>
+                {chain.join(" / ")}
+              </div>
+            )}
+
+            {(isNoteCandidate ||
+              hot ||
+              reviewNeeded ||
+              qaNeeded ||
+              inProgress ||
+              ready ||
+              dueNow ||
+              dueUpcoming ||
+              dependantCount > 0 ||
+              assigneeLabel) && (
+              <div className="priority-card-meta">
+                {isNoteCandidate && (
+                  <span
+                    className="priority-badge note-candidate"
+                    title="Selected plain note — nudging ↑/↓ promotes it to an issue"
+                  >
+                    Note
+                  </span>
+                )}
+                {hot && (
+                  <span className="priority-badge hot">
+                    <SunIcon />
+                    <span>Hot</span>
+                  </span>
+                )}
+                {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
+                {!reviewNeeded && qaNeeded && <span className="priority-badge status-qa-needed">QA needed</span>}
+                {!reviewNeeded && !qaNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
+                {!reviewNeeded && !qaNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
+                {dueNow && (
+                  <span
+                    className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
+                    title={`Leeway ended ${item.leewayUntil}`}
+                  >
+                    {fromPeriodicHost ? "↻ " : ""}Leeway {item.leewayUntil}
+                  </span>
+                )}
+                {dueUpcoming && (
+                  <span
+                    className="priority-badge upcoming"
+                    title={`Leeway until ${item.leewayUntil}`}
+                  >
+                    {fromPeriodicHost ? "↻ " : ""}Until {item.leewayUntil}
+                  </span>
+                )}
+                {dependantCount > 0 && (
+                  <span className="priority-badge unblocks">
+                    Unblocks {dependantCount}
+                  </span>
+                )}
+                {assigneeLabel && (
+                  <span className="priority-badge assignee" title={`Assigned: ${assigneeLabel}`}>
+                    {assigneeLabel}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {!isNoteCandidate && (
+            <div className="priority-card-actions">
+              <button
+                type="button"
+                className="priority-kanban-btn"
+                title={kanbanTargetTitle}
+                aria-label={kanbanTargetTitle}
+                onMouseDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  kanbanActions.addTaskToSelectedColumn(state, item.id);
+                }}
+              >
+                <KanbanAddIcon />
+              </button>
+              <StatusMenuButton
+                state={state}
+                item={item}
+                reviewable={state.reviewableItemIds.has(item.id)}
+              />
+            </div>
+          )}
+        </div>
+      </React.Fragment>
+    );
+  };
+
+  const renderZone = (entries: readonly PriorityQueueEntry[], zone: PriorityQueueZone) => (
+    <>
+      {entries.map((entry, idx) => renderCard(entry, idx, zone))}
+      {showInsertLine && previewZone === zone && previewSlot >= entries.length && renderInsertLine()}
+    </>
+  );
+
+  const ctxMenuPortal =
+    ctxMenu && ctxPos
+      ? createPortal(
+          <div
+            ref={ctxMenuRef}
+            className="status-menu priority-ctx-menu"
+            role="menu"
+            style={{ top: `${ctxPos.top}px`, left: `${ctxPos.left}px` }}
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            {ctxMenu.entry.zone === "actionable" && !ctxMenu.entry.dueUpcoming && (
+              <>
+                <button
+                  type="button"
+                  className="status-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    const id = ctxMenu.entry.id;
+                    setCtxMenu(null);
+                    treeActions.skipForToday(state, id);
+                  }}
+                >
+                  <span className="priority-ctx-icon">⏭</span>
+                  <span className="status-menu-label">Skip for today</span>
+                  <span className="priority-ctx-hint">Tomorrow</span>
+                </button>
+                <div className="status-menu-sep" />
+              </>
+            )}
+            {!ctxMenu.entry.isNoteCandidate && (
+              <button
+                type="button"
+                className="status-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const id = ctxMenu.entry.id;
+                  setCtxMenu(null);
+                  kanbanActions.addTaskToSelectedColumn(state, id);
+                }}
+              >
+                <span className="priority-ctx-icon">
+                  <KanbanAddIcon />
+                </span>
+                <span className="status-menu-label">{kanbanTargetTitle}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="status-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const id = ctxMenu.entry.id;
+                setCtxMenu(null);
+                void copyItemRefsToClipboard(state, [id]);
+              }}
+            >
+              <span className="priority-ctx-icon">
+                <CopyIcon />
+              </span>
+              <span className="status-menu-label">Copy reference</span>
+              <span className="priority-ctx-hint">Ctrl+C</span>
+            </button>
+            <button
+              type="button"
+              className="status-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const id = ctxMenu.entry.id;
+                setCtxMenu(null);
+                treeActions.selectPriorityEntry(state, id, true);
+              }}
+            >
+              <span className="priority-ctx-icon">✎</span>
+              <span className="status-menu-label">Open details</span>
+            </button>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <aside
       className={`buffer-pane priority-pane ${state.priorityCollapsed ? "collapsed" : ""}`}
@@ -144,17 +683,17 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           className="buffer-count"
           title={
             thresholdActive
-              ? `Showing ${entries.length} of ${allEntries.length} items with priority ≥ ${state.priorityMinScore.toFixed(1)}`
-              : `${entries.length} active item${entries.length === 1 ? "" : "s"}`
+              ? `${aboveThreshold.length} above threshold ≥ ${state.priorityMinScore.toFixed(1)} (${all.length} active total)`
+              : `${all.length} active item${all.length === 1 ? "" : "s"}`
           }
         >
-          {thresholdActive ? `${entries.length}/${allEntries.length}` : entries.length}
+          {thresholdActive ? `${aboveThreshold.length}/${all.length}` : all.length}
         </span>
         <div className="spacer" />
         <button
           className={`hdr-btn icon-btn priority-info-btn ${showPolicy ? "active" : ""}`}
           type="button"
-          title="Priority queue ordering, formulas & filtering policy"
+          title="Priority queue ordering & threshold policy"
           aria-pressed={showPolicy}
           onClick={() => setShowPolicy((prev) => !prev)}
         >
@@ -173,7 +712,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
       <div className="priority-controls">
         <div
           className="priority-control-row"
-          title="Filter queue to items with priority score ≥ threshold — shift it up or down to match available work time."
+          title="Set importance threshold — items below stay visible and dimmed under the cutoff line."
         >
           <label className="priority-horizon-label" htmlFor="priority-threshold-slider">
             Threshold
@@ -194,97 +733,49 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             disabled={!thresholdActive}
             title={
               thresholdActive
-                ? `Filtering to priority ≥ ${state.priorityMinScore.toFixed(1)} — click to reset to All`
-                : "Showing all scores (0.0+)"
+                ? `Threshold at ≥ ${state.priorityMinScore.toFixed(1)} — click to reset to All`
+                : "No threshold active (0.0+)"
             }
             onClick={() => treeActions.setPriorityMinScore(state, 0)}
           >
             {thresholdActive ? `≥ ${state.priorityMinScore.toFixed(1)}` : "All"}
           </button>
         </div>
-
-        <div className="priority-control-row">
-          <label className="priority-horizon-label" htmlFor="priority-formula-select">
-            Formula
-          </label>
-          <select
-            id="priority-formula-select"
-            className="priority-formula-select"
-            value={state.priorityFormula}
-            title={formatFormulaTooltip(activeFormula)}
-            onChange={(e) =>
-              treeActions.setPriorityFormula(state, e.target.value as PriorityFormulaId)
-            }
-          >
-            {PRIORITY_FORMULAS.map((f) => (
-              <option key={f.id} value={f.id} title={formatFormulaTooltip(f)}>
-                {f.letter} — {f.name}
-              </option>
-            ))}
-          </select>
-          <span
-            className="priority-formula-hint"
-            title={formatFormulaTooltip(activeFormula)}
-            aria-label={`Active formula: ${activeFormula.name}`}
-          >
-            ?
-          </span>
-        </div>
       </div>
 
       {showPolicy && (
         <div className="priority-policy-box">
           <div className="priority-policy-section">
-            <div className="priority-policy-heading">Included</div>
-            <p className="priority-policy-text">
-              All open, unfrozen tree issues (excluding template children). The{" "}
-              <strong>Horizon</strong> in the top menubar (
-              {PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ??
-                state.priorityHorizon}
-              ) scales Leeway bars and upcoming leeway badges. Shift the <strong>Threshold</strong>{" "}
-              slider to filter by minimum priority score. Excludes done/rejected, archived, hidden
-              private, deferred/frozen (❄), blocked
-              {kanbanCount > 0 ? `, and ${kanbanCount} on Kanban` : ", and items on Kanban"}.
-            </p>
-          </div>
-          <div className="priority-policy-section">
-            <div className="priority-policy-heading">Score Formulas (τ = Δt / P)</div>
-            <p className="priority-policy-text">
-              Each card shows <code>f(Δt, I)=score</code> where <code>Δt</code> is days of leeway
-              remaining (negative = past leeway), <code>P</code> is its period or leeway span, and{" "}
-              <code>I</code> is importance (0–10). Blended formulas score <code>I</code> when leeway
-              is unset; <code>i</code> and <code>l</code> pass through Importance or Leeway directly.
-            </p>
-            <ul className="priority-policy-formulas">
-              {PRIORITY_FORMULAS.map((f) => (
-                <li
-                  key={f.id}
-                  className={f.id === state.priorityFormula ? "active" : ""}
-                  title={formatFormulaTooltip(f)}
-                >
-                  <code>{f.letter}</code> <strong>{f.name}</strong>: <code>{f.formulaText}</code>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="priority-policy-section">
-            <div className="priority-policy-heading">Sort Order</div>
+            <div className="priority-policy-heading">Zones</div>
             <ol className="priority-policy-list">
               <li>
-                <strong>Priority score</strong> (high → low) via the active formula.
+                <strong>Actionable (≥ threshold):</strong> no leeway or leeway within{" "}
+                <strong>{activeHorizonLabel}</strong>, ranked by <strong>Importance</strong>.
+                Right-click any item whose leeway is up to <strong>Skip for today</strong>{" "}
+                (sets leeway until tomorrow).
               </li>
               <li>
-                <strong>Status / readiness</strong>: Review needed → QA needed → In progress → Ready → No leeway left → Leeway within horizon → Draft.
+                <strong>Leeway (≥ threshold):</strong> items with leeway beyond{" "}
+                <strong>{activeHorizonLabel}</strong>, ordered by earliest leeway first (never
+                hidden — freeze long-horizon items you don&apos;t want shown).
               </li>
               <li>
-                <strong>Earliest leeway cutoff</strong>, then <strong>Unblocks count</strong>, then{" "}
-                <strong>Tree order</strong>.
+                <strong>Below threshold:</strong> dimmed items under the cutoff line, ranked by{" "}
+                <strong>Importance</strong>.
               </li>
             </ol>
           </div>
+          <div className="priority-policy-section">
+            <div className="priority-policy-heading">Relative Ranking &amp; Unrated Items</div>
+            <p className="priority-policy-text">
+              Unrated items (and the currently selected plain note) appear at <code>1.00</code>.
+              Select a card and click <strong>▲ / ▼</strong> to nudge it past its neighbor at the
+              midpoint value while the card stays pinned in place.
+            </p>
+          </div>
           <div className="priority-policy-hint">
-            Drag any card onto Kanban or click its Kanban button to queue it for work (removes it
-            from this list).
+            Excludes done/rejected, archived, hidden private, frozen (❄), blocked
+            {kanbanCount > 0 ? `, and ${kanbanCount} on Kanban` : ", and items on Kanban"}.
           </div>
         </div>
       )}
@@ -310,191 +801,52 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           <span>Unrated {unratedTotal}</span>
         </span>
       </div>
-      <div className="buffer-list priority-list" ref={listRef}>
-        {entries.length === 0 ? (
-          <>
-            {showInsertLine && renderInsertLine()}
-            <div className="priority-empty">
-              {thresholdActive && allEntries.length > 0 ? (
+
+      <div className="priority-list" ref={listRef}>
+        <div ref={topSpacerRef} className="priority-pin-spacer" aria-hidden="true" />
+        <div className="priority-list-items">
+          {all.length === 0 ? (
+            <>
+              {showInsertLine && renderInsertLine()}
+              <div className="priority-empty">No active items in the tree.</div>
+            </>
+          ) : (
+            <>
+              {renderZone(actionable, "actionable")}
+
+              {(upcoming.length > 0 || (showInsertLine && previewZone === "upcoming")) && (
                 <>
-                  <div>
-                    No items with priority ≥ {state.priorityMinScore.toFixed(1)} ({allEntries.length}{" "}
-                    below threshold).
+                  <div className="priority-section-divider is-upcoming">
+                    <span className="priority-section-label">
+                      Leeway · beyond {activeHorizonLabel}
+                    </span>
+                    <span className="priority-section-count">{upcoming.length}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="hdr-btn priority-empty-reset"
-                    onClick={() => treeActions.setPriorityMinScore(state, 0)}
-                  >
-                    Show all
-                  </button>
+                  {renderZone(upcoming, "upcoming")}
                 </>
-              ) : (
-                "No active items in the tree."
               )}
-            </div>
-          </>
-        ) : (
-          <>
-            {entries.map((entry, idx) => {
-              const {
-                item,
-                chain,
-                fromPeriodicHost,
-                hot,
-                reviewNeeded,
-                qaNeeded,
-                inProgress,
-                ready,
-                dueNow,
-                dueUpcoming,
-                dependantCount,
-                agents,
-                priority,
-              } = entry;
-              const isSelected = state.selectedId === item.id;
-              const isPreviewSource = showInsertLine && insertPreview?.itemId === item.id;
-              const assigneeLabel = item.humanAssignee
-                ? item.isAssigneeSelf
-                  ? state.selfName
-                  : item.humanAssignee
-                : agents.length > 0
-                  ? agents.map((a) => a.name).join(", ")
-                  : "";
-              const scoreTierClass =
-                priority.score >= 7 ? "high" : priority.score >= 4 ? "mid" : "low";
-              const startArgClass =
-                priority.daysToStart === null
-                  ? "empty"
-                  : dueNow
-                    ? "ripened"
-                    : fromPeriodicHost
-                      ? "periodic"
-                      : "due";
-              const impArgClass = item.importance > 0 ? "has-value" : "empty";
 
-              return (
-                <React.Fragment key={item.id}>
-                  {showInsertLine && insertPreview?.insertSlot === idx && renderInsertLine()}
-                  <div
-                    data-id={item.id}
-                    className={`priority-card ${isSelected ? "selected" : ""} ${hot ? "is-hot" : ""} ${isPreviewSource ? "is-preview-source" : ""}`}
-                    draggable
-                    onDragStart={(e) => {
-                      dragRef.current = {
-                        source: "priority",
-                        ids: [item.id],
-                        title: item.title,
-                      };
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", item.id);
-                    }}
-                    onDragEnd={() => {
-                      if (dragRef.current?.source === "priority") {
-                        dragRef.current = null;
-                      }
-                    }}
-                    onClick={() => treeActions.selectPriorityEntry(state, item.id)}
-                    onDoubleClick={() => treeActions.selectPriorityEntry(state, item.id, true)}
-                    title="Click to select in tree, double-click for details, or drag onto Kanban"
-                  >
-                    <div className="priority-card-main">
-                      <div className="priority-card-top">
-                        <span className="priority-rank">#{idx + 1}</span>
-                        <span className="priority-card-title">{item.title || "Untitled"}</span>
-                        <span className="priority-formula-expr" title={priority.tooltip}>
-                          <span className="priority-formula-punct">{priority.letter}(</span>
-                          <span className={`priority-val-badge arg-start ${startArgClass}`}>
-                            {priority.deltaLabel}
-                          </span>
-                          <span className="priority-formula-punct">,</span>
-                          <span className={`priority-val-badge arg-imp ${impArgClass}`}>
-                            {priority.impLabel}
-                          </span>
-                          <span className="priority-formula-punct">)=</span>
-                          <span className={`priority-val-badge arg-result ${scoreTierClass}`}>
-                            {priority.scoreLabel}
-                          </span>
-                        </span>
-                      </div>
-
-                      {chain.length > 0 && (
-                        <div className="priority-card-chain" title={chain.join(" / ")}>
-                          {chain.join(" / ")}
-                        </div>
-                      )}
-
-                      {(hot || reviewNeeded || qaNeeded || inProgress || ready || dueNow || dueUpcoming || dependantCount > 0 || assigneeLabel) && (
-                        <div className="priority-card-meta">
-                          {hot && (
-                            <span className="priority-badge hot">
-                              <SunIcon />
-                              <span>Hot</span>
-                            </span>
-                          )}
-                          {reviewNeeded && <span className="priority-badge status-review-needed">Review needed</span>}
-                          {!reviewNeeded && qaNeeded && <span className="priority-badge status-qa-needed">QA needed</span>}
-                          {!reviewNeeded && !qaNeeded && inProgress && <span className="priority-badge status-in-progress">In progress</span>}
-                          {!reviewNeeded && !qaNeeded && !inProgress && ready && <span className="priority-badge status-ready">Ready</span>}
-                          {dueNow && (
-                            <span
-                              className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
-                              title={`Leeway ended ${item.leewayUntil}`}
-                            >
-                              {fromPeriodicHost ? "↻ " : ""}Leeway {item.leewayUntil}
-                            </span>
-                          )}
-                          {dueUpcoming && (
-                            <span
-                              className="priority-badge upcoming"
-                              title={`Leeway until ${item.leewayUntil}`}
-                            >
-                              {fromPeriodicHost ? "↻ " : ""}Until {item.leewayUntil}
-                            </span>
-                          )}
-                          {dependantCount > 0 && (
-                            <span className="priority-badge unblocks">
-                              Unblocks {dependantCount}
-                            </span>
-                          )}
-                          {assigneeLabel && (
-                            <span className="priority-badge assignee" title={`Assigned: ${assigneeLabel}`}>
-                              {assigneeLabel}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="priority-card-actions">
-                      <button
-                        type="button"
-                        className="priority-kanban-btn"
-                        title={kanbanTargetTitle}
-                        aria-label={kanbanTargetTitle}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          kanbanActions.addTaskToSelectedColumn(state, item.id);
-                        }}
-                      >
-                        <KanbanAddIcon />
-                      </button>
-                      <StatusMenuButton
-                        state={state}
-                        item={item}
-                        reviewable={state.reviewableItemIds.has(item.id)}
-                      />
-                    </div>
+              {thresholdActive && (
+                <>
+                  <div className="priority-threshold-divider" role="separator">
+                    <span className="priority-threshold-line" />
+                    <span className="priority-threshold-pill">
+                      Threshold ≥ {state.priorityMinScore.toFixed(1)}
+                      {belowThreshold.length > 0 ? ` · ${belowThreshold.length} below` : ""}
+                    </span>
+                    <span className="priority-threshold-line" />
                   </div>
-                </React.Fragment>
-              );
-            })}
-            {showInsertLine && (insertPreview?.insertSlot ?? -1) >= entries.length && renderInsertLine()}
-          </>
-        )}
+                  {belowThreshold.length > 0 || (showInsertLine && previewZone === "belowThreshold")
+                    ? renderZone(belowThreshold, "belowThreshold")
+                    : null}
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <div ref={botSpacerRef} className="priority-pin-spacer" aria-hidden="true" />
       </div>
+      {ctxMenuPortal}
     </aside>
   );
 });

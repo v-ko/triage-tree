@@ -1579,26 +1579,15 @@ async function run() {
     assert.equal(prioCards[1].hot, true, "Hot item still displays its Hot badge in the Priority queue");
     assert.ok(!prioTitles.includes("Write release notes"), "Blocked item is excluded from Priority queue");
 
-    // Priority card formula shows function/parens/comma/equals as plain text and both args + result as colored badges
+    // Priority card renders a 2-decimal Importance badge (formula selector removed in favor of pure Importance + Leeway zones)
     assert.equal(
       await page.evaluate(`(() => {
-        const expr = document.querySelector('.priority-card .priority-formula-expr');
-        if (!expr) return false;
-        const punct = [...expr.querySelectorAll('.priority-formula-punct')].map((el) => el.textContent);
-        const start = expr.querySelector('.priority-val-badge.arg-start');
-        const imp = expr.querySelector('.priority-val-badge.arg-imp');
-        const res = expr.querySelector('.priority-val-badge.arg-result');
-        return Boolean(start && imp && res) &&
-          punct.length === 3 &&
-          punct[0].endsWith('(') &&
-          punct[1] === ',' &&
-          punct[2] === ')=' &&
-          getComputedStyle(expr).backgroundColor === 'rgba(0, 0, 0, 0)' &&
-          getComputedStyle(imp).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-          getComputedStyle(res).backgroundColor !== 'rgba(0, 0, 0, 0)';
+        const pill = document.querySelector('.priority-card .priority-imp-pill');
+        return Boolean(pill && /^\\d+\\.\\d{2}$/.test(pill.textContent.trim())) &&
+          !document.getElementById('priority-formula-select');
       })()`),
       true,
-      "Priority formula expression renders arguments and result as badges with plain-text syntax"
+      "Priority card shows 2-decimal Importance badge without formula dropdown"
     );
 
     // Dragging an item's importance slider shows a horizontal insert line in Priority queue,
@@ -1687,7 +1676,7 @@ async function run() {
       list.scrollTop = 0;
     })()`);
 
-    // Test Threshold slider filtering + Reset to All
+    // Test Threshold slider: keeps below-threshold items visible and dimmed under the threshold divider + Reset to All
     const prioCountAll = await page.evaluate(`document.querySelectorAll('.priority-card').length`);
     assert.ok(prioCountAll >= 2);
     await page.evaluate(`(() => {
@@ -1696,35 +1685,67 @@ async function run() {
       setter.call(sl, '9.5');
       sl.dispatchEvent(new Event('input', { bubbles: true }));
       sl.dispatchEvent(new Event('change', { bubbles: true }));
+      sl.focus();
     })()`);
     await waitFor(
-      () => page.evaluate(`document.querySelectorAll('.priority-card').length < ${prioCountAll}`),
-      "threshold slider filtered lower-score priority items"
-    );
-    await page.click(".priority-threshold-val");
-    await waitFor(
-      () => page.evaluate(`document.querySelectorAll('.priority-card').length === ${prioCountAll}`),
-      "threshold reset restored all priority items"
+      () => page.evaluate(`(() => {
+        const divider = document.querySelector('.priority-threshold-divider');
+        const below = document.querySelectorAll('.priority-card.is-below-threshold').length;
+        const total = document.querySelectorAll('.priority-card').length;
+        return Boolean(divider) && below > 0 && total === ${prioCountAll};
+      })()`),
+      "threshold slider placed lower-importance items dimmed below threshold divider"
     );
 
-    // Test Formula switcher (including Importance 'i' & Leeway 'l' passthroughs), Policy box, Priority card status menu, and absence of skip UI
-    const setFormula = (val) => page.evaluate(`(() => {
-      const sel = document.getElementById('priority-formula-select');
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-      setter.call(sel, ${JSON.stringify(val)});
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    // Copy shortcut (Ctrl+C) works even when a non-text control like Threshold slider or Horizon select had focus,
+    // after gutter-click selection, and via Priority card right-click Copy reference.
+    await page.evaluate(`(() => {
+      window.__copiedTexts = [];
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        const orig = navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText = async (txt) => {
+          window.__copiedTexts.push(txt);
+          try { await orig(txt); } catch {}
+        };
+      } else {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: async (txt) => { window.__copiedTexts.push(txt); } },
+        });
+      }
     })()`);
-    await setFormula("i");
+    // Select taskA via row click, focus Threshold slider, then press Ctrl+C -> must still copy taskA ref!
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
     await waitFor(
-      () => page.evaluate(`document.querySelector('.priority-card .priority-formula-expr')?.textContent?.startsWith('i(')`),
-      "Importance passthrough formula active"
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`),
+      "taskA selected in tree"
     );
-    await setFormula("l");
+    await page.evaluate(`document.getElementById('priority-threshold-slider')?.focus()`);
+    await page.press("c", { ctrl: true });
     await waitFor(
-      () => page.evaluate(`document.querySelector('.priority-card .priority-formula-expr')?.textContent?.startsWith('l(')`),
-      "Leeway passthrough formula active"
+      () => page.evaluate(`window.__copiedTexts.some((t) => t.includes(${JSON.stringify(taskA)}) && t.includes('Build smoke runner')) && Boolean(document.querySelector('.status-banner.info')?.textContent?.includes('Copied ref:'))`),
+      "Ctrl+C copied selected item ref even while Threshold slider held focus"
     );
-    await setFormula("e");
+    // Focus Horizon <select>, select taskB via gutter click, and press Ctrl+C
+    await page.evaluate(`document.querySelector('.hdr-horizon-select')?.focus()`);
+    await page.click(`#treePane .row[data-id="${taskB}"] .row-select-col`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"]')?.classList.contains('selected')`),
+      "taskB selected via gutter"
+    );
+    await page.press("c", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`window.__copiedTexts[window.__copiedTexts.length - 1]?.includes(${JSON.stringify(taskB)})`),
+      "Ctrl+C copied taskB ref after Horizon select focus and gutter click"
+    );
+
+    await page.click(".priority-threshold-val");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.priority-threshold-divider') && document.querySelectorAll('.priority-card.is-below-threshold').length === 0`),
+      "threshold reset restored all priority items above threshold"
+    );
+
+    // Test Policy box documents Zones & relative nudging
     await page.click(".priority-info-btn");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-policy-box'))`), "priority policy box");
     assert.equal(
@@ -1732,16 +1753,83 @@ async function run() {
       false,
       "Priority policy sort order must not claim Hot items sort first"
     );
-    assert.equal(
-      await page.evaluate(`document.querySelector('.priority-policy-box')?.textContent?.includes('Skip')`),
-      false,
-      "Priority policy box must not reference removed Skip functionality"
-    );
     await page.click(".priority-info-btn");
-    assert.equal(
-      await page.evaluate(`Boolean(document.querySelector('.priority-skip-btn') || document.querySelector('.priority-reset-skips-btn'))`),
-      false,
-      "Lower-importance skip button and reset-skips button must be removed"
+
+    // Test midpoint nudging (▲/▼) on selected Priority card + stationary position + undo restore
+    await page.click(`.priority-card[data-id="${taskB}"] .priority-card-title`);
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('.priority-card[data-id="${taskB}"] .priority-nudge-btn').length === 2`),
+      "selecting priority card revealed up/down midpoint nudge arrows"
+    );
+    const beforeNudgeTop = await page.evaluate(
+      `document.querySelector('.priority-card[data-id="${taskB}"]').getBoundingClientRect().top`
+    );
+    await page.click(`.priority-card[data-id="${taskB}"] .priority-nudge-btn[aria-label="Raise importance one slot"]`);
+    await waitFor(
+      () => page.evaluate(`(() => {
+        const cards = [...document.querySelectorAll('.priority-card')];
+        return cards[0]?.getAttribute('data-id') === ${JSON.stringify(taskB)};
+      })()`),
+      "nudging taskB up promoted it above taskA with midpoint importance"
+    );
+    const afterNudgeTop = await page.evaluate(
+      `document.querySelector('.priority-card[data-id="${taskB}"]').getBoundingClientRect().top`
+    );
+    assert.ok(
+      Math.abs(afterNudgeTop - beforeNudgeTop) <= 4,
+      `nudged priority card stayed stationary under pointer (before=${beforeNudgeTop}, after=${afterNudgeTop})`
+    );
+    // Nudge back down so taskA is #1 again
+    await page.click(`.priority-card[data-id="${taskB}"] .priority-nudge-btn[aria-label="Lower importance one slot"]`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.priority-card')?.getAttribute('data-id') === ${JSON.stringify(taskA)}`),
+      "nudging taskB down moved it back below taskA"
+    );
+
+    // Test right-click Priority card context menu: Copy reference & Skip for today (moves into Upcoming leeway, visible even on Horizon=Today)
+    await page.rightClick(`.priority-card[data-id="${taskB}"] .priority-card-title`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-ctx-menu'))`), "priority context menu opened");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.priority-ctx-menu .status-menu-item')].find((b) => b.textContent.includes('Copy reference'));
+      btn?.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`window.__copiedTexts[window.__copiedTexts.length - 1]?.includes(${JSON.stringify(taskB)})`),
+      "Priority context menu Copy reference copied taskB ref"
+    );
+
+    // Switch Horizon to Today, then Skip for today -> pushes taskB into Leeway group (never hidden);
+    // switching Horizon back to 2w pulls tomorrow's leeway back into Actionable.
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.hdr-horizon-select');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, 'today');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.rightClick(`.priority-card[data-id="${taskB}"] .priority-card-title`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.priority-ctx-menu'))`), "priority context menu reopened");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.priority-ctx-menu .status-menu-item')].find((b) => b.textContent.includes('Skip for today'));
+      btn?.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.priority-card[data-id="${taskB}"]')?.getAttribute('data-zone') === 'upcoming'`),
+      "Skip for today pushed taskB into Leeway group under Horizon Today"
+    );
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.hdr-horizon-select');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '2w');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('.priority-card[data-id="${taskB}"]')?.getAttribute('data-zone') === 'actionable'`),
+      "Wider Horizon (2w) pulled tomorrow leeway back into Actionable"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.priority-card[data-id="${taskB}"] .priority-badge.upcoming')`),
+      "Undo cleared Skip for today leeway on taskB"
     );
 
     // Verify Priority card stacks add-to-selected-kanban button above the tree StatusMenuButton

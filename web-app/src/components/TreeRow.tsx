@@ -509,6 +509,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             if (linking || e.button !== 0) return;
             e.preventDefault();
             e.stopPropagation();
+            window.getSelection()?.removeAllRanges();
+            paneRef.current?.focus({ preventScroll: true });
             if (e.shiftKey && state.rangeAnchorId) {
               gutterDeselectIdRef.current = null;
               rangeSelectingRef.current = true;
@@ -563,6 +565,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           }}
           onClick={(e) => {
             if (isEditing) return;
+            window.getSelection()?.removeAllRanges();
             if (linking) {
               e.stopPropagation();
               treeActions.applyLinkingDep(state, item.id, e.shiftKey);

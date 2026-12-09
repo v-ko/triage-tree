@@ -762,7 +762,7 @@ class StorageService:
             "period_anchor": period_anchor if periodic_flag else None,
             "period_leeway": normalize_leeway_spec(period_leeway) if periodic_flag else None,
             "done": done,
-            "importance": max(0.0, min(10.0, round(float(importance), 1))),
+            "importance": max(0.0, min(10.0, round(float(importance), 4))),
             "frozen": eff_frozen,
             "leeway_until": None if periodic_flag else eff_leeway_until,
             "leeway_since": None if periodic_flag else eff_leeway_since,
@@ -1238,7 +1238,7 @@ class StorageService:
                         "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
                         "period_leeway": normalize_leeway_spec(spec.get("period_leeway")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
-                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
+                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 4))),
                         "frozen": bool(spec.get("frozen", False)) or ("leeway_until" not in spec and bool(spec.get("frozen_until"))),
                         "leeway_until": None if wants_periodic else (spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until")),
                         "leeway_since": None if wants_periodic else (spec.get("leeway_since") if "leeway_since" in spec else spec.get("frozen_since")),
@@ -1418,7 +1418,7 @@ class StorageService:
                         "period_anchor": (spec.get("period_anchor") or spec.get("next_due")) if wants_periodic else None,
                         "period_leeway": normalize_leeway_spec(spec.get("period_leeway")) if wants_periodic else None,
                         "done": bool(spec.get("done", False)) or str(spec.get("status") or "").strip() == "done",
-                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 1))),
+                        "importance": max(0.0, min(10.0, round(float(spec.get("importance") or 0.0), 4))),
                         "frozen": bool(spec.get("frozen", False)) or ("leeway_until" not in spec and bool(spec.get("frozen_until"))),
                         "leeway_until": None if wants_periodic else (spec.get("leeway_until") if "leeway_until" in spec else spec.get("frozen_until")),
                         "depends_on": list(spec.get("depends_on") or []),
@@ -1544,7 +1544,7 @@ class StorageService:
                     elif "status" in spec and spec["status"] is not None:
                         updates["done"] = str(spec["status"]).strip() == "done"
                     if "importance" in spec and spec["importance"] is not None:
-                        updates["importance"] = max(0.0, min(10.0, round(float(spec["importance"]), 1)))
+                        updates["importance"] = max(0.0, min(10.0, round(float(spec["importance"]), 4)))
                     if "frozen" in spec and spec["frozen"] is not None:
                         updates["frozen"] = bool(spec["frozen"])
                     if "leeway_until" in spec or "frozen_until" in spec:
@@ -2329,7 +2329,7 @@ class StorageService:
                     done = bool(raw.get("done", False)) or raw_status == "done"
                     raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
                     try:
-                        importance = max(0.0, min(10.0, round(float(raw_imp), 1)))
+                        importance = max(0.0, min(10.0, round(float(raw_imp), 4)))
                     except (TypeError, ValueError):
                         importance = 0.0
                     leeway_until = (
@@ -2392,7 +2392,7 @@ class StorageService:
                         status = ""
                     raw_imp = raw.get("importance") if "importance" in raw else raw_meta.pop("importance", 0.0)
                     try:
-                        importance = max(0.0, min(10.0, round(float(raw_imp), 1)))
+                        importance = max(0.0, min(10.0, round(float(raw_imp), 4)))
                     except (TypeError, ValueError):
                         importance = 0.0
                     leeway_until = (
