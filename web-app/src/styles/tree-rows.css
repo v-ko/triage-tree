@@ -335,6 +335,7 @@
   margin-top: -1px;
   z-index: var(--z-row-active);
 }
+.row.review-current.selected { background: var(--bg-selected); }
 .row.review-current:hover { background: var(--blue-bg); }
 
 .row-select-col {

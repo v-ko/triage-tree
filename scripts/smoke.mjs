@@ -2395,7 +2395,7 @@ async function run() {
     });
     const startDate = "2099-01-01";
     const unratedReady = await addReviewItem("Unrated ready", { status: "ready", leeway_until: startDate });
-    await addReviewItem("Rated indefinite freeze", { frozen: true, importance: 3 });
+    const ratedFrozen = await addReviewItem("Rated indefinite freeze", { frozen: true, importance: 3 });
     await addReviewItem("Unrated timed freeze", { frozen: true, leeway_until: startDate });
     const unratedFrozen = await addReviewItem("Unrated indefinite freeze", { frozen: true });
     await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore + 2}`, "only eligible items increased the Unrated badge");
@@ -2433,6 +2433,40 @@ async function run() {
     await page.press("5");
     await waitFor(async () => await unratedBadge() === `Unrated ${unratedBefore}`, "rating an indefinite freeze clears it from the Unrated count");
     assert.equal(await currentReviewId(), unratedFrozen.id, "rating indefinite freeze keeps focus on it");
+
+    // Selecting a dimmed non-review row during Review Mode un-dims it and Delete removes the selected row,
+    // NOT the active review bookmark (`unratedFrozen`).
+    await page.click(`#treePane .row[data-id="${ratedFrozen.id}"] .row-main`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const dimmed = document.querySelector('#treePane .row[data-id="${ratedFrozen.id}"]');
+          return Boolean(
+            dimmed?.classList.contains('selected') &&
+            Number(getComputedStyle(dimmed).opacity) > 0.9 &&
+            document.querySelector('#treePane .review-current')?.dataset.id === '${unratedFrozen.id}'
+          );
+        })()`),
+      "Selected dimmed row during Review un-dims while review bookmark stays parked"
+    );
+    await page.press("Delete");
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          return !document.querySelector('#treePane .row[data-id="${ratedFrozen.id}"]') &&
+            Boolean(document.querySelector('#treePane .row[data-id="${unratedFrozen.id}"].review-current'));
+        })()`),
+      "Delete during Review removes the selected dimmed row and preserves the review bookmark"
+    );
+    await page.press(" ");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${unratedFrozen.id}"]')?.classList.contains('selected')`
+        ),
+      "Space snaps selection back onto the review agenda cursor"
+    );
+
     await page.press("Escape");
     await waitFor(() => page.evaluate(`!document.querySelector('#treePane')?.classList.contains('review-mode')`), "Review mode exited");
 

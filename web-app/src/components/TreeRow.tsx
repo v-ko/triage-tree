@@ -296,7 +296,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         data-id={item.id}
         className={[
           `row depth-${depth}`,
-          isSel && !isReviewCurrent ? "selected" : "",
+          isSel ? "selected" : "",
           isReviewCurrent ? "review-current" : "",
           effFrozen && !item.isDone && !item.isRejected ? "is-frozen" : "",
           item.isHotSelf && !item.isDone && !item.isRejected ? "is-hot" : "",
