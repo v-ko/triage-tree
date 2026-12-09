@@ -188,6 +188,7 @@ export interface VisibleTreeRow {
   effSettled: boolean;
   effPrivate: boolean;
   inPeriodicTemplate: boolean;
+  periodicTemplateChildCount: number;
   derivedLeewayUntil?: string | null;
   derivedLeewaySince?: string;
   isBlocked: boolean;
@@ -1790,6 +1791,7 @@ export class AppViewState {
           effSettled,
           effPrivate,
           inPeriodicTemplate: ancInPeriodic,
+          periodicTemplateChildCount: item.isPeriodicSelf ? visibleKids.length : 0,
           derivedLeewayUntil: derived?.derivedLeewayUntil,
           derivedLeewaySince: derived?.derivedLeewaySince,
           isBlocked,

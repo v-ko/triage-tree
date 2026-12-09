@@ -52,11 +52,16 @@ export const PhaseCell: React.FC<{
   const { item } = row;
   const closed = item.isDone || item.isRejected;
   const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
-  const isPeriodicHost = item.nodeKind === "folder" && item.isPeriodicSelf;
+  const isPeriodicGroup =
+    item.nodeKind === "folder" && item.isPeriodicSelf && row.periodicTemplateChildCount > 0;
+  const isPeriodicHost =
+    item.nodeKind === "folder" && item.isPeriodicSelf && row.periodicTemplateChildCount === 0;
   const isTemplateTask = row.inPeriodicTemplate && item.nodeKind !== "folder";
   const isRelativeLeeway = isTemplateTask || isPeriodicHost;
-  const canDragDue = !linking && !closed && (!row.inPeriodicTemplate || isTemplateTask);
-  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost;
+  const canDragDue =
+    !linking && !closed && !isPeriodicGroup && (!row.inPeriodicTemplate || isTemplateTask);
+  const hidePhase =
+    item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost || isPeriodicGroup;
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const ownTplLeeway = isTemplateTask
@@ -153,8 +158,10 @@ export const PhaseCell: React.FC<{
         : dragStep > 0
           ? `${DURATION_STEPS[dragStep].label} leeway (until ${stepToDateIso(dragStep)})`
           : "Release to clear leeway"
-    : isPeriodicHost
-      ? `Default spawn leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge resets to full cycle)`
+    : isPeriodicGroup
+      ? "Periodic schedule group — spawns its template children (set group default leeway in Properties)"
+      : isPeriodicHost
+        ? `Default spawn leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge resets to full cycle)`
       : isTemplateTask
         ? ownTplLeeway
           ? `Template leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge inherits host)`
@@ -354,11 +361,16 @@ export const PriorityCell: React.FC<{
   const { item } = row;
   const closed = item.isDone || item.isRejected;
   const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
-  const isPeriodicHost = item.nodeKind === "folder" && item.isPeriodicSelf;
+  const isPeriodicGroup =
+    item.nodeKind === "folder" && item.isPeriodicSelf && row.periodicTemplateChildCount > 0;
+  const isPeriodicHost =
+    item.nodeKind === "folder" && item.isPeriodicSelf && row.periodicTemplateChildCount === 0;
   const isTemplateTask = row.inPeriodicTemplate && item.nodeKind !== "folder";
   const isRelativeLeeway = isTemplateTask || isPeriodicHost;
-  const canDragStart = !linking && !closed && (!row.inPeriodicTemplate || isTemplateTask);
-  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost;
+  const canDragStart =
+    !linking && !closed && !isPeriodicGroup && (!row.inPeriodicTemplate || isTemplateTask);
+  const hidePhase =
+    item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost || isPeriodicGroup;
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const ownTplLeeway = isTemplateTask
@@ -488,8 +500,10 @@ export const PriorityCell: React.FC<{
         : startDrag.step > 0
           ? `${DURATION_STEPS[startDrag.step].label} leeway (until ${stepToDateIso(startDrag.step)})`
           : "Release to clear leeway"
-    : isPeriodicHost
-      ? `Default spawn leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge resets to full cycle)`
+    : isPeriodicGroup
+      ? "Periodic schedule group — spawns its template children (set group default leeway in Properties)"
+      : isPeriodicHost
+        ? `Default spawn leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge resets to full cycle)`
       : isTemplateTask
         ? ownTplLeeway
           ? `Template leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge inherits host)`
@@ -509,6 +523,19 @@ export const PriorityCell: React.FC<{
     ? Math.max(66, Math.min(window.innerWidth - 66, startDrag.clientX))
     : 0;
   const scrubDateIso = startDrag && startDrag.step > 0 ? stepToDateIso(startDrag.step) : "";
+
+  if (isPeriodicGroup) {
+    return (
+      <div
+        className="row-priority-col"
+        title="Periodic schedule group — spawns its template children (set group defaults in Properties)"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!linking) treeActions.selectSingle(state, item.id);
+        }}
+      />
+    );
+  }
 
   return (
     <div

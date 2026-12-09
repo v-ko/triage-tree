@@ -991,7 +991,34 @@ async function run() {
         ),
       "taskC converted to Periodic template host via 'a'"
     );
-    // Add a template child under taskC -> must show explicit Template badge
+    // Standalone Periodic host (0 template children) shows "cycle" leeway and supports direct drag to set/reset
+    assert.equal(
+      await page.evaluate(
+        `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.draggable-freeze .phase-label')?.textContent === 'cycle'`
+      ),
+      true,
+      "Standalone Periodic host Leeway cell defaults to 'cycle' and is draggable"
+    );
+    const hostLeewayBox = await page.boxCenter(`#treePane .row[data-id="${taskC}"] .row-phase-col`);
+    await page.mouseClick(hostLeewayBox.left + hostLeewayBox.width * 0.25, hostLeewayBox.y);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `/^\\+\\d+[dwmy]$/.test(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent || '')`
+        ),
+      "Standalone Periodic host Leeway cell set custom relative leeway"
+    );
+    await page.mouseClick(hostLeewayBox.left + 2, hostLeewayBox.y);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent === 'cycle'`
+        ),
+      "Standalone Periodic host Leeway cell left-edge click reset leeway to 'cycle'"
+    );
+
+    // Add a template child under taskC -> taskC becomes a Periodic schedule group (badge count, no inline Leeway/Imp bars)
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
     await page.press("n");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane .inline-input'))`), "inline input for template child");
     await page.type("Check changelog");
@@ -1007,30 +1034,18 @@ async function run() {
         })()`),
       "template child rendered with explicit Template badge"
     );
-    // Periodic host Leeway cell shows "cycle" by default and supports direct drag to set/reset default spawn leeway
     assert.equal(
-      await page.evaluate(
-        `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.draggable-freeze .phase-label')?.textContent === 'cycle'`
-      ),
+      await page.evaluate(`(() => {
+        const host = document.querySelector('#treePane .row[data-id="${taskC}"]');
+        return Boolean(
+          host?.classList.contains('is-periodic-group') &&
+          host.querySelector('.periodic-host-badge.is-group .periodic-host-count')?.textContent?.includes('1') &&
+          !host.querySelector('.row-phase-col.draggable-freeze') &&
+          !host.querySelector('.row-phase-col .phase-label')
+        );
+      })()`),
       true,
-      "Periodic host Leeway cell defaults to 'cycle' and is draggable"
-    );
-    const hostLeewayBox = await page.boxCenter(`#treePane .row[data-id="${taskC}"] .row-phase-col`);
-    await page.mouseClick(hostLeewayBox.left + hostLeewayBox.width * 0.25, hostLeewayBox.y);
-    await waitFor(
-      () =>
-        page.evaluate(
-          `/^\\+\\d+[dwmy]$/.test(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent || '')`
-        ),
-      "Periodic host Leeway cell set custom relative leeway"
-    );
-    await page.mouseClick(hostLeewayBox.left + 2, hostLeewayBox.y);
-    await waitFor(
-      () =>
-        page.evaluate(
-          `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent === 'cycle'`
-        ),
-      "Periodic host Leeway cell left-edge click reset leeway to 'cycle'"
+      "Periodic folder with template children switches to schedule group style with count and empty inline Leeway bar"
     );
 
     // Selecting a periodic template item shows selected row background instead of staying green

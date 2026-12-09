@@ -20,8 +20,19 @@
   width: 11px;
   height: 11px;
 }
+.periodic-host-badge.is-group {
+  border-style: dashed;
+  background: var(--green-bg-soft);
+}
+.periodic-host-count {
+  opacity: 0.78;
+  font-weight: 500;
+}
 .row.is-periodic-host .row-title {
   color: var(--green-text);
+}
+.row.is-periodic-group .row-title {
+  font-weight: 600;
 }
 .row.in-periodic-template:not(.selected):not(.review-current) {
   background: var(--green-bg-soft);

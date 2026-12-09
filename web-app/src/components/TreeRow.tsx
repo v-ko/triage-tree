@@ -171,6 +171,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const isProjectFolder = item.nodeKind === "folder" && item.isProject;
     const projectBg = isProjectFolder ? item.background : null;
     const isPeriodicFolder = item.nodeKind === "folder" && item.isPeriodicSelf;
+    const isPeriodicGroup = isPeriodicFolder && row.periodicTemplateChildCount > 0;
     const inPeriodicTemplate = row.inPeriodicTemplate;
     const projectHasRepo = isProjectFolder && Boolean(state.getProjectWorkspace(item.id)?.repoPath);
     const projectWorktrees = projectHasRepo ? state.getWorktreeSlotsForProject(item.id) : [];
@@ -308,6 +309,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           isProjectFolder ? "is-project" : "",
           projectBg ? "has-bg" : "",
           isPeriodicFolder ? "is-periodic-host" : "",
+          isPeriodicGroup ? "is-periodic-group" : "",
           inPeriodicTemplate ? "in-periodic-template" : "",
           isNote ? "is-tree-note" : "",
           isFocalBlocker ? "is-dep-blocker" : "",
@@ -607,11 +609,18 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
 
               {isPeriodicFolder && (
                 <span
-                  className="periodic-host-badge"
-                  title={`Periodic template (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`}
+                  className={`periodic-host-badge ${isPeriodicGroup ? "is-group" : ""}`}
+                  title={
+                    isPeriodicGroup
+                      ? `Periodic schedule group (${item.periodSpec || "1w"}) · spawns ${row.periodicTemplateChildCount} template ${row.periodicTemplateChildCount === 1 ? "item" : "items"}${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`
+                      : `Standalone periodic task (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`
+                  }
                 >
                   <PeriodicIcon />
                   {item.periodSpec && <span>{item.periodSpec}</span>}
+                  {isPeriodicGroup && (
+                    <span className="periodic-host-count">· {row.periodicTemplateChildCount}</span>
+                  )}
                 </span>
               )}
 
@@ -933,7 +942,12 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         ) : (
           <>
             <PhaseCell state={state} row={row} linking={Boolean(linking)} />
-            <ImportanceCell state={state} itemId={item.id} importance={item.importance} />
+            <ImportanceCell
+              state={state}
+              itemId={item.id}
+              importance={item.importance}
+              disabled={isPeriodicGroup}
+            />
           </>
         )}
       </div>
