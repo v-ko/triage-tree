@@ -1155,6 +1155,7 @@ export class AppViewState {
 
   linkingDep: LinkingDepState | null = null;
   hoveredDepId: string | null = null;
+  activePrismItemId: string | null = null;
   importancePreview: ImportancePreviewState | null = null;
   statusBanner: { kind: "info" | "error"; message: string } | null = null;
 
@@ -1235,6 +1236,7 @@ export class AppViewState {
       detailOpen: observable,
       linkingDep: observable,
       hoveredDepId: observable,
+      activePrismItemId: observable,
       importancePreview: observable.ref,
       statusBanner: observable.ref,
       hoveredSuggestionId: observable,
@@ -1248,6 +1250,7 @@ export class AppViewState {
       agentsByParentId: computed,
       derivedNodeStates: computed,
       nodePrismById: computed,
+      highlightedPrismAncestorIds: computed,
       dependantsById: computed,
       visibleTreeRows: computed,
       reviewableItemIds: computed,
@@ -1451,6 +1454,15 @@ export class AppViewState {
 
   getNodePrism(nodeId: string): NodePrismState {
     return this.nodePrismById.get(nodeId) ?? EMPTY_NODE_PRISM;
+  }
+
+  /** Rated ancestor IDs to highlight when hovering/dragging a child's Importance cell under an active prism. */
+  get highlightedPrismAncestorIds(): ReadonlySet<string> {
+    const id = this.activePrismItemId;
+    if (!id) return new Set<string>();
+    const prism = this.nodePrismById.get(id);
+    if (!prism || prism.ratedAncestorIds.length === 0) return new Set<string>();
+    return new Set(prism.ratedAncestorIds);
   }
 
   isEffectivelyDone(itemId: string): boolean {

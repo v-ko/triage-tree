@@ -7,9 +7,12 @@ import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { triage } from "../facade";
 import {
   BUFFER_ROOT_ID,
+  computeEffectiveImportance,
   computePeriodicSchedule,
   formatImportance,
   formatLeewaySpecHuman,
+  importanceToLogSliderPos,
+  logSliderPosToImportance,
   normalizeLeewaySpec,
   parsePeriodSpec,
   type PeriodSpec,
@@ -875,50 +878,98 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         )}
 
-        <div className="detail-importance-row">
-          <span className="detail-label">Importance</span>
-          <input
-            type="range"
-            className="detail-importance-slider"
-            min={0}
-            max={10}
-            step={0.1}
-            value={activeDraft.importance ?? 0}
-            onPointerDown={() => {
-              ownsImpPreviewRef.current = true;
-              treeActions.setImportancePreview(state, {
-                itemId: item.id,
-                importance: activeDraft.importance,
-              });
-              if (impDragCleanupRef.current) impDragCleanupRef.current();
-              const finish = () => clearImpPreview();
-              window.addEventListener("pointerup", finish);
-              window.addEventListener("pointercancel", finish);
-              impDragCleanupRef.current = () => {
-                window.removeEventListener("pointerup", finish);
-                window.removeEventListener("pointercancel", finish);
-              };
-            }}
-            onChange={(e) => {
-              const raw = Number(e.target.value);
-              const val = raw <= 0 ? null : raw;
-              ownsImpPreviewRef.current = true;
-              treeActions.setImportancePreview(state, {
-                itemId: item.id,
-                importance: val,
-              });
-              updateDraft((cur) => ({
-                ...cur,
-                importance: val,
-                kind: cur.kind === "note" && val !== null ? "issue" : cur.kind,
-              }));
-            }}
-            onBlur={() => clearImpPreview()}
-          />
-          <span className="detail-importance-val">
-            {activeDraft.importance !== null ? formatImportance(activeDraft.importance) : "—"}
-          </span>
-        </div>
+        {(() => {
+          const prism = state.getNodePrism(item.id);
+          const sliderPos =
+            activeDraft.importance !== null
+              ? Math.round(1 + importanceToLogSliderPos(activeDraft.importance) * 999)
+              : 0;
+          const draftEffective = computeEffectiveImportance(
+            activeDraft.importance,
+            prism.parentMultiplier,
+            prism.hasRatedAncestor
+          );
+          const posToImportance = (rawPos: number): number | null => {
+            if (rawPos <= 0) return null;
+            return logSliderPosToImportance((rawPos - 1) / 999);
+          };
+          return (
+            <div className="detail-importance-row">
+              <span className="detail-label">Importance</span>
+              <div className="detail-importance-slider-wrap">
+                <input
+                  type="range"
+                  className="detail-importance-slider"
+                  min={0}
+                  max={1000}
+                  step={1}
+                  value={sliderPos}
+                  onPointerDown={() => {
+                    ownsImpPreviewRef.current = true;
+                    treeActions.setImportancePreview(state, {
+                      itemId: item.id,
+                      importance: activeDraft.importance,
+                    });
+                    if (prism.hasRatedAncestor) {
+                      treeActions.setActivePrismItem(state, item.id);
+                    }
+                    if (impDragCleanupRef.current) impDragCleanupRef.current();
+                    const finish = () => {
+                      clearImpPreview();
+                      if (state.activePrismItemId === item.id) {
+                        treeActions.setActivePrismItem(state, null);
+                      }
+                    };
+                    window.addEventListener("pointerup", finish);
+                    window.addEventListener("pointercancel", finish);
+                    impDragCleanupRef.current = () => {
+                      window.removeEventListener("pointerup", finish);
+                      window.removeEventListener("pointercancel", finish);
+                    };
+                  }}
+                  onChange={(e) => {
+                    const val = posToImportance(Number(e.target.value));
+                    ownsImpPreviewRef.current = true;
+                    treeActions.setImportancePreview(state, {
+                      itemId: item.id,
+                      importance: val,
+                    });
+                    updateDraft((cur) => ({
+                      ...cur,
+                      importance: val,
+                      kind: cur.kind === "note" && val !== null ? "issue" : cur.kind,
+                    }));
+                  }}
+                  onBlur={() => {
+                    clearImpPreview();
+                    if (state.activePrismItemId === item.id) {
+                      treeActions.setActivePrismItem(state, null);
+                    }
+                  }}
+                />
+                <span className="detail-imp-center-tick" aria-hidden="true" />
+              </div>
+              <span className="detail-importance-val">
+                {prism.hasRatedAncestor ? (
+                  activeDraft.importance !== null ? (
+                    <>
+                      ×{formatImportance(activeDraft.importance)}
+                      <span className="detail-imp-eff"> → {formatImportance(draftEffective)}</span>
+                    </>
+                  ) : (
+                    <span className="detail-imp-eff">
+                      inh {formatImportance(prism.parentMultiplier)}
+                    </span>
+                  )
+                ) : activeDraft.importance !== null ? (
+                  formatImportance(activeDraft.importance)
+                ) : (
+                  "—"
+                )}
+              </span>
+            </div>
+          );
+        })()}
 
         {draftIsPeriodic && (() => {
           const periodicAnchor =

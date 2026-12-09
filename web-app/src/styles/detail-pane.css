@@ -100,18 +100,41 @@
   background: var(--bg-subtle);
 }
 .detail-importance-row .detail-label { margin-bottom: 0; }
-.detail-importance-slider {
+.detail-importance-slider-wrap {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.detail-importance-slider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
   min-width: 0;
   accent-color: var(--amber);
   cursor: pointer;
+}
+.detail-imp-center-tick {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  pointer-events: none;
 }
 .detail-importance-val {
   font-size: 11.5px;
   font-family: var(--mono);
   color: var(--text-muted);
-  min-width: 28px;
+  min-width: 34px;
   text-align: right;
+  white-space: nowrap;
+}
+.detail-imp-eff {
+  color: var(--imp-text);
+  font-weight: 600;
 }
 .detail-title-input {
   width: 100%;

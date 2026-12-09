@@ -2255,6 +2255,13 @@ class TreeActions {
   }
 
   @action
+  setActivePrismItem(state: AppViewState, id: string | null): void {
+    if (state.activePrismItemId !== id) {
+      state.activePrismItemId = id;
+    }
+  }
+
+  @action
   setImportancePreview(state: AppViewState, preview: ImportancePreviewState | null): void {
     const cur = state.importancePreview;
     if (preview === null) {

@@ -945,7 +945,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             <ImportanceCell
               state={state}
               itemId={item.id}
-              importance={item.importance}
+              prism={row.prism}
               disabled={isPeriodicGroup}
             />
           </>

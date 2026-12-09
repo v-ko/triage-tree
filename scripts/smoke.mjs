@@ -846,7 +846,7 @@ async function run() {
       "3 tomatoes logged on taskA"
     );
 
-    // Importance via hotkeys (8 on taskA, 4 on taskB) + Σ10 softmax rescale
+    // Importance via hotkeys (8 on taskA, 4 on taskB) + incremental log-space Spread
     await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
     await page.press("8");
     await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
@@ -855,16 +855,20 @@ async function run() {
       () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"] .imp-label')?.textContent === '8.0' && document.querySelector('#treePane .row[data-id="${taskB}"] .imp-label')?.textContent === '4.0'`),
       "importances set via digit keys"
     );
+    assert.equal(
+      await page.evaluate(`document.querySelector('.col-norm-btn')?.textContent?.trim()`),
+      "Spread",
+      "Tree header shows incremental Spread button"
+    );
     await page.click(".col-norm-btn");
-    const rescaledSum = await waitFor(async () => {
+    const spreadPair = await waitFor(async () => {
       const vals = await page.evaluate(`[
         parseFloat(document.querySelector('#treePane .row[data-id="${taskA}"] .imp-label')?.textContent || '0'),
         parseFloat(document.querySelector('#treePane .row[data-id="${taskB}"] .imp-label')?.textContent || '0')
       ]`);
-      const sum = vals[0] + vals[1];
-      return Math.abs(sum - 10.0) <= 0.25 && vals[0] > vals[1] ? sum : null;
-    }, "Σ10 softmax rescale");
-    assert.ok(rescaledSum >= 9.8 && rescaledSum <= 10.2);
+      return vals[0] > vals[1] && vals[1] > 0 && vals[0] / vals[1] > 2.05 ? vals : null;
+    }, "incremental log-space Spread widens ratio while preserving rank");
+    assert.ok(spreadPair[0] > spreadPair[1] && spreadPair[0] / spreadPair[1] > 2.05);
 
     // Hot (h) on taskB, Freeze (f) then unfreeze on taskC, Private (p) on taskC + header hide/show toggle
     await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
@@ -1637,15 +1641,15 @@ async function run() {
     assert.equal(prioCards[1].hot, true, "Hot item still displays its Hot badge in the Priority queue");
     assert.ok(!prioTitles.includes("Write release notes"), "Blocked item is excluded from Priority queue");
 
-    // Priority card renders a 2-decimal Importance badge (formula selector removed in favor of pure Importance + Leeway zones)
+    // Priority card renders adaptive Importance badge (formula selector removed in favor of pure Importance + Leeway zones)
     assert.equal(
       await page.evaluate(`(() => {
         const pill = document.querySelector('.priority-card .priority-imp-pill');
-        return Boolean(pill && /^\\d+\\.\\d{2}$/.test(pill.textContent.trim())) &&
+        return Boolean(pill && /^\\d+\\.\\d{1,2}$/.test(pill.textContent.trim())) &&
           !document.getElementById('priority-formula-select');
       })()`),
       true,
-      "Priority card shows 2-decimal Importance badge without formula dropdown"
+      "Priority card shows adaptive Importance badge without formula dropdown"
     );
 
     // Dragging an item's importance slider shows a horizontal insert line in Priority queue,
@@ -1662,10 +1666,10 @@ async function run() {
     })()`);
     assert.ok(savedScroll > 0, "Priority list should be scrollable for temporary-scroll check");
     const taskAImpBox = await page.boxCenter(`#treePane .row[data-id="${taskA}"] .row-importance-col`);
-    // Press near left edge (~0.5) so taskA previews at the bottom of the Priority queue
+    // Press near left edge (~0.15 on log scale) so taskA previews at the bottom of the Priority queue
     await page.call("Input.dispatchMouseEvent", {
       type: "mousePressed",
-      x: taskAImpBox.left + taskAImpBox.width * 0.05,
+      x: taskAImpBox.left + taskAImpBox.width * 0.12,
       y: taskAImpBox.y,
       button: "left",
       buttons: 1,
@@ -1688,8 +1692,8 @@ async function run() {
         })()`),
       "Dragging importance low shows bottom insert line and temporarily scrolls Priority queue to reveal it"
     );
-    // Drag right to restore high importance (> origTaskAImp) -> insert line moves up to slot 0 (above Hot taskB)
-    const highX = taskAImpBox.left + taskAImpBox.width * Math.min(0.9, Math.max(0.85, (origTaskAImp + 0.4) / 10));
+    // Drag right to restore high importance (~8.5+ on log scale) -> insert line moves up to slot 0 (above Hot taskB)
+    const highX = taskAImpBox.left + taskAImpBox.width * 0.96;
     await page.call("Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: highX,
@@ -1888,6 +1892,194 @@ async function run() {
     await waitFor(
       () => page.evaluate(`!document.querySelector('.priority-card[data-id="${taskB}"] .priority-badge.upcoming')`),
       "Undo cleared Skip for today leeway on taskB"
+    );
+
+    // Multiplicative Importance Prism, center 1.0 magnetic snap, ancestor highlight,
+    // Priority Queue parent collapsing, and ancestor leeway inheritance.
+    const prismFolder = (
+      await apiJson("/api/folders", {
+        method: "POST",
+        body: JSON.stringify({ title: "Prism Epic", parent_id: projectId }),
+      })
+    ).id;
+    const prismChildA = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ title: "Prism Child A", parent_id: prismFolder }),
+      })
+    ).id;
+    const prismChildB = (
+      await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({ title: "Prism Child B", parent_id: prismFolder }),
+      })
+    ).id;
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${prismChildA}"]') && document.querySelector('#treePane .row[data-id="${prismChildB}"]'))`
+        ),
+      "Prism folder and unrated children appeared in tree"
+    );
+    // Unrated children start in Priority Queue and Review unrated count
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.priority-card[data-id="${prismChildA}"]') && document.querySelector('.priority-card[data-id="${prismChildB}"]') && !document.querySelector('.priority-card[data-id="${prismFolder}"]'))`
+        ),
+      "Unrated children appear in Priority Queue while unrated folder does not"
+    );
+    const getReviewBtnCount = () =>
+      page.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('.hdr-btn')].find((b) => /Review \\(\\d+\\)/.test(b.textContent || ''));
+        return Number((btn?.textContent || '').match(/\\((\\d+)\\)/)?.[1] || '-1');
+      })()`);
+    const reviewCountBeforePrism = await getReviewBtnCount();
+    assert.ok(reviewCountBeforePrism >= 2, "Unrated Prism children included in Review button count");
+
+    // Click near center (52%) of Prism Epic's log importance slider -> snaps magnetically to 1.0
+    const epicImpBox = await page.boxCenter(`#treePane .row[data-id="${prismFolder}"] .row-importance-col`);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: epicImpBox.left + epicImpBox.width * 0.52,
+      y: epicImpBox.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: epicImpBox.left + epicImpBox.width * 0.52,
+      y: epicImpBox.y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${prismFolder}"] .imp-label')?.textContent === '1.0'`
+        ),
+      "Log slider center magnetically snapped Prism Epic to 1.0"
+    );
+
+    // Rate Prism Epic = 2 via digit hotkey -> children inherit 2.0, collapse in Priority Queue, and leave Review
+    await page.click(`#treePane .row[data-id="${prismFolder}"] .row-main`);
+    await page.press("2");
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const cA = document.querySelector('#treePane .row[data-id="${prismChildA}"] .row-importance-col');
+          const cB = document.querySelector('#treePane .row[data-id="${prismChildB}"] .row-importance-col');
+          const fCard = document.querySelector('.priority-card[data-id="${prismFolder}"]');
+          return Boolean(
+            cA?.classList.contains('is-inherited') &&
+            cA?.querySelector('.imp-label')?.textContent === '2.0' &&
+            cB?.classList.contains('is-inherited') &&
+            fCard &&
+            fCard.classList.contains('is-folder-entry') &&
+            !fCard.querySelector('.priority-kanban-btn') &&
+            fCard.querySelector('.priority-badge.folder-entry')?.textContent === 'Folder · 2' &&
+            !document.querySelector('.priority-card[data-id="${prismChildA}"]') &&
+            !document.querySelector('.priority-card[data-id="${prismChildB}"]')
+          );
+        })()`),
+      "Rated Folder cascades inherited 2.0 and collapses unrated children into single Folder · 2 queue card"
+    );
+    const reviewCountAfterPrism = await getReviewBtnCount();
+    assert.equal(
+      reviewCountAfterPrism,
+      reviewCountBeforePrism - 2,
+      "Rating parent Folder excludes its 2 unrated children from Review count"
+    );
+
+    // Hovering Prism Child A's importance cell highlights ancestor Prism Epic cell
+    const childAImpBox = await page.boxCenter(`#treePane .row[data-id="${prismChildA}"] .row-importance-col`);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: childAImpBox.x,
+      y: childAImpBox.y,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${prismFolder}"] .row-importance-col')?.classList.contains('is-prism-ancestor')`
+        ),
+      "Hovering child under prism highlights rated ancestor importance cell"
+    );
+
+    // Drag Prism Child A to left half (~20% -> sub-1 local multiplier) -> shows scrub pill while dragging,
+    // surfaces Child A at parent × local in Priority Queue, and updates Folder badge to Folder · 1
+    const subOneX = childAImpBox.left + childAImpBox.width * 0.22;
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: subOneX,
+      y: childAImpBox.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.priority-scrub-pill .priority-scrub-delta')?.textContent?.startsWith('×0.'))`
+        ),
+      "Dragging child under prism shows local multiplier scrub pill"
+    );
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: subOneX,
+      y: childAImpBox.y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const cA = document.querySelector('#treePane .row[data-id="${prismChildA}"] .row-importance-col');
+          const cCard = document.querySelector('.priority-card[data-id="${prismChildA}"]');
+          const fBadge = document.querySelector('.priority-card[data-id="${prismFolder}"] .priority-badge.folder-entry')?.textContent;
+          const lbl = cA?.querySelector('.imp-label')?.textContent || '';
+          return Boolean(cA && !cA.classList.contains('is-inherited') && /^0\\.\\d{2}$/.test(lbl) && cCard && fBadge === 'Folder · 1');
+        })()`),
+      "Explicitly rated sub-1 child displays 2-decimal effective importance and surfaces alongside Folder · 1"
+    );
+
+    // Set leeway on Prism Epic -> Child A inherits leeway in tree & Priority Queue
+    const epicPhaseBox = await page.boxCenter(`#treePane .row[data-id="${prismFolder}"] .row-phase-col`);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: epicPhaseBox.left + epicPhaseBox.width * 0.7,
+      y: epicPhaseBox.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: epicPhaseBox.left + epicPhaseBox.width * 0.7,
+      y: epicPhaseBox.y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const cPhase = document.querySelector('#treePane .row[data-id="${prismChildA}"] .row-phase-col');
+          const cCard = document.querySelector('.priority-card[data-id="${prismChildA}"]');
+          return Boolean(cPhase?.classList.contains('is-inherited') && cCard?.getAttribute('data-zone') === 'upcoming');
+        })()`),
+      "Ancestor leeway cascades as inherited phase in tree and moves child to upcoming zone in Priority Queue"
+    );
+
+    // Clean up temporary Prism Epic subtree before continuing smoke checks
+    await page.click(`#treePane .row[data-id="${prismFolder}"] .row-main`);
+    await page.press("Delete");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${prismFolder}"]')`),
+      "Temporary Prism Epic cleaned up"
     );
 
     // Verify Priority card stacks add-to-selected-kanban button above the tree StatusMenuButton

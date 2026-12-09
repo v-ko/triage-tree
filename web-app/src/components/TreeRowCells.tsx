@@ -4,25 +4,34 @@ import { observer } from "mobx-react-lite";
 import { AppViewState, VisibleTreeRow } from "../AppViewState";
 import { treeActions } from "../actions/tree";
 import {
+  computeEffectiveImportance,
+  computePeriodPhase,
   computeTomatoGrid,
   DURATION_STEPS,
   durationStepToLeewaySpec,
   formatImportance,
   formatLeewaySpecHuman,
   formatLeewaySpecShort,
+  importanceToLogSliderPos,
   leewaySpecToDurationStep,
+  LOG_SLIDER_MAX,
+  logSliderPosToImportance,
+  type NodePrismState,
   normalizeLeewaySpec,
   stepToDateIso,
   todayIso,
 } from "../model/TaskItem";
 import { TomatoIcon } from "./Icons";
 
-function pixelToImportance(el: HTMLElement, clientX: number): number | null {
+const IMP_UNSET_EDGE_PX = 5;
+
+function pixelToLogImportance(el: HTMLElement, clientX: number): number | null {
   const rect = el.getBoundingClientRect();
   const dx = clientX - rect.left;
-  if (dx <= 3) return null;
-  const frac = Math.min(1, Math.max(0, dx / Math.max(1, rect.width)));
-  return Math.max(0.1, Math.round(frac * 100) / 10);
+  if (dx <= IMP_UNSET_EDGE_PX) return null;
+  const usableW = Math.max(1, rect.width - IMP_UNSET_EDGE_PX);
+  const frac = Math.min(1, Math.max(0, (dx - IMP_UNSET_EDGE_PX) / usableW));
+  return logSliderPosToImportance(frac);
 }
 
 function pixelToFreezeStep(el: HTMLElement, clientX: number): number {
@@ -63,7 +72,26 @@ export const PhaseCell: React.FC<{
     !linking && !closed && !isPeriodicGroup && (!row.inPeriodicTemplate || isTemplateTask);
   const hidePhase =
     item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost || isPeriodicGroup;
-  const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
+  const ownPhase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
+  const inheritedPhase =
+    !hidePhase && !ownPhase && row.prism.effectiveLeewayUntil
+      ? computePeriodPhase(
+          {
+            status: item.status,
+            frozen: item.isFrozenSelf,
+            leewayUntil: row.prism.effectiveLeewayUntil,
+            leewaySince: row.prism.effectiveLeewaySince || null,
+            period: null,
+            periodDays: null,
+            periodAnchor: null,
+            metadata: item.metadata,
+          },
+          state.priorityHorizon,
+          item.createdAt
+        )
+      : null;
+  const phase = ownPhase ?? inheritedPhase;
+  const isInheritedPhase = !ownPhase && inheritedPhase !== null;
 
   const ownTplLeeway = isTemplateTask
     ? normalizeLeewaySpec(item.metadata["periodic-leeway"], true)
@@ -169,7 +197,9 @@ export const PhaseCell: React.FC<{
           : `Inherits host leeway: ${formatLeewaySpecHuman(hostTplLeeway)} (click or drag to override)`
         : canDragDue
           ? phase
-            ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
+            ? isInheritedPhase
+              ? `Inherited leeway: ${phase.tooltip} (click or drag to set own leeway)`
+              : `${phase.tooltip} (click or drag to set leeway; left edge clears)`
             : "Click or drag to set leeway (1d – 1y; left edge clears)"
           : (phase?.tooltip ?? "No leeway or periodic schedule");
 
@@ -180,6 +210,7 @@ export const PhaseCell: React.FC<{
         canDragDue ? "draggable-freeze" : "",
         isDragging ? "dragging" : "",
         displayKind ? `has-phase ${displayKind}` : "",
+        !isDragging && isInheritedPhase ? "is-inherited" : "",
         !isDragging && phase?.ripened ? "ripened" : "",
         !isDragging && phase?.fill === null ? "indefinite" : "",
         !isDragging && phase?.overflow ? "overflow" : "",
@@ -233,14 +264,30 @@ export const PhaseCell: React.FC<{
 export const ImportanceCell: React.FC<{
   state: AppViewState;
   itemId: string;
-  importance: number | null;
+  prism: NodePrismState;
   disabled?: boolean;
-}> = observer(({ state, itemId, importance, disabled = false }) => {
-  const [dragState, setDragState] = useState<{ value: number | null } | null>(null);
+}> = observer(({ state, itemId, prism, disabled = false }) => {
+  const [dragState, setDragState] = useState<{
+    value: number | null;
+    clientX: number;
+    topY: number;
+  } | null>(null);
   const ownsPreviewRef = useRef(false);
+  const ownsPrismHighlightRef = useRef(false);
   const isDragging = dragState !== null;
-  const displayVal = isDragging ? dragState.value : importance;
-  const fillPct = displayVal !== null ? Math.max(0, Math.min(100, (displayVal / 10) * 100)) : 0;
+  const isPrismAncestor = state.highlightedPrismAncestorIds.has(itemId);
+
+  const previewEffective = isDragging
+    ? computeEffectiveImportance(dragState.value, prism.parentMultiplier, prism.hasRatedAncestor)
+    : prism.effectiveImportance;
+
+  // At rest show effective (multiplied) value; while dragging show pure local multiplier on the symmetric log track.
+  const barVal = isDragging ? dragState.value : prism.effectiveImportance;
+  const fillPct =
+    barVal !== null ? Math.max(4, Math.round(importanceToLogSliderPos(barVal) * 100)) : 0;
+  const isOverflow = !isDragging && barVal !== null && barVal > LOG_SLIDER_MAX;
+  const isInheritedRest = !isDragging && prism.isInheritedImportance;
+  const isSnappedOne = isDragging && dragState.value === 1.0;
 
   useEffect(() => {
     return () => {
@@ -248,46 +295,113 @@ export const ImportanceCell: React.FC<{
         ownsPreviewRef.current = false;
         treeActions.setImportancePreview(state, null);
       }
+      if (ownsPrismHighlightRef.current) {
+        ownsPrismHighlightRef.current = false;
+        if (state.activePrismItemId === itemId) {
+          treeActions.setActivePrismItem(state, null);
+        }
+      }
     };
-  }, [state]);
+  }, [state, itemId]);
 
   if (disabled) {
     return <div className="row-importance-col" />;
   }
 
+  const labelText = isDragging
+    ? dragState.value !== null
+      ? prism.hasRatedAncestor
+        ? `×${formatImportance(dragState.value)}`
+        : formatImportance(dragState.value)
+      : prism.hasRatedAncestor
+        ? "inh"
+        : ""
+    : prism.effectiveImportance !== null
+      ? formatImportance(prism.effectiveImportance)
+      : "";
+
+  const tooltip = prism.hasRatedAncestor
+    ? prism.localImportance !== null
+      ? `Effective importance: ${formatImportance(prism.effectiveImportance)} (local ×${formatImportance(prism.localImportance)} × parent ${formatImportance(prism.parentMultiplier)}; slide left edge to inherit)`
+      : `Inherited importance: ${formatImportance(prism.effectiveImportance)} from parent (click or drag to set multiplier)`
+    : prism.effectiveImportance !== null
+      ? `Importance: ${formatImportance(prism.effectiveImportance)} (0.10 – 10.0 log scale; center snaps to 1.0; left edge clears)`
+      : "Click or drag to set importance (0.10 – 10.0 log scale; center = 1.0)";
+
+  const showScrubPill = isDragging && prism.hasRatedAncestor;
+  const scrubPillLeft = dragState
+    ? Math.max(66, Math.min(window.innerWidth - 66, dragState.clientX))
+    : 0;
+
   return (
     <div
-      className={`row-importance-col ${displayVal !== null ? "has-value" : ""} ${
-        isDragging ? "dragging" : ""
-      }`}
-      title={
-        displayVal !== null
-          ? `Importance: ${formatImportance(displayVal)} (click or drag to set; left edge clears)`
-          : "Click or drag to set importance (0.10 – 10.0)"
-      }
+      className={[
+        "row-importance-col",
+        barVal !== null ? "has-value" : "",
+        isDragging ? "dragging" : "",
+        isInheritedRest ? "is-inherited" : "",
+        isOverflow ? "is-overflow" : "",
+        isSnappedOne ? "is-snapped-one" : "",
+        isPrismAncestor ? "is-prism-ancestor" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      title={tooltip}
       onClick={(e) => e.stopPropagation()}
+      onPointerEnter={() => {
+        if (prism.hasRatedAncestor) {
+          ownsPrismHighlightRef.current = true;
+          treeActions.setActivePrismItem(state, itemId);
+        }
+      }}
+      onPointerLeave={() => {
+        if (!isDragging && ownsPrismHighlightRef.current) {
+          ownsPrismHighlightRef.current = false;
+          if (state.activePrismItemId === itemId) {
+            treeActions.setActivePrismItem(state, null);
+          }
+        }
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        const val = pixelToImportance(e.currentTarget, e.clientX);
+        const rect = e.currentTarget.getBoundingClientRect();
+        const val = pixelToLogImportance(e.currentTarget, e.clientX);
         ownsPreviewRef.current = true;
-        setDragState({ value: val });
+        if (prism.hasRatedAncestor) {
+          ownsPrismHighlightRef.current = true;
+          treeActions.setActivePrismItem(state, itemId);
+        }
+        setDragState({ value: val, clientX: e.clientX, topY: rect.top });
         treeActions.setImportancePreview(state, { itemId, importance: val });
       }}
       onPointerMove={(e) => {
         if (!isDragging) return;
-        const val = pixelToImportance(e.currentTarget, e.clientX);
-        setDragState({ value: val });
+        const rect = e.currentTarget.getBoundingClientRect();
+        const val = pixelToLogImportance(e.currentTarget, e.clientX);
+        setDragState({ value: val, clientX: e.clientX, topY: rect.top });
         treeActions.setImportancePreview(state, { itemId, importance: val });
       }}
       onPointerUp={(e) => {
         if (!isDragging) return;
-        const val = pixelToImportance(e.currentTarget, e.clientX);
+        const val = pixelToLogImportance(e.currentTarget, e.clientX);
         ownsPreviewRef.current = false;
         setDragState(null);
         treeActions.setImportancePreview(state, null);
+        if (ownsPrismHighlightRef.current && state.activePrismItemId === itemId) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const stillInside =
+            e.clientX >= rect.left &&
+            e.clientX <= rect.right &&
+            e.clientY >= rect.top &&
+            e.clientY <= rect.bottom;
+          if (!stillInside) {
+            ownsPrismHighlightRef.current = false;
+            treeActions.setActivePrismItem(state, null);
+          }
+        }
         treeActions.setImportance(state, itemId, val);
       }}
       onPointerCancel={() => {
@@ -295,15 +409,41 @@ export const ImportanceCell: React.FC<{
           ownsPreviewRef.current = false;
           setDragState(null);
           treeActions.setImportancePreview(state, null);
+          if (ownsPrismHighlightRef.current) {
+            ownsPrismHighlightRef.current = false;
+            if (state.activePrismItemId === itemId) {
+              treeActions.setActivePrismItem(state, null);
+            }
+          }
         }
       }}
     >
-      {displayVal !== null && (
-        <>
-          <div className="imp-fill" style={{ width: `${fillPct}%` }} />
-          <span className="imp-label">{formatImportance(displayVal)}</span>
-        </>
-      )}
+      <div className="imp-center-tick" aria-hidden="true" />
+      {barVal !== null && <div className="imp-fill" style={{ width: `${fillPct}%` }} />}
+      {labelText && <span className="imp-label">{labelText}</span>}
+      {showScrubPill &&
+        dragState &&
+        createPortal(
+          <div
+            className={`priority-scrub-pill ${dragState.value === null ? "is-clear" : ""}`}
+            style={{ left: `${scrubPillLeft}px`, top: `${Math.max(32, dragState.topY - 6)}px` }}
+            role="status"
+            aria-live="polite"
+          >
+            {dragState.value !== null ? (
+              <>
+                <span className="priority-scrub-delta">×{formatImportance(dragState.value)}</span>
+                <span className="priority-scrub-sep">→</span>
+                <span className="priority-scrub-date">{formatImportance(previewEffective)}</span>
+              </>
+            ) : (
+              <span className="priority-scrub-clear">
+                Inherit → {formatImportance(prism.parentMultiplier)}
+              </span>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 });
@@ -348,8 +488,11 @@ export const PriorityCell: React.FC<{
     clientX: number;
     topY: number;
   } | null>(null);
-  const [impDrag, setImpDrag] = useState<{ value: number | null } | null>(null);
+  const [impDrag, setImpDrag] = useState<{ value: number | null; clientX: number; topY: number } | null>(null);
   const ownsImpPreviewRef = useRef(false);
+  const ownsPrismHighlightRef = useRef(false);
+  const { item, prism } = row;
+  const isPrismAncestor = state.highlightedPrismAncestorIds.has(item.id);
 
   useEffect(() => {
     return () => {
@@ -357,10 +500,15 @@ export const PriorityCell: React.FC<{
         ownsImpPreviewRef.current = false;
         treeActions.setImportancePreview(state, null);
       }
+      if (ownsPrismHighlightRef.current) {
+        ownsPrismHighlightRef.current = false;
+        if (state.activePrismItemId === item.id) {
+          treeActions.setActivePrismItem(state, null);
+        }
+      }
     };
-  }, [state]);
+  }, [state, item.id]);
 
-  const { item } = row;
   const closed = item.isDone || item.isRejected;
   const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
   const isPeriodicGroup =
@@ -373,7 +521,26 @@ export const PriorityCell: React.FC<{
     !linking && !closed && !isPeriodicGroup && (!row.inPeriodicTemplate || isTemplateTask);
   const hidePhase =
     item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost || isPeriodicGroup;
-  const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
+  const ownPhase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
+  const inheritedPhase =
+    !hidePhase && !ownPhase && row.prism.effectiveLeewayUntil
+      ? computePeriodPhase(
+          {
+            status: item.status,
+            frozen: item.isFrozenSelf,
+            leewayUntil: row.prism.effectiveLeewayUntil,
+            leewaySince: row.prism.effectiveLeewaySince || null,
+            period: null,
+            periodDays: null,
+            periodAnchor: null,
+            metadata: item.metadata,
+          },
+          state.priorityHorizon,
+          item.createdAt
+        )
+      : null;
+  const phase = ownPhase ?? inheritedPhase;
+  const isInheritedPhase = !ownPhase && inheritedPhase !== null;
 
   const ownTplLeeway = isTemplateTask
     ? normalizeLeewaySpec(item.metadata["periodic-leeway"], true)
@@ -455,8 +622,13 @@ export const PriorityCell: React.FC<{
       ? Boolean(ownTplLeeway && ownTplLeeway !== "none")
       : phase !== null;
 
-  const displayImp = impDrag !== null ? impDrag.value : item.importance;
-  const impFillPct = displayImp !== null ? Math.max(0, Math.min(100, (displayImp / 10) * 100)) : 0;
+  const effectiveImpPreview =
+    impDrag !== null
+      ? computeEffectiveImportance(impDrag.value, prism.parentMultiplier, prism.hasRatedAncestor)
+      : prism.effectiveImportance;
+  const impBarVal = impDrag !== null ? impDrag.value : prism.effectiveImportance;
+  const impFillPct =
+    impBarVal !== null ? Math.max(4, Math.round(importanceToLogSliderPos(impBarVal) * 100)) : 0;
 
   const dragStartIso =
     isStartDragging && !isRelativeLeeway
@@ -469,7 +641,7 @@ export const PriorityCell: React.FC<{
     undefined,
     (isStartDragging && !isRelativeLeeway) || impDrag !== null
       ? {
-          importance: impDrag !== null ? impDrag.value : undefined,
+          importance: impDrag !== null ? effectiveImpPreview : undefined,
           startDate: dragStartIso,
         }
       : undefined
@@ -478,8 +650,8 @@ export const PriorityCell: React.FC<{
   const hasStartVal =
     isStartDragging && !isRelativeLeeway
       ? startDrag.step > 0
-      : Boolean(!hidePhase && item.leewayUntil);
-  const hasAnyScore = hasStartVal || displayImp !== null;
+      : Boolean(!hidePhase && prism.effectiveLeewayUntil);
+  const hasAnyScore = hasStartVal || effectiveImpPreview !== null;
   const clampedScore = Math.max(0, Math.min(10, livePriority.score));
   const scalarFillPct = hasAnyScore ? Math.max(4, Math.round((clampedScore / 10) * 100)) : 0;
   const scoreTier = !hasAnyScore
@@ -516,10 +688,26 @@ export const PriorityCell: React.FC<{
             : "Click or drag to set leeway (1d – 1y; left edge clears)"
           : (phase?.tooltip ?? "No leeway or periodic schedule");
 
-  const impTooltip =
-    displayImp !== null
-      ? `Importance: ${formatImportance(displayImp)} (click or drag to set; left edge clears)`
-      : "Click or drag to set importance (0.10 – 10.0)";
+  const impTooltip = prism.hasRatedAncestor
+    ? prism.localImportance !== null
+      ? `Effective importance: ${formatImportance(prism.effectiveImportance)} (local ×${formatImportance(prism.localImportance)} × parent ${formatImportance(prism.parentMultiplier)})`
+      : `Inherited importance: ${formatImportance(prism.effectiveImportance)} from parent (click or drag to set multiplier)`
+    : prism.effectiveImportance !== null
+      ? `Importance: ${formatImportance(prism.effectiveImportance)} (0.10 – 10.0 log scale; center snaps to 1.0; left edge clears)`
+      : "Click or drag to set importance (0.10 – 10.0 log scale; center = 1.0)";
+
+  const impLabelText =
+    impDrag !== null
+      ? impDrag.value !== null
+        ? prism.hasRatedAncestor
+          ? `×${formatImportance(impDrag.value)}`
+          : formatImportance(impDrag.value)
+        : prism.hasRatedAncestor
+          ? "inh"
+          : ""
+      : prism.effectiveImportance !== null
+        ? formatImportance(prism.effectiveImportance)
+        : "";
 
   const scrubPillLeft = startDrag
     ? Math.max(66, Math.min(window.innerWidth - 66, startDrag.clientX))
@@ -549,6 +737,7 @@ export const PriorityCell: React.FC<{
         !isStartDragging && phase?.ripened ? "is-ripened" : "",
         !isStartDragging && phase?.overflow ? "is-overflow" : "",
         isStartDragging || impDrag !== null ? "is-dragging" : "",
+        isPrismAncestor ? "is-prism-ancestor" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -576,6 +765,7 @@ export const PriorityCell: React.FC<{
             canDragStart ? "draggable" : "",
             isStartDragging ? "dragging" : "",
             startKind ? `has-phase ${startKind}` : "",
+            !isStartDragging && isInheritedPhase ? "is-inherited" : "",
             !isStartDragging && phase?.ripened ? "ripened" : "",
             !isStartDragging && phase?.overflow ? "overflow" : "",
           ]
@@ -642,41 +832,68 @@ export const PriorityCell: React.FC<{
           {startLabel && <span className="priority-track-val">{startLabel}</span>}
         </div>
 
-        {/* Bottom half: Importance slider */}
+        {/* Bottom half: Log-scale Importance slider */}
         <div
           className={[
             "priority-track",
             "priority-track-imp",
             "draggable",
-            displayImp !== null ? "has-value" : "",
+            impBarVal !== null ? "has-value" : "",
             impDrag !== null ? "dragging" : "",
+            impDrag === null && prism.isInheritedImportance ? "is-inherited" : "",
+            impDrag !== null && impDrag.value === 1.0 ? "is-snapped-one" : "",
+            isPrismAncestor ? "is-prism-ancestor" : "",
           ]
             .filter(Boolean)
             .join(" ")}
           title={impTooltip}
           onClick={(e) => e.stopPropagation()}
+          onPointerEnter={() => {
+            if (prism.hasRatedAncestor) {
+              ownsPrismHighlightRef.current = true;
+              treeActions.setActivePrismItem(state, item.id);
+            }
+          }}
+          onPointerLeave={() => {
+            if (impDrag === null && ownsPrismHighlightRef.current) {
+              ownsPrismHighlightRef.current = false;
+              if (state.activePrismItemId === item.id) {
+                treeActions.setActivePrismItem(state, null);
+              }
+            }
+          }}
           onPointerDown={(e) => {
             if (linking || e.button !== 0) return;
             e.stopPropagation();
             e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
-            const val = pixelToImportance(e.currentTarget, e.clientX);
+            const rect = e.currentTarget.getBoundingClientRect();
+            const val = pixelToLogImportance(e.currentTarget, e.clientX);
             ownsImpPreviewRef.current = true;
-            setImpDrag({ value: val });
+            if (prism.hasRatedAncestor) {
+              ownsPrismHighlightRef.current = true;
+              treeActions.setActivePrismItem(state, item.id);
+            }
+            setImpDrag({ value: val, clientX: e.clientX, topY: rect.top });
             treeActions.setImportancePreview(state, { itemId: item.id, importance: val });
           }}
           onPointerMove={(e) => {
             if (impDrag === null) return;
-            const val = pixelToImportance(e.currentTarget, e.clientX);
-            setImpDrag({ value: val });
+            const rect = e.currentTarget.getBoundingClientRect();
+            const val = pixelToLogImportance(e.currentTarget, e.clientX);
+            setImpDrag({ value: val, clientX: e.clientX, topY: rect.top });
             treeActions.setImportancePreview(state, { itemId: item.id, importance: val });
           }}
           onPointerUp={(e) => {
             if (impDrag === null) return;
-            const val = pixelToImportance(e.currentTarget, e.clientX);
+            const val = pixelToLogImportance(e.currentTarget, e.clientX);
             ownsImpPreviewRef.current = false;
             setImpDrag(null);
             treeActions.setImportancePreview(state, null);
+            if (ownsPrismHighlightRef.current && state.activePrismItemId === item.id) {
+              ownsPrismHighlightRef.current = false;
+              treeActions.setActivePrismItem(state, null);
+            }
             treeActions.setImportance(state, item.id, val);
           }}
           onPointerCancel={() => {
@@ -684,17 +901,22 @@ export const PriorityCell: React.FC<{
               ownsImpPreviewRef.current = false;
               setImpDrag(null);
               treeActions.setImportancePreview(state, null);
+              if (ownsPrismHighlightRef.current && state.activePrismItemId === item.id) {
+                ownsPrismHighlightRef.current = false;
+                treeActions.setActivePrismItem(state, null);
+              }
             }
           }}
         >
-          {displayImp !== null && (
+          <div className="imp-center-tick" aria-hidden="true" />
+          {impBarVal !== null && (
             <div className="priority-track-fill" style={{ width: `${impFillPct}%` }} />
           )}
           <span className="priority-track-watermark" aria-hidden="true">
             imp
           </span>
-          {displayImp !== null && (
-            <span className="priority-track-val">{formatImportance(displayImp)}</span>
+          {impLabelText && (
+            <span className="priority-track-val">{impLabelText}</span>
           )}
         </div>
       </div>
@@ -736,6 +958,32 @@ export const PriorityCell: React.FC<{
                   : isTemplateTask
                     ? "Inherit host leeway"
                     : "Clear leeway"}
+              </span>
+            )}
+          </div>,
+          document.body
+        )}
+      {impDrag !== null &&
+        prism.hasRatedAncestor &&
+        createPortal(
+          <div
+            className={`priority-scrub-pill ${impDrag.value === null ? "is-clear" : ""}`}
+            style={{
+              left: `${Math.max(66, Math.min(window.innerWidth - 66, impDrag.clientX))}px`,
+              top: `${Math.max(32, impDrag.topY - 6)}px`,
+            }}
+            role="status"
+            aria-live="polite"
+          >
+            {impDrag.value !== null ? (
+              <>
+                <span className="priority-scrub-delta">×{formatImportance(impDrag.value)}</span>
+                <span className="priority-scrub-sep">→</span>
+                <span className="priority-scrub-date">{formatImportance(effectiveImpPreview)}</span>
+              </>
+            ) : (
+              <span className="priority-scrub-clear">
+                Inherit → {formatImportance(prism.parentMultiplier)}
               </span>
             )}
           </div>,

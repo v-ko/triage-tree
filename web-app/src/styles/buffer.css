@@ -780,6 +780,12 @@
   color: var(--text-muted);
   white-space: nowrap;
 }
+.priority-badge.folder-entry {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--imp-text);
+  font-weight: 600;
+}
 .priority-badge.hot {
   display: inline-flex;
   align-items: center;

@@ -174,13 +174,56 @@
 .row-phase-col.periodic .phase-label { color: var(--green-text); }
 .row-phase-col.due .phase-label { color: var(--amber-text); }
 .row-phase-col.ripened .phase-label { color: var(--ripened-pill-text); }
+.row-phase-col.is-inherited {
+  background: transparent;
+}
+.row-phase-col.is-inherited .phase-fill {
+  opacity: 0.35;
+}
+.row-phase-col.is-inherited .phase-label {
+  opacity: 0.6;
+  font-style: italic;
+}
 
 .row-importance-col {
   cursor: ew-resize;
   touch-action: none;
 }
 .row-importance-col.has-value { background: var(--imp-bg); }
+.row-importance-col.has-value.is-inherited { background: transparent; }
 .row-importance-col.dragging { background: var(--amber-bg); }
+.row-importance-col.is-overflow {
+  box-shadow: inset -2px 0 0 color-mix(in srgb, var(--amber) 60%, transparent);
+}
+.row-importance-col.is-prism-ancestor {
+  box-shadow: inset 0 0 0 1.5px var(--amber);
+  background: color-mix(in srgb, var(--amber) 18%, var(--imp-bg));
+}
+
+.imp-center-tick {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 1px;
+  background: color-mix(in srgb, var(--text-muted) 42%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity var(--transition-fast), background var(--transition-fast);
+}
+.row-importance-col:hover .imp-center-tick,
+.row-importance-col.dragging .imp-center-tick,
+.priority-track-imp:hover .imp-center-tick,
+.priority-track-imp.dragging .imp-center-tick {
+  opacity: 1;
+}
+.row-importance-col.is-snapped-one .imp-center-tick,
+.priority-track-imp.is-snapped-one .imp-center-tick {
+  opacity: 1;
+  width: 2px;
+  background: var(--amber);
+}
 
 .imp-fill {
   position: absolute;
@@ -189,6 +232,16 @@
   bottom: 0;
   background: var(--imp-fill);
   pointer-events: none;
+}
+.row-importance-col.is-inherited .imp-fill {
+  opacity: 0.36;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--imp-fill),
+    var(--imp-fill) 4px,
+    transparent 4px,
+    transparent 7px
+  );
 }
 .row-importance-col.dragging .imp-fill { background: var(--imp-fill-strong); }
 .imp-label {
@@ -201,6 +254,10 @@
   line-height: 1;
   color: var(--imp-text);
   pointer-events: none;
+}
+.row-importance-col.is-inherited .imp-label {
+  opacity: 0.62;
+  font-style: italic;
 }
 
 /* --- Combined Priority Column (Scalar at rest; Stacked Sliders on hover) --- */
@@ -355,9 +412,20 @@
 
 /* Importance track states */
 .priority-track-imp.has-value { background: var(--imp-bg); }
+.priority-track-imp.has-value.is-inherited { background: transparent; }
 .priority-track-imp.dragging { background: var(--amber-bg); }
 .priority-track-imp .priority-track-fill { background: var(--imp-fill); }
+.priority-track-imp.is-inherited .priority-track-fill { opacity: 0.36; }
 .priority-track-imp.dragging .priority-track-fill { background: var(--imp-fill-strong); }
+.row-priority-col.is-prism-ancestor {
+  box-shadow: inset 0 0 0 1.5px var(--amber);
+}
+.priority-track-start.is-inherited .priority-track-fill { opacity: 0.35; }
+.priority-track-start.is-inherited .priority-track-val,
+.priority-track-imp.is-inherited .priority-track-val {
+  opacity: 0.62;
+  font-style: italic;
+}
 
 /* Watermarks */
 .priority-track-watermark {
