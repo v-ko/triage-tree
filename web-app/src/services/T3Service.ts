@@ -1,11 +1,40 @@
 import { SERVER_BASE_URL } from "../config";
-import type { AppViewState } from "../AppViewState";
-import { appActions } from "../actions/app";
 import type { AgentDisplayState, T3PendingRequest } from "../model/Agent";
+import {
+  EMPTY_T3_CATALOG,
+  type T3Catalog,
+  type T3CatalogEffortDescriptor,
+  type T3CatalogEffortValue,
+  type T3CatalogModel,
+  type T3CatalogProject,
+  type T3CatalogProvider,
+  type T3ModelSelection,
+  type T3ModelSelectionOption,
+  type T3TrackedFolder,
+} from "../model/t3Catalog";
 import { readErrorDetail } from "./httpUtils";
 
 export type T3DisplayState = AgentDisplayState;
-export type { T3PendingRequest };
+export type {
+  T3Catalog,
+  T3CatalogEffortDescriptor,
+  T3CatalogEffortValue,
+  T3CatalogModel,
+  T3CatalogProject,
+  T3CatalogProvider,
+  T3ModelSelection,
+  T3ModelSelectionOption,
+  T3PendingRequest,
+  T3TrackedFolder,
+};
+export { EMPTY_T3_CATALOG };
+
+export interface T3StatusUpdate {
+  connected: boolean;
+  environmentId?: string | null;
+  activeThreadId?: string | null;
+  catalog?: T3Catalog;
+}
 
 export interface T3ThreadLiveState {
   thread_id: string;
@@ -34,71 +63,6 @@ export type T3StateAction =
   | "archive"
   | "unarchive";
 
-export interface T3ModelSelectionOption {
-  id: string;
-  value: string;
-}
-
-export interface T3ModelSelection {
-  instanceId: string;
-  model: string;
-  options?: T3ModelSelectionOption[];
-}
-
-export interface T3CatalogEffortValue {
-  id: string;
-  label: string;
-  isDefault?: boolean;
-}
-
-export interface T3CatalogEffortDescriptor {
-  id: string;
-  label: string;
-  defaultValue: string;
-  values: T3CatalogEffortValue[];
-}
-
-export interface T3CatalogModel {
-  slug: string;
-  name: string;
-  effort: T3CatalogEffortDescriptor | null;
-}
-
-export interface T3CatalogProvider {
-  id: string;
-  name: string;
-  driver: string;
-  status: string;
-  models: T3CatalogModel[];
-}
-
-export interface T3TrackedFolder {
-  name: string;
-  path: string;
-}
-
-export interface T3CatalogProject {
-  id: string;
-  title: string;
-  workspace_root: string;
-  tracked_folders?: T3TrackedFolder[];
-  default_model_selection: T3ModelSelection | null;
-}
-
-export interface T3Catalog {
-  projects: T3CatalogProject[];
-  providers: T3CatalogProvider[];
-  default_project_id: string | null;
-  default_model_selection: T3ModelSelection | null;
-}
-
-export const EMPTY_T3_CATALOG: T3Catalog = {
-  projects: [],
-  providers: [],
-  default_project_id: null,
-  default_model_selection: null,
-};
-
 export interface AssignNewAgentResult {
   thread_id: string;
   uri: string;
@@ -126,13 +90,13 @@ interface T3StatusResponse {
  * All live `T3Thread` entity state flows over the single SivKit `/store/ws` connection.
  */
 export class T3Service {
-  private _state: AppViewState | null = null;
+  private _onStatusUpdate: ((update: T3StatusUpdate) => void) | null = null;
   private _pollTimer: number | null = null;
   private _stopped = false;
   private _onFocus: (() => void) | null = null;
 
-  start(state: AppViewState): void {
-    this._state = state;
+  start(onStatusUpdate: (update: T3StatusUpdate) => void): void {
+    this._onStatusUpdate = onStatusUpdate;
     this._stopped = false;
     this._onFocus = () => {
       void this.refreshStatus();
@@ -143,6 +107,7 @@ export class T3Service {
 
   stop(): void {
     this._stopped = true;
+    this._onStatusUpdate = null;
     if (this._pollTimer !== null) {
       window.clearTimeout(this._pollTimer);
       this._pollTimer = null;
@@ -154,7 +119,7 @@ export class T3Service {
   }
 
   async refreshStatus(): Promise<void> {
-    if (this._stopped || !this._state) return;
+    if (this._stopped || !this._onStatusUpdate) return;
     if (this._pollTimer !== null) {
       window.clearTimeout(this._pollTimer);
       this._pollTimer = null;
@@ -166,23 +131,19 @@ export class T3Service {
       if (resp.ok) {
         const data = (await resp.json()) as T3StatusResponse;
         connected = Boolean(data.connected);
-        if (this._state) {
-          appActions.applyT3Status(this._state, {
-            connected,
-            environmentId: data.environment_id !== undefined ? (data.environment_id ?? null) : undefined,
-            activeThreadId:
-              data.active_thread_id !== undefined ? (data.active_thread_id ?? null) : undefined,
-            catalog: data.catalog,
-          });
-        }
-      }
-    } catch {
-      if (this._state) {
-        appActions.applyT3Status(this._state, {
-          connected: false,
-          activeThreadId: null,
+        this._onStatusUpdate?.({
+          connected,
+          environmentId: data.environment_id !== undefined ? (data.environment_id ?? null) : undefined,
+          activeThreadId:
+            data.active_thread_id !== undefined ? (data.active_thread_id ?? null) : undefined,
+          catalog: data.catalog,
         });
       }
+    } catch {
+      this._onStatusUpdate?.({
+        connected: false,
+        activeThreadId: null,
+      });
     }
 
     if (!this._stopped) {

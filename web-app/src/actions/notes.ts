@@ -3,7 +3,7 @@ import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState } from "../AppViewState";
 import { triage } from "../facade";
-import { ensureTaskItemInStore } from "./tree";
+import { ensureTaskItemInStore } from "./treeHelpers";
 import { T3Thread, UNPLACED_AGENTS_ROOT_ID } from "../model/Agent";
 import { normalizeResourceUri, Note, parseFileUri } from "../model/Note";
 import { Folder } from "../model/Folder";

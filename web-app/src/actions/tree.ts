@@ -3,18 +3,14 @@ import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
 import { AppViewState, type ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
-import { AnyTreeNode, TriageStore } from "../TriageStorage";
-import { T3Thread } from "../model/Agent";
-import { Folder, type FolderBackground, normalizeFolderBackground } from "../model/Folder";
-import { ProjectWorkspace, projectWorkspaceId } from "../model/Worktree";
+import { AnyTreeNode } from "../TriageStorage";
+import { Folder } from "../model/Folder";
 import {
   joinNoteTitleAndBody,
-  normalizeResourceUri,
   Note,
   splitNoteTitleAndBody,
 } from "../model/Note";
 import type { PriorityFormulaId } from "../model/priorityScore";
-import { computeValidNudgedLocal } from "../model/priorityQueue";
 import {
   clearSelectionState,
   pruneSelection,
@@ -30,14 +26,11 @@ import {
   formatPeriodDays,
   isFrozenTask,
   type IssueStatus,
-  type ItemKind,
   normalizeImportance,
   normalizeLeewaySpec,
   normalizePeriodSpec,
   parsePeriodDays,
   PriorityHorizon,
-  solveLocalImportance,
-  spreadImportancesIncremental,
   TaskItem,
   todayIso,
   TREE_ROOT_ID,
@@ -45,74 +38,34 @@ import {
 import { resolveSurvivingNeighborId } from "../model/reviewSession";
 import { TreeNode } from "../model/TreeNode";
 import { archiveActions } from "./archive";
+import { dependencyActions } from "./dependencies";
+import { type DetailDraft, detailActions, type EditableItemKind } from "./detail";
 import { periodicActions } from "./periodic";
+import { priorityActions } from "./priority";
 import {
   advanceReviewAfterMutation,
   captureReviewSnapshot,
   collectStoreReviewAgenda,
   reconcileReviewSelection,
   reviewActions,
-  type ReviewMutationSnapshot,
 } from "./review";
+import {
+  ensureIssueOrFolderInStore,
+  ensureTaskItemInStore,
+  pendingDispatchChangesForStatus,
+  pruneHiddenPrivateUiState,
+} from "./treeHelpers";
 
-export { captureReviewSnapshot, reconcileReviewSelection };
+export {
+  captureReviewSnapshot,
+  ensureIssueOrFolderInStore,
+  ensureTaskItemInStore,
+  reconcileReviewSelection,
+  type DetailDraft,
+  type EditableItemKind,
+};
 
 export type DropPosition = "before" | "into" | "after";
-
-function pendingDispatchChangesForStatus(
-  state: AppViewState,
-  store: TriageStore,
-  itemId: string,
-  prevStatus: IssueStatus,
-  nextStatus: IssueStatus
-): Change[] {
-  if (prevStatus === nextStatus) return [];
-  const changes: Change[] = [];
-  for (const ag of store.agentsOf(itemId)) {
-    if (!(ag instanceof T3Thread) || ag.archived) continue;
-    const isLocalT3 =
-      !ag.environmentId ||
-      !state.t3EnvironmentId ||
-      ag.environmentId === state.t3EnvironmentId;
-    if (!isLocalT3) continue;
-    const nextPending =
-      nextStatus === "done" || nextStatus === "rejected"
-        ? false
-        : nextStatus === "in-progress" && ag.isRunning
-          ? false
-          : true;
-    if (ag.pendingDispatch !== nextPending) {
-      const updated = ag.copy();
-      updated.replace({ pending_dispatch: nextPending });
-      changes.push(ag.changeFrom(updated));
-    }
-  }
-  return changes;
-}
-
-export type EditableItemKind = ItemKind | "project" | "periodic";
-
-export interface DetailDraft {
-  title: string;
-  description: string;
-  url: string;
-  kind: EditableItemKind;
-  status: IssueStatus;
-  done: boolean;
-  importance: number | null;
-  frozen: boolean;
-  hot: boolean;
-  leewayUntil: string;
-  period: string;
-  periodDays: string;
-  periodAnchor: string;
-  periodLeeway: string;
-  t3ProjectId: string;
-  repoPath: string;
-  background: FolderBackground | null;
-  isPrivate: boolean;
-  metadata: Record<string, string>;
-}
 
 function getRootMostIds(state: AppViewState, ids: Set<string>): string[] {
   const ordered = state.visibleTreeRows
@@ -130,76 +83,6 @@ function getTargetIdsForBulkAction(state: AppViewState, rootMostOnly: boolean): 
       : Array.from(state.selectedIds);
   }
   return state.selectedId ? [state.selectedId] : [];
-}
-
-function isEffectivelyPrivateInStore(id: string): boolean {
-  const store = triage.storage.store;
-  let cur = store.getNode(id);
-  const seen = new Set<string>();
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (cur.isPrivate) return true;
-    cur = store.getNode(cur.parentId);
-  }
-  return false;
-}
-
-/**
- * Promote a `Note` in-place (keeping its exact `id`, `parent_id`, `rank`, children, and metadata)
- * into a `TaskItem` via SivKit same-ID `Change.update`.
- */
-export function ensureTaskItemInStore(
-  store: TriageStore,
-  id: string
-): TaskItem | undefined {
-  const existing = store.getNode(id);
-  if (!existing) return undefined;
-  if (existing instanceof TaskItem) return existing;
-  if (existing instanceof Folder) return undefined;
-
-  const { title, body } = splitNoteTitleAndBody(existing.text);
-  const resolvedTitle = title.trim() || existing.url || "Untitled item";
-  let resolvedBody = body;
-  if (
-    existing.url &&
-    resolvedTitle !== existing.url &&
-    !resolvedBody.includes(existing.url)
-  ) {
-    resolvedBody = resolvedBody ? `${resolvedBody}\n\n${existing.url}` : existing.url;
-  }
-  const cleanMeta: Record<string, string> = {};
-  for (const [k, v] of Object.entries(existing.metadata)) {
-    if (v !== undefined && v !== null) cleanMeta[k] = String(v);
-  }
-  const promoted = TaskItem.create(
-    existing.parentId,
-    resolvedTitle,
-    existing.rank,
-    {
-      id: existing.id,
-      created_at: existing.createdAt,
-      description: resolvedBody,
-      private: existing.isPrivate,
-      archived_at: existing.archivedAt,
-      metadata: cleanMeta,
-    }
-  );
-  store.updateOne(promoted);
-  return store.getItem(id);
-}
-
-/**
- * Return a `Folder` or `TaskItem` as-is, or promote a `Note` in-place to `TaskItem`.
- * Used for fields shared by both `TaskItem` and `Folder` (`done`, `frozen`, `importance`, `depends_on`).
- */
-export function ensureIssueOrFolderInStore(
-  store: TriageStore,
-  id: string
-): TaskItem | Folder | undefined {
-  const existing = store.getNode(id);
-  if (!existing) return undefined;
-  if (existing instanceof Folder || existing instanceof TaskItem) return existing;
-  return ensureTaskItemInStore(store, id);
 }
 
 function selectSurvivingTreeNeighbor(
@@ -223,27 +106,6 @@ function selectSurvivingTreeNeighbor(
     return;
   }
   setSingleSelection(state, nextId, { openDetail: hadDetailOpen });
-}
-
-function pruneHiddenPrivateUiState(
-  state: AppViewState,
-  reviewSnap?: ReviewMutationSnapshot
-): void {
-  if (!state.hidePrivate) return;
-  const snap = reviewSnap ?? captureReviewSnapshot(state);
-  pruneSelection(state, isEffectivelyPrivateInStore);
-  if (state.editingId && isEffectivelyPrivateInStore(state.editingId)) {
-    state.editingId = null;
-  }
-  if (state.linkingDep && isEffectivelyPrivateInStore(state.linkingDep.itemId)) {
-    state.linkingDep = null;
-  }
-  if (state.hoveredDepId && isEffectivelyPrivateInStore(state.hoveredDepId)) {
-    state.hoveredDepId = null;
-  }
-  if (state.reviewMode && snap.prevReviewId && isEffectivelyPrivateInStore(snap.prevReviewId)) {
-    advanceReviewAfterMutation(state, snap);
-  }
 }
 
 class TreeActions {
@@ -760,77 +622,7 @@ class TreeActions {
 
   @action
   rescaleImportances(state: AppViewState, step: number = 0.25): void {
-    const store = triage.storage.store;
-    const rows = state.visibleTreeRows;
-    const focused = rows.filter(
-      (r) =>
-        !r.inPeriodicTemplate &&
-        r.item.nodeKind === "issue" &&
-        (r.item.isReady ||
-          r.item.isReviewNeeded ||
-          r.item.isQaNeeded ||
-          state.isNodeInProgress(r.item)) &&
-        !r.item.isDone &&
-        !r.item.isRejected &&
-        r.item.importance !== null
-    );
-    const pool =
-      focused.length > 0
-        ? focused
-        : rows.filter(
-            (r) =>
-              !r.inPeriodicTemplate &&
-              !r.item.isPeriodicSelf &&
-              (r.item.nodeKind === "issue" || r.item.nodeKind === "folder") &&
-              !r.effFrozen &&
-              !r.item.isDone &&
-              !r.item.isRejected &&
-              r.item.importance !== null
-          );
-    if (pool.length < 2) return;
-
-    // Spread on effective (prism-multiplied) importance so queue order is always preserved,
-    // then solve local values top-down against updated ancestor multipliers to avoid compounding.
-    const spread = spreadImportancesIncremental(
-      pool.map((r) => ({
-        id: r.item.id,
-        value: r.prism.effectiveImportance ?? r.item.importance!,
-      })),
-      { step }
-    );
-    const updatedLocalById = new Map<string, number>();
-    const computeUpdatedParentMult = (nodeId: string): number => {
-      let logSum = 0;
-      const seen = new Set<string>([nodeId]);
-      let cur = store.getNode(nodeId);
-      let pid = cur?.parentId;
-      while (pid && pid !== TREE_ROOT_ID && pid !== BUFFER_ROOT_ID && !seen.has(pid)) {
-        seen.add(pid);
-        const anc = store.getNode(pid);
-        if (!anc) break;
-        const ancLocal = updatedLocalById.has(anc.id)
-          ? updatedLocalById.get(anc.id)!
-          : anc instanceof Folder || anc instanceof TaskItem
-            ? normalizeImportance(anc.importance)
-            : null;
-        if (ancLocal !== null) logSum += Math.log10(ancLocal);
-        pid = anc.parentId;
-      }
-      return logSum === 0 ? 1 : Math.pow(10, logSum);
-    };
-
-    for (const r of pool) {
-      const targetEff = spread.get(r.item.id);
-      if (targetEff === undefined) continue;
-      const target = store.getItem(r.item.id) ?? store.getFolder(r.item.id);
-      if (!target) continue;
-      const parentMult = computeUpdatedParentMult(r.item.id);
-      const nextLocal = solveLocalImportance(targetEff, parentMult);
-      if (nextLocal === null) continue;
-      updatedLocalById.set(r.item.id, nextLocal);
-      target.replace({ importance: nextLocal });
-      store.updateOne(target);
-    }
+    priorityActions.rescaleImportances(state, step);
   }
 
   @action
@@ -899,162 +691,9 @@ class TreeActions {
     }
   }
 
-  /**
-   * Convert a TreeNode in-place (preserving its exact `id`, children, rank, and metadata)
-   * between `Folder`, `TaskItem`, and `Note` via SivKit same-ID `Change.update`.
-   */
   @action
   setItemKind(state: AppViewState, id: string, kind: EditableItemKind): void {
-    const store = triage.storage.store;
-    const existing = store.getNode(id);
-    if (!existing) return;
-    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
-
-    const wantsFolder = kind === "folder" || kind === "project" || kind === "periodic";
-    const wantsProjectFlag = kind === "project";
-    const wantsPeriodicFlag = kind === "periodic";
-
-    if (wantsFolder && existing instanceof Folder) {
-      if (existing.isProject === wantsProjectFlag && existing.isPeriodic === wantsPeriodicFlag) {
-        return;
-      }
-      if (wantsPeriodicFlag) {
-        const period = normalizePeriodSpec(existing.period) || "1w";
-        const periodAnchor = existing.periodAnchor || todayIso();
-        existing.replace({
-          is_project: false,
-          is_periodic: true,
-          period,
-          period_days: existing.periodDays,
-          period_anchor: periodAnchor,
-          period_leeway: existing.periodLeeway,
-          done: false,
-        });
-      } else {
-        existing.replace({
-          is_project: wantsProjectFlag,
-          is_periodic: false,
-          period: null,
-          period_days: null,
-          period_anchor: null,
-          period_leeway: null,
-        });
-      }
-      store.updateOne(existing);
-      if (reviewSnap) advanceReviewAfterMutation(state, reviewSnap);
-      return;
-    }
-    if (kind === "issue" && existing instanceof TaskItem) return;
-    if (kind === "note" && existing instanceof Note) return;
-
-    const title = existing instanceof Note ? existing.titleLine : existing.title;
-    let description = existing instanceof Note ? existing.bodyText : existing.description;
-    if (
-      existing instanceof Note &&
-      existing.url &&
-      title !== existing.url &&
-      !description.includes(existing.url)
-    ) {
-      description = description ? `${description}\n\n${existing.url}` : existing.url;
-    }
-    const strMeta: Record<string, string> = {};
-    for (const [k, v] of Object.entries(existing.metadata)) {
-      if (v !== undefined && v !== null) strMeta[k] = String(v);
-    }
-
-    const changes: Change[] = [];
-    if (wantsFolder) {
-      const defPeriod = wantsPeriodicFlag ? "1w" : null;
-      const defAnchor = wantsPeriodicFlag ? todayIso() : null;
-      const folder = Folder.create({
-        id: existing.id,
-        parentId: existing.parentId,
-        title,
-        rank: existing.rank,
-        createdAt: existing.createdAt,
-        description,
-        isProject: wantsProjectFlag,
-        isPeriodic: wantsPeriodicFlag,
-        period: defPeriod,
-        periodDays: null,
-        periodAnchor: defAnchor,
-        periodLeeway: null,
-        done: !wantsPeriodicFlag && existing instanceof TaskItem ? existing.status === "done" : false,
-        importance: existing instanceof TaskItem ? existing.importance : null,
-        frozen: existing instanceof TaskItem ? existing.frozen : false,
-        leewayUntil: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.leewayUntil : null,
-        leewaySince: wantsPeriodicFlag ? null : existing instanceof TaskItem ? existing.leewaySince : null,
-        dependsOn: existing instanceof TaskItem ? existing.dependsOn : [],
-        isPrivate: existing.isPrivate,
-        archivedAt: existing.archivedAt,
-        metadata: strMeta,
-      });
-      changes.push(existing.changeFrom(folder));
-    } else if (kind === "issue") {
-      const task = TaskItem.create(existing.parentId, title, existing.rank, {
-        id: existing.id,
-        created_at: existing.createdAt,
-        description,
-        status: existing instanceof Folder && existing.done ? "done" : "",
-        importance: existing instanceof Folder ? existing.importance : null,
-        frozen: existing instanceof Folder ? existing.frozen : false,
-        leeway_until: existing instanceof Folder ? existing.leewayUntil : null,
-        leeway_since: existing instanceof Folder ? existing.leewaySince : null,
-        depends_on: existing instanceof Folder ? existing.dependsOn : [],
-        private: existing.isPrivate,
-        archived_at: existing.archivedAt,
-        metadata: strMeta,
-      });
-      changes.push(existing.changeFrom(task));
-
-      // If converting Folder -> TaskItem and Folder lobby had >1 agents, rescue extras
-      if (existing instanceof Folder) {
-        const lobbyAgents = store.agentsOf(existing.id);
-        if (lobbyAgents.length > 1) {
-          const rescueParent =
-            store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
-          const existingRescue = store.agentsOf(rescueParent);
-          let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
-          for (const extra of lobbyAgents.slice(1)) {
-            const updated = extra.copy();
-            updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
-            changes.push(extra.changeFrom(updated));
-            nextRank /= 2;
-          }
-        }
-      }
-    } else {
-      // Convert to Note (rescue any agents on it to enclosing Folder lobby or Buffer)
-      const note = Note.create({
-        id: existing.id,
-        parentId: existing.parentId,
-        rank: existing.rank,
-        created_at: existing.createdAt,
-        text: joinNoteTitleAndBody(title, description),
-        private: existing.isPrivate,
-        archived_at: existing.archivedAt,
-        metadata: strMeta,
-      });
-      changes.push(existing.changeFrom(note));
-      const existingAgents = store.agentsOf(existing.id);
-      if (existingAgents.length > 0) {
-        const rescueParent =
-          store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
-        const existingRescue = store.agentsOf(rescueParent);
-        let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
-        for (const ag of existingAgents) {
-          const updated = ag.copy();
-          updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
-          changes.push(ag.changeFrom(updated));
-          nextRank /= 2;
-        }
-      }
-    }
-
-    store.applyDelta(Delta.fromChanges(changes));
-    if (reviewSnap) {
-      advanceReviewAfterMutation(state, reviewSnap);
-    }
+    detailActions.setItemKind(state, id, kind);
   }
 
   @action
@@ -1066,230 +705,9 @@ class TreeActions {
     triage.storage.store.updateOne(folder);
   }
 
-  /**
-   * Commit all edited fields from `DetailPane` atomically in a single SivKit Delta
-   * (supporting same-ID `Note <-> TaskItem <-> Folder` conversions and agent rescue).
-   */
   @action
   saveDetailDraft(state: AppViewState, id: string, draft: DetailDraft): void {
-    const store = triage.storage.store;
-    const existing = store.getNode(id);
-    if (!existing) return;
-
-    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
-
-    const cleanMeta: Record<string, string> = {};
-    for (const [k, v] of Object.entries(draft.metadata)) {
-      const ck = k.trim();
-      if (ck && v !== undefined && v !== null) cleanMeta[ck] = String(v);
-    }
-
-    const effFrozen = Boolean(draft.frozen);
-    const effHot = !effFrozen && Boolean(draft.hot);
-    if (effHot) cleanMeta.hot = "true";
-    else delete cleanMeta.hot;
-
-    const cleanUntil = draft.leewayUntil.trim();
-    const existingLeewayUntil =
-      existing instanceof TaskItem || existing instanceof Folder ? existing.leewayUntil : null;
-    const existingLeewaySince =
-      existing instanceof TaskItem || existing instanceof Folder ? existing.leewaySince : null;
-    const nextDueSince = cleanUntil
-      ? existingLeewayUntil === cleanUntil && existingLeewaySince
-        ? existingLeewaySince
-        : todayIso()
-      : null;
-
-    const clampedImp = normalizeImportance(draft.importance);
-    const existingDeps =
-      existing instanceof TaskItem || existing instanceof Folder ? existing.dependsOn : [];
-
-    // Preserve bookmark URL if promoting a URL Note to TaskItem/Folder
-    let resolvedDesc = draft.description;
-    if (
-      existing instanceof Note &&
-      draft.kind !== "note" &&
-      existing.url &&
-      draft.title.trim() !== existing.url &&
-      !resolvedDesc.includes(existing.url)
-    ) {
-      resolvedDesc = resolvedDesc ? `${resolvedDesc}\n\n${existing.url}` : existing.url;
-    }
-
-    const changes: Change[] = [];
-
-    if (draft.kind === "folder" || draft.kind === "project" || draft.kind === "periodic") {
-      const isProjectFlag = draft.kind === "project";
-      const isPeriodicFlag = draft.kind === "periodic";
-      const normPeriod = isPeriodicFlag ? normalizePeriodSpec(draft.period) || "1w" : null;
-      const normDays =
-        isPeriodicFlag && normPeriod && normPeriod.endsWith("w")
-          ? formatPeriodDays(parsePeriodDays(draft.periodDays))
-          : "";
-      const cleanAnchor = draft.periodAnchor.trim().slice(0, 10);
-      const resolvedAnchor = isPeriodicFlag
-        ? cleanAnchor && /^\d{4}-\d{2}-\d{2}$/.test(cleanAnchor)
-          ? cleanAnchor
-          : todayIso()
-        : null;
-      const resolvedLeeway = isPeriodicFlag ? normalizeLeewaySpec(draft.periodLeeway, false) || null : null;
-      const nextDone = isPeriodicFlag ? false : Boolean(draft.done);
-      if (nextDone) delete cleanMeta.hot;
-      const nextFolder = Folder.create({
-        id: existing.id,
-        parentId: existing.parentId,
-        title: draft.title,
-        rank: existing.rank,
-        createdAt: existing.createdAt,
-        description: resolvedDesc,
-        isProject: isProjectFlag,
-        isPeriodic: isPeriodicFlag,
-        period: normPeriod,
-        periodDays: normDays || null,
-        periodAnchor: resolvedAnchor,
-        periodLeeway: resolvedLeeway,
-        done: nextDone,
-        importance: clampedImp,
-        frozen: nextDone ? false : effFrozen,
-        leewayUntil: isPeriodicFlag ? null : cleanUntil || null,
-        leewaySince: isPeriodicFlag ? null : nextDueSince,
-        dependsOn: existingDeps,
-        t3ProjectId: isProjectFlag ? draft.t3ProjectId.trim() || null : null,
-        background: isProjectFlag ? normalizeFolderBackground(draft.background) : null,
-        isPrivate: draft.isPrivate,
-        archivedAt: existing.archivedAt,
-        metadata: cleanMeta,
-      });
-      const ch = existing.changeFrom(nextFolder);
-      if (!ch.isEmpty()) changes.push(ch);
-    } else if (draft.kind === "issue") {
-      const nextStatus: IssueStatus = effFrozen ? "" : draft.status;
-      const nextFrozen = !nextStatus && effFrozen;
-      if (nextStatus === "done" || nextStatus === "rejected") {
-        delete cleanMeta.hot;
-      }
-
-      const nextTask = TaskItem.create(existing.parentId, draft.title, existing.rank, {
-        id: existing.id,
-        created_at: existing.createdAt,
-        description: resolvedDesc,
-        status: nextStatus,
-        importance: clampedImp,
-        tomatoes: existing instanceof TaskItem ? existing.tomatoes : 0,
-        frozen: nextFrozen,
-        leeway_until: cleanUntil || null,
-        leeway_since: nextDueSince,
-        depends_on: existingDeps,
-        human_assignee: existing instanceof TaskItem ? existing.humanAssignee : null,
-        last_assignee_name: existing instanceof TaskItem ? existing.lastAssigneeName : null,
-        private: draft.isPrivate,
-        archived_at: existing.archivedAt,
-        external_ref: existing instanceof TaskItem ? existing.externalRef : null,
-        metadata: cleanMeta,
-      });
-      const ch = existing.changeFrom(nextTask);
-      if (!ch.isEmpty()) changes.push(ch);
-      if (existing instanceof TaskItem) {
-        changes.push(
-          ...pendingDispatchChangesForStatus(state, store, existing.id, existing.status, nextStatus)
-        );
-      }
-
-      // If converting Folder -> TaskItem and Folder lobby had >1 agents, rescue extras
-      if (existing instanceof Folder) {
-        const lobbyAgents = store.agentsOf(existing.id);
-        if (lobbyAgents.length > 1) {
-          const rescueParent =
-            store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
-          const existingRescue = store.agentsOf(rescueParent);
-          let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
-          for (const extra of lobbyAgents.slice(1)) {
-            const updated = extra.copy();
-            updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
-            changes.push(extra.changeFrom(updated));
-            nextRank /= 2;
-          }
-        }
-      }
-    } else {
-      const nextText = joinNoteTitleAndBody(draft.title, draft.description);
-      const rawUrl = draft.url.trim();
-      const nextUrl = rawUrl ? normalizeResourceUri(rawUrl, state.t3EnvironmentId) : "";
-      const nextNote = Note.create({
-        id: existing.id,
-        parentId: existing.parentId,
-        rank: existing.rank,
-        created_at: existing.createdAt,
-        text: nextText,
-        url: nextUrl || undefined,
-        style: existing instanceof Note ? existing.style : undefined,
-        private: draft.isPrivate,
-        archived_at: existing.archivedAt,
-        metadata: cleanMeta,
-      });
-      if (existing instanceof Note) {
-        nextNote.replace({ modified_at: new Date().toISOString() });
-      }
-      const ch = existing.changeFrom(nextNote);
-      if (!ch.isEmpty()) changes.push(ch);
-
-      // Rescue any agents if converting Folder/TaskItem -> Note
-      if (!(existing instanceof Note)) {
-        const existingAgents = store.agentsOf(existing.id);
-        if (existingAgents.length > 0) {
-          const rescueParent =
-            store.findEnclosingFolderId(existing.parentId) ?? BUFFER_ROOT_ID;
-          const existingRescue = store.agentsOf(rescueParent);
-          let nextRank = existingRescue.length > 0 ? existingRescue[0].rank / 2 : 1;
-          for (const ag of existingAgents) {
-            const updated = ag.copy();
-            updated.replace({ parent_id: rescueParent, pending_dispatch: false, rank: nextRank });
-            changes.push(ag.changeFrom(updated));
-            nextRank /= 2;
-          }
-        }
-      }
-    }
-
-    const wsId = projectWorkspaceId(existing.id);
-    const existingWsRaw = store.findOne({ id: wsId });
-    const existingWs = existingWsRaw instanceof ProjectWorkspace ? existingWsRaw : null;
-    const nextRepoPath = draft.kind === "project" ? draft.repoPath.trim() || null : null;
-    if (nextRepoPath === null) {
-      if (existingWs) {
-        if (!existingWs.worktreesBaseDir) {
-          changes.push(Change.delete(existingWs));
-        } else if (existingWs.repoPath !== null) {
-          const updatedWs = existingWs.copy();
-          updatedWs.replace({ repo_path: null });
-          changes.push(existingWs.changeFrom(updatedWs));
-        }
-      }
-    } else if (existingWs) {
-      if (existingWs.repoPath !== nextRepoPath) {
-        const updatedWs = existingWs.copy();
-        updatedWs.replace({ repo_path: nextRepoPath });
-        changes.push(existingWs.changeFrom(updatedWs));
-      }
-    } else {
-      changes.push(
-        Change.create(ProjectWorkspace.create({ projectId: existing.id, repoPath: nextRepoPath }))
-      );
-    }
-
-    if (changes.length > 0) {
-      store.applyDelta(Delta.fromChanges(changes));
-    }
-
-    if (draft.isPrivate && state.hidePrivate) {
-      pruneHiddenPrivateUiState(state, reviewSnap ?? undefined);
-    }
-    if (reviewSnap) {
-      if (state.reviewId === id && !state.reviewSessionIds.includes(id)) {
-        state.reviewSessionIds = [...state.reviewSessionIds, id];
-      }
-      advanceReviewAfterMutation(state, reviewSnap);
-    }
+    detailActions.saveDetailDraft(state, id, draft);
   }
 
   @action
@@ -1630,101 +1048,42 @@ class TreeActions {
 
   @action
   addDependency(state: AppViewState, itemId: string, dependsOnId: string): boolean {
-    const store = triage.storage.store;
-    const target = ensureIssueOrFolderInStore(store, itemId);
-    const dep = ensureIssueOrFolderInStore(store, dependsOnId);
-    if (!target || !dep) return false;
-    if (store.wouldCreateDepCycle(itemId, dependsOnId)) return false;
-
-    const current = target.dependsOn;
-    if (current.includes(dependsOnId)) return true;
-
-    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
-
-    target.replace({ depends_on: [...current, dependsOnId] });
-    store.updateOne(target);
-
-    if (reviewSnap) {
-      advanceReviewAfterMutation(state, reviewSnap);
-    }
-    return true;
+    return dependencyActions.addDependency(state, itemId, dependsOnId);
   }
 
   @action
-  removeDependency(_state: AppViewState, itemId: string, dependsOnId: string): void {
-    const store = triage.storage.store;
-    const target = store.getItem(itemId) ?? store.getFolder(itemId);
-    if (!target) return;
-    const current = target.dependsOn;
-    if (!current.includes(dependsOnId)) return;
-
-    target.replace({ depends_on: current.filter((id) => id !== dependsOnId) });
-    store.updateOne(target);
+  removeDependency(state: AppViewState, itemId: string, dependsOnId: string): void {
+    dependencyActions.removeDependency(state, itemId, dependsOnId);
   }
 
   @action
   startLinkingDep(state: AppViewState, itemId: string, mode: "depends-on" | "blocks"): void {
-    state.linkingDep = { itemId, mode };
-    state.hoveredDepId = null;
-    setSingleSelection(state, itemId);
+    dependencyActions.startLinkingDep(state, itemId, mode);
   }
 
   @action
   cancelLinkingDep(state: AppViewState): void {
-    state.linkingDep = null;
-    state.hoveredDepId = null;
+    dependencyActions.cancelLinkingDep(state);
   }
 
   @action
   applyLinkingDep(state: AppViewState, targetId: string, keepOpen: boolean = false): void {
-    const link = state.linkingDep;
-    if (!link) return;
-    if (targetId === link.itemId) {
-      if (!keepOpen) {
-        state.linkingDep = null;
-        state.hoveredDepId = null;
-      }
-      return;
-    }
-
-    const dependentId = link.mode === "depends-on" ? link.itemId : targetId;
-    const blockerId = link.mode === "depends-on" ? targetId : link.itemId;
-    const dependent =
-      triage.storage.store.getItem(dependentId) ?? triage.storage.store.getFolder(dependentId);
-    if (dependent && dependent.dependsOn.includes(blockerId)) {
-      this.removeDependency(state, dependentId, blockerId);
-    } else {
-      this.addDependency(state, dependentId, blockerId);
-    }
-
-    if (!keepOpen) {
-      state.linkingDep = null;
-      state.hoveredDepId = null;
-    }
+    dependencyActions.applyLinkingDep(state, targetId, keepOpen);
   }
 
   @action
   setHoveredDepId(state: AppViewState, id: string | null): void {
-    state.hoveredDepId = id;
+    dependencyActions.setHoveredDepId(state, id);
   }
 
   @action
   setActivePrismItem(state: AppViewState, id: string | null): void {
-    if (state.activePrismItemId !== id) {
-      state.activePrismItemId = id;
-    }
+    priorityActions.setActivePrismItem(state, id);
   }
 
   @action
   setImportancePreview(state: AppViewState, preview: ImportancePreviewState | null): void {
-    const cur = state.importancePreview;
-    if (preview === null) {
-      if (cur !== null) state.importancePreview = null;
-      return;
-    }
-    const clamped = normalizeImportance(preview.importance);
-    if (cur && cur.itemId === preview.itemId && cur.importance === clamped) return;
-    state.importancePreview = { itemId: preview.itemId, importance: clamped };
+    priorityActions.setImportancePreview(state, preview);
   }
 
   @action
@@ -1849,23 +1208,7 @@ class TreeActions {
 
   @action
   nudgePriorityItem(state: AppViewState, id: string, direction: "up" | "down"): boolean {
-    const ladder = state.priorityQueueZones.importanceLadder.map((e) => ({
-      id: e.id,
-      score: e.queueImportance,
-      belowThreshold: e.zone === "belowThreshold",
-    }));
-    const prism = state.getNodePrism(id);
-    const localImportance = computeValidNudgedLocal(
-      ladder,
-      id,
-      direction,
-      state.priorityMinScore,
-      {
-        parentMultiplier: prism.parentMultiplier,
-        hasRatedAncestor: prism.hasRatedAncestor,
-        descendantIds: state.getDescendantIds(id),
-      }
-    );
+    const localImportance = priorityActions.computeNudgedImportance(state, id, direction);
     if (localImportance === null) return false;
     this.setImportance(state, id, localImportance);
     return true;
@@ -1879,22 +1222,22 @@ class TreeActions {
 
   @action
   setPriorityHorizon(state: AppViewState, horizon: PriorityHorizon): void {
-    state.priorityHorizon = horizon;
+    priorityActions.setPriorityHorizon(state, horizon);
   }
 
   @action
   setCombinePriorityColumn(state: AppViewState, combined: boolean): void {
-    state.combinePriorityColumn = combined;
+    priorityActions.setCombinePriorityColumn(state, combined);
   }
 
   @action
   setPriorityFormula(state: AppViewState, formula: PriorityFormulaId): void {
-    state.priorityFormula = formula;
+    priorityActions.setPriorityFormula(state, formula);
   }
 
   @action
   setPriorityMinScore(state: AppViewState, minScore: number): void {
-    state.priorityMinScore = Math.round(Math.max(0, Math.min(10, minScore)) * 10) / 10;
+    priorityActions.setPriorityMinScore(state, minScore);
   }
 
   @action

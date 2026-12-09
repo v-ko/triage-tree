@@ -14,6 +14,7 @@ import {
   TaskItemViewState,
   WorktreeSlotViewState,
 } from "../AppViewState";
+import type { ConfigStore } from "../ConfigStorage";
 import { TriageStore } from "../TriageStorage";
 import { Agent } from "../model/Agent";
 import { Folder } from "../model/Folder";
@@ -24,12 +25,35 @@ import { computeReviewAgenda, resolveReconciledReviewId } from "../model/reviewS
 import { clearSelectionState, pruneSelection, setSingleSelection } from "../model/selection";
 import { Suggestion } from "../model/Suggestion";
 import { TaskItem, TREE_ROOT_ID } from "../model/TaskItem";
+import type { ThemeMode, ThemePreference } from "../model/UserSettings";
 import {
   IssueWorktreeBinding,
   ProjectWorkspace,
   QueuedAction,
   WorktreeSlot,
 } from "../model/Worktree";
+
+/**
+ * Projection for `ConfigStore`: translates synced `UserSettings` directly into
+ * `AppViewState` inside SivKit's `runInProjection` scope (never calling `@action`).
+ */
+export function configProjection(
+  appState: AppViewState,
+  store: ConfigStore,
+  resolveThemeMode: (pref: ThemePreference) => ThemeMode,
+  onThemePreference?: (pref: ThemePreference) => void
+): void {
+  const settings = store.getUserSettings();
+  const pref: ThemePreference = settings ? settings.themePreference : "auto";
+  const resolved = resolveThemeMode(pref);
+  onThemePreference?.(pref);
+  if (settings) {
+    appState.threadOpenTarget = settings.threadOpenTarget;
+    appState.defaultT3ProjectId = settings.defaultT3ProjectId;
+  }
+  appState.themePreference = pref;
+  appState.themeResolvedMode = resolved;
+}
 
 function clearTreeNodeSelection(appState: AppViewState, id: string): void {
   appState.collapsedIds.delete(id);

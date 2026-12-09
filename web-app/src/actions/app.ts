@@ -9,7 +9,7 @@ import { Delta, type DeltaData } from "sivkit/model/Delta";
 import { loadFromDict, type SerializedEntityData } from "sivkit/model/Entity";
 import { action } from "sivkit/registries/Action";
 import type { AppViewState } from "../AppViewState";
-import { triage } from "../facade";
+import type { TriageStorage, TriageStore } from "../TriageStorage";
 import {
   mergeOrgActionCounts,
   OrgActivityStats,
@@ -20,26 +20,10 @@ import {
   formatActionLabel,
   pushUndoEntry,
 } from "../model/undoHistory";
-import type {
-  ThemeMode,
-  ThemePreference,
-  ThreadOpenTarget,
-} from "../model/UserSettings";
-import type { T3Catalog } from "../services/T3Service";
+import type { ThemeMode, ThemePreference } from "../model/UserSettings";
+import type { T3StatusUpdate } from "../services/T3Service";
 
-export interface T3StatusUpdate {
-  connected: boolean;
-  environmentId?: string | null;
-  activeThreadId?: string | null;
-  catalog?: T3Catalog;
-}
-
-export interface SyncedUserSettingsUpdate {
-  themePreference: ThemePreference;
-  themeResolvedMode: ThemeMode;
-  threadOpenTarget?: ThreadOpenTarget;
-  defaultT3ProjectId?: string | null;
-}
+export type { T3StatusUpdate };
 
 class AppActions {
   @action({ issuer: "service" })
@@ -67,18 +51,6 @@ class AppActions {
     if (state.themePreference === "auto") {
       state.themeResolvedMode = resolvedMode;
     }
-  }
-
-  @action({ issuer: "service" })
-  applySyncedUserSettings(state: AppViewState, update: SyncedUserSettingsUpdate): void {
-    if (update.threadOpenTarget !== undefined) {
-      state.threadOpenTarget = update.threadOpenTarget;
-    }
-    if (update.defaultT3ProjectId !== undefined) {
-      state.defaultT3ProjectId = update.defaultT3ProjectId;
-    }
-    state.themePreference = update.themePreference;
-    state.themeResolvedMode = update.themeResolvedMode;
   }
 
   @action({ issuer: "service" })
@@ -131,8 +103,7 @@ class AppActions {
   }
 
   @action({ issuer: "service" })
-  applyOrgActivityIncrements(increments: OrgActionCounts): void {
-    const store = triage.storage.store;
+  applyOrgActivityIncrements(store: TriageStore, increments: OrgActionCounts): void {
     const existing = store.getOrgActivityStats();
     if (existing) {
       const nextCounts = mergeOrgActionCounts(existing.counts, increments);
@@ -148,9 +119,9 @@ class AppActions {
   }
 
   @action
-  recordBufferCapture(data: SerializedEntityData): Delta {
+  recordBufferCapture(storage: TriageStorage, data: SerializedEntityData): Delta {
     const delta = Delta.fromChanges([Change.create(loadFromDict(data))]);
-    triage.storage.receiveServerDelta(delta);
+    storage.receiveServerDelta(delta);
     return delta;
   }
 }

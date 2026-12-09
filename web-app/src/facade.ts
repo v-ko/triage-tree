@@ -5,7 +5,7 @@ import { AppViewState } from "./AppViewState";
 import { ConfigStorage, ConfigStore } from "./ConfigStorage";
 import { TriageStorage } from "./TriageStorage";
 import { appActions } from "./actions/app";
-import { mainProjection } from "./actions/projector";
+import { configProjection, mainProjection } from "./actions/projector";
 import { configStoreWsUrl, storeWsUrl } from "./config";
 import { classifyOrgAction, totalOrgActionCount } from "./model/OrgActivityStats";
 import { BlobService } from "./services/BlobService";
@@ -66,7 +66,7 @@ class TriageFacade {
   private _recordOrgUserDelta(actionName: string, delta: Delta): void {
     const increments = classifyOrgAction(actionName, delta.data);
     if (totalOrgActionCount(increments) === 0) return;
-    appActions.applyOrgActivityIncrements(increments);
+    appActions.applyOrgActivityIncrements(this.storage.store, increments);
   }
 
   setNextUndoLabel(label: string | null): void {
@@ -74,7 +74,7 @@ class TriageFacade {
   }
 
   recordBufferCapture(data: SerializedEntityData): void {
-    const delta = appActions.recordBufferCapture(data);
+    const delta = appActions.recordBufferCapture(this.storage, data);
     this._recordUserDelta(data.type_name === "TaskItem" ? "addTreeItem" : "addBufferNote", delta);
   }
 
@@ -120,23 +120,23 @@ class TriageFacade {
   async initialize(): Promise<void> {
     await Promise.all([this.storage.initialize(), this.configStorage.initialize()]);
     if (this._appViewState) {
-      this.t3.start(this._appViewState);
+      this.t3.start((update) => {
+        if (this._appViewState) {
+          appActions.applyT3Status(this._appViewState, update);
+        }
+      });
     }
     log.info("Triage Tree WebSocket sync connected");
   }
 
   private _projectConfig(store: ConfigStore): void {
     if (!this._appViewState) return;
-    const settings = store.getUserSettings();
-    const pref = settings ? settings.themePreference : "auto";
-    const resolved = this.theme.resolveMode(pref);
-    writeThemeHint(pref);
-    appActions.applySyncedUserSettings(this._appViewState, {
-      themePreference: pref,
-      themeResolvedMode: resolved,
-      threadOpenTarget: settings?.threadOpenTarget,
-      defaultT3ProjectId: settings?.defaultT3ProjectId,
-    });
+    configProjection(
+      this._appViewState,
+      store,
+      (pref) => this.theme.resolveMode(pref),
+      writeThemeHint
+    );
   }
 }
 
