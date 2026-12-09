@@ -177,10 +177,10 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
       <button
         className={`hdr-btn ${state.reviewMode ? "active" : ""}`}
         type="button"
-        title="Toggle Review Mode (r)"
+        title={`Toggle Review Mode (r) — ${unratedRemaining} ${unratedRemaining === 1 ? "item" : "items"} unrated`}
         onClick={() => treeActions.setReviewMode(state, !state.reviewMode)}
       >
-        {state.reviewMode ? "Exit Review" : "Review"}
+        {state.reviewMode ? `Exit Review (${unratedRemaining})` : `Review (${unratedRemaining})`}
       </button>
       <button
         className={`hdr-btn ${!state.kanbanCollapsed ? "active" : ""}`}
