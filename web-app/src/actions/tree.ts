@@ -1,7 +1,6 @@
 import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
 import { action } from "sivkit/registries/Action";
-import { createId } from "sivkit/util/base";
 import { AppViewState, type ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
 import { AnyTreeNode, TriageStore } from "../TriageStorage";
@@ -17,13 +16,6 @@ import {
 import type { PriorityFormulaId } from "../model/priorityScore";
 import { computeValidNudgedLocal } from "../model/priorityQueue";
 import {
-  computeReviewAgenda,
-  resolveReconciledReviewId,
-  resolveSteppedReviewId,
-  type ReviewAgendaResult,
-  type ReviewTreeNodeInput,
-} from "../model/reviewSession";
-import {
   clearSelectionState,
   pruneSelection,
   selectRangeInOrder,
@@ -35,7 +27,6 @@ import {
   addDaysIso,
   BUFFER_ROOT_ID,
   clampTomatoes,
-  computePeriodicSchedule,
   formatPeriodDays,
   isFrozenTask,
   type IssueStatus,
@@ -45,7 +36,6 @@ import {
   normalizePeriodSpec,
   parsePeriodDays,
   PriorityHorizon,
-  resolvePeriodicLeeway,
   solveLocalImportance,
   spreadImportancesIncremental,
   TaskItem,
@@ -53,6 +43,16 @@ import {
   TREE_ROOT_ID,
 } from "../model/TaskItem";
 import { TreeNode } from "../model/TreeNode";
+import { archiveActions } from "./archive";
+import { periodicActions } from "./periodic";
+import {
+  advanceReviewAfterMutation,
+  collectStoreReviewAgenda,
+  reconcileReviewSelection,
+  reviewActions,
+} from "./review";
+
+export { reconcileReviewSelection };
 
 export type DropPosition = "before" | "into" | "after";
 
@@ -197,102 +197,6 @@ export function ensureIssueOrFolderInStore(
   if (!existing) return undefined;
   if (existing instanceof Folder || existing instanceof TaskItem) return existing;
   return ensureTaskItemInStore(store, id);
-}
-
-export function collectStoreReviewAgenda(
-  store: TriageStore,
-  hidePrivate: boolean,
-  collapsedIds: ReadonlySet<string>,
-  sessionIds: ReadonlySet<string> = new Set()
-): ReviewAgendaResult {
-  const rawByParent = new Map<string, AnyTreeNode[]>();
-
-  for (const entity of store.find({})) {
-    if (
-      !(entity instanceof Folder) &&
-      !(entity instanceof TaskItem) &&
-      !(entity instanceof Note && !entity.url)
-    ) {
-      continue;
-    }
-    if (entity.archivedAt || (hidePrivate && entity.isPrivate)) continue;
-    let bucket = rawByParent.get(entity.parentId);
-    if (!bucket) {
-      bucket = [];
-      rawByParent.set(entity.parentId, bucket);
-    }
-    bucket.push(entity);
-  }
-
-  const childrenByParent = new Map<string, ReviewTreeNodeInput[]>();
-  for (const [parentId, kids] of rawByParent.entries()) {
-    childrenByParent.set(
-      parentId,
-      TreeNode.sortByRank(kids).map((node) => ({
-        id: node.id,
-        nodeKind: (node instanceof Folder
-          ? "folder"
-          : node instanceof TaskItem
-            ? "issue"
-            : "note") as ItemKind,
-        status: node instanceof TaskItem ? node.status : ("" as IssueStatus),
-        importance: node instanceof TaskItem || node instanceof Folder ? node.importance : null,
-        isFrozenSelf: !(node instanceof Note) && node.frozen,
-        leewayUntil: !(node instanceof Note) ? node.leewayUntil : null,
-        isPeriodicSelf: node instanceof Folder && node.isPeriodic,
-        isArchivedSelf: Boolean(node.archivedAt),
-        isPrivateSelf: node.isPrivate,
-        metadata: node.metadata,
-      }))
-    );
-  }
-
-  return computeReviewAgenda(childrenByParent, TREE_ROOT_ID, {
-    hidePrivate,
-    collapsedIds,
-    sessionIds,
-  });
-}
-
-function advanceReviewAfterMutation(
-  state: AppViewState,
-  prevRowIdx: number | null,
-  opts?: { syncSelection?: "always" | "ifOnReview" }
-): void {
-  if (!state.reviewMode) return;
-  const prevReviewId = state.reviewId;
-  const wasSelectedOnReview = Boolean(
-    prevReviewId && state.selectedId === prevReviewId && state.selectedIds.size === 1
-  );
-  const agenda = collectStoreReviewAgenda(
-    triage.storage.store,
-    state.hidePrivate,
-    state.collapsedIds,
-    new Set(state.reviewSessionIds)
-  );
-  const nextReviewId = resolveReconciledReviewId(agenda, prevReviewId, prevRowIdx);
-  state.reviewId = nextReviewId;
-
-  const shouldSyncSelection =
-    opts?.syncSelection === "always" ||
-    wasSelectedOnReview ||
-    state.selectedIds.size === 0;
-  if (shouldSyncSelection) {
-    if (nextReviewId) {
-      setSingleSelection(state, nextReviewId);
-    } else {
-      clearSelectionState(state);
-    }
-  }
-}
-
-/** Reconcile Review Mode cursor against the live store after external/bulk writes (suggestions, undo/redo). */
-export function reconcileReviewSelection(state: AppViewState): void {
-  if (!state.reviewMode) return;
-  const prevIdx = state.reviewId
-    ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-    : 0;
-  advanceReviewAfterMutation(state, prevIdx >= 0 ? prevIdx : 0, { syncSelection: "ifOnReview" });
 }
 
 function selectAfterDelete(
@@ -714,43 +618,13 @@ class TreeActions {
   }
 
   @action
-  setHostPeriodLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
-    const store = triage.storage.store;
-    const existing = store.getNode(id);
-    if (!existing || !(existing instanceof Folder) || !existing.isPeriodic) return;
-    const norm = normalizeLeewaySpec(leewaySpec, false);
-    const prev = normalizeLeewaySpec(existing.periodLeeway, false);
-    if (norm === prev) return;
-    existing.replace({ period_leeway: norm || null });
-    store.updateOne(existing);
+  setHostPeriodLeeway(state: AppViewState, id: string, leewaySpec: string): void {
+    periodicActions.setHostPeriodLeeway(state, id, leewaySpec);
   }
 
   @action
-  setTemplateLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
-    const store = triage.storage.store;
-    const existing = store.getNode(id);
-    if (!existing || existing instanceof Folder) return;
-    const norm = normalizeLeewaySpec(leewaySpec, true);
-    const prev = normalizeLeewaySpec(
-      existing.metadata ? String(existing.metadata["periodic-leeway"] ?? "") : "",
-      true
-    );
-    if (norm === prev && (!norm ? !("periodic-leeway" in (existing.metadata || {})) : true)) {
-      return;
-    }
-    if (existing instanceof TaskItem) {
-      const nextMeta = { ...existing.metadata };
-      if (norm) nextMeta["periodic-leeway"] = norm;
-      else delete nextMeta["periodic-leeway"];
-      existing.replace({ metadata: nextMeta });
-      store.updateOne(existing);
-    } else {
-      const nextMeta: Record<string, unknown> = { ...existing.metadata };
-      if (norm) nextMeta["periodic-leeway"] = norm;
-      else delete nextMeta["periodic-leeway"];
-      existing.replace({ metadata: nextMeta, modified_at: new Date().toISOString() });
-      store.updateOne(existing);
-    }
+  setTemplateLeeway(state: AppViewState, id: string, leewaySpec: string): void {
+    periodicActions.setTemplateLeeway(state, id, leewaySpec);
   }
 
   @action
@@ -799,332 +673,14 @@ class TreeActions {
     store.updateOne(folder);
   }
 
-  private _spawnPeriodicOccurrence(
-    state: AppViewState,
-    hostId: string,
-    mode: "current" | "next"
-  ): void {
-    const store = triage.storage.store;
-    const host = store.getFolder(hostId);
-    if (!host || !host.isPeriodic) return;
-
-    const norm = normalizePeriodSpec(host.period) || "1w";
-    const anchor =
-      host.periodAnchor && /^\d{4}-\d{2}-\d{2}$/.test(host.periodAnchor)
-        ? host.periodAnchor
-        : host.createdAt.slice(0, 10) || todayIso();
-    const sched = computePeriodicSchedule(norm, host.periodDays, anchor, todayIso());
-    if (!sched) return;
-    const occIso = mode === "current" ? sched.current : sched.next;
-    const nextOccIso = mode === "current" ? sched.next : sched.following;
-    const hostLeeway = resolvePeriodicLeeway(occIso, nextOccIso, host.periodLeeway);
-
-    const changes: Change[] = [];
-
-    // If linked items already exist for (host.id, occIso) (open, done, rejected, or archived),
-    // delete them and their subtrees atomically (rescuing any agents) before recreating from template.
-    const existingMatched: AnyTreeNode[] = [];
-    const existingMatchedIds = new Set<string>();
-    for (const ent of Array.from(store.find({}))) {
-      if (!(ent instanceof TaskItem || ent instanceof Folder)) continue;
-      if (ent.id === host.id) continue;
-      if ((ent.metadata["periodic-host"] || "").trim() !== host.id) continue;
-      const entOcc =
-        (ent.metadata["periodic-occ"] || "").trim() ||
-        (ent instanceof TaskItem ? ent.leewayUntil || "" : "");
-      if (entOcc !== occIso) continue;
-      existingMatched.push(ent);
-      existingMatchedIds.add(ent.id);
-    }
-    const existingRoots = existingMatched.filter((n) => !existingMatchedIds.has(n.parentId));
-    const removedIds = new Set<string>();
-    if (existingRoots.length > 0) {
-      const toRemove: AnyTreeNode[] = [];
-      const collectRemove = (node: AnyTreeNode) => {
-        if (removedIds.has(node.id)) return;
-        removedIds.add(node.id);
-        for (const child of store.treeChildrenOf(node.id)) {
-          collectRemove(child);
-        }
-        toRemove.push(node);
-      };
-      for (const root of existingRoots) collectRemove(root);
-
-      const rescueRankByParent = new Map<string, number>();
-      for (const root of existingRoots) {
-        const rescueParent =
-          store.findEnclosingFolderId(root.parentId, removedIds) ?? BUFFER_ROOT_ID;
-        if (!rescueRankByParent.has(rescueParent)) {
-          const existingAg = store.agentsOf(rescueParent);
-          rescueRankByParent.set(
-            rescueParent,
-            existingAg.length > 0 ? existingAg[0].rank / 2 : 1
-          );
-        }
-      }
-      for (const node of toRemove) {
-        const rescueParent =
-          store.findEnclosingFolderId(node.parentId, removedIds) ?? BUFFER_ROOT_ID;
-        let rescueRank = rescueRankByParent.get(rescueParent);
-        if (rescueRank === undefined) {
-          const existingAg = store.agentsOf(rescueParent);
-          rescueRank = existingAg.length > 0 ? existingAg[0].rank / 2 : 1;
-        }
-        for (const agent of store.agentsOf(node.id)) {
-          const nextAgent = agent.copy();
-          nextAgent.replace({
-            parent_id: rescueParent,
-            pending_dispatch: false,
-            rank: rescueRank,
-          });
-          changes.push(agent.changeFrom(nextAgent));
-          rescueRank = rescueRank / 2;
-        }
-        rescueRankByParent.set(rescueParent, rescueRank);
-      }
-
-      for (const entity of Array.from(store.find({}))) {
-        if (removedIds.has(entity.id)) continue;
-        if (!(entity instanceof TaskItem || entity instanceof Folder)) continue;
-        const deps = entity.dependsOn;
-        if (!deps.some((d) => removedIds.has(d))) continue;
-        const nextEnt = entity.copy();
-        nextEnt.replace({ depends_on: deps.filter((d) => !removedIds.has(d)) });
-        changes.push(entity.changeFrom(nextEnt));
-      }
-
-      for (const node of toRemove) {
-        changes.push(Change.delete(node));
-      }
-    }
-
-    const directChildren = store
-      .treeChildrenOf(host.id)
-      .filter((k) => !k.archivedAt);
-    const templateRoots = directChildren.filter((k) => !(k instanceof Note && Boolean(k.url)));
-    const hostAttachments = directChildren.filter(
-      (k): k is Note => k instanceof Note && Boolean(k.url)
-    );
-
-    // Allocate ranks strictly after `host` inside `host.parentId`
-    const countNeeded = Math.max(1, templateRoots.length);
-    const siblings = store
-      .treeChildrenOf(host.parentId)
-      .filter(
-        (s) =>
-          s.id !== host.id &&
-          !removedIds.has(s.id) &&
-          !(s instanceof Note && Boolean(s.url))
-      );
-    let nextSibRank: number | null = null;
-    for (const s of siblings) {
-      if (s.rank > host.rank && (nextSibRank === null || s.rank < nextSibRank)) {
-        nextSibRank = s.rank;
-      }
-    }
-    const topRanks: number[] = [];
-    if (nextSibRank !== null) {
-      const step = (nextSibRank - host.rank) / (countNeeded + 1);
-      for (let i = 0; i < countNeeded; i++) topRanks.push(host.rank + step * (i + 1));
-    } else {
-      for (let i = 0; i < countNeeded; i++) topRanks.push(host.rank + (i + 1));
-    }
-
-    const nowIso = new Date().toISOString();
-
-    if (templateRoots.length === 0) {
-      const baseTitle = host.title.trim() || "Untitled";
-      const bareMeta: Record<string, string> = {
-        "periodic-host": host.id,
-        "periodic-occ": occIso,
-      };
-      if (normalizeLeewaySpec(host.periodLeeway, false) === "none") {
-        bareMeta["leeway-override"] = "none";
-      }
-      const spawned = TaskItem.create(host.parentId, `${baseTitle} (${occIso})`, topRanks[0], {
-        description: host.description,
-        status: "ready",
-        importance: host.importance,
-        frozen: false,
-        leeway_until: hostLeeway.leewayUntil,
-        leeway_since: hostLeeway.leewaySince,
-        private: host.isPrivate,
-        created_at: nowIso,
-        metadata: bareMeta,
-      });
-      changes.push(Change.create(spawned));
-      for (const att of hostAttachments) {
-        const attCopy = Note.create({
-          parentId: spawned.id,
-          text: att.text,
-          url: att.url,
-          style: att.style,
-          metadata: att.metadata,
-          rank: att.rank,
-          created_at: nowIso,
-          private: att.isPrivate,
-        });
-        changes.push(Change.create(attCopy));
-      }
-    } else {
-      const templateNodes: Array<{ node: AnyTreeNode; isRoot: boolean }> = [];
-      const idMap = new Map<string, string>();
-      const visited = new Set<string>();
-
-      const collect = (node: AnyTreeNode, isRoot: boolean) => {
-        if (visited.has(node.id)) return;
-        visited.add(node.id);
-        idMap.set(node.id, createId());
-        templateNodes.push({ node, isRoot });
-        for (const kid of store.treeChildrenOf(node.id)) {
-          if (!kid.archivedAt) collect(kid, false);
-        }
-      };
-      for (const rootTpl of templateRoots) collect(rootTpl, true);
-
-      let rankIdx = 0;
-      for (const { node: tpl, isRoot } of templateNodes) {
-        const newId = idMap.get(tpl.id)!;
-        const newParent = isRoot ? host.parentId : idMap.get(tpl.parentId)!;
-        const newRank = isRoot ? topRanks[rankIdx++] : tpl.rank;
-
-        if (tpl instanceof Folder) {
-          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
-          const folderImp =
-            isRoot && host.importance !== null
-              ? normalizeImportance((tpl.importance ?? 1) * host.importance)
-              : tpl.importance;
-          const cloned = Folder.create({
-            id: newId,
-            parentId: newParent,
-            title,
-            rank: newRank,
-            createdAt: nowIso,
-            description: tpl.description,
-            isProject: tpl.isProject,
-            isPeriodic: false,
-            done: false,
-            importance: folderImp,
-            frozen: false,
-            leewayUntil: null,
-            leewaySince: null,
-            dependsOn: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
-            t3ProjectId: tpl.t3ProjectId,
-            background: tpl.isProject && tpl.background ? { ...tpl.background } : null,
-            isPrivate: tpl.isPrivate || host.isPrivate,
-            metadata: { ...tpl.metadata, "periodic-host": host.id, "periodic-occ": occIso },
-          });
-          changes.push(Change.create(cloned));
-        } else if (tpl instanceof TaskItem) {
-          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
-          const status: IssueStatus =
-            tpl.status && tpl.status !== "done" && tpl.status !== "rejected"
-              ? tpl.status
-              : "ready";
-          // Fold host's prism multiplier onto direct spawned roots; nested descendants keep local multiplier
-          const imp =
-            isRoot && host.importance !== null
-              ? normalizeImportance((tpl.importance ?? 1) * host.importance)
-              : tpl.importance;
-          const nextMeta = { ...tpl.metadata };
-          const rawChildLeeway = (nextMeta["periodic-leeway"] || "").trim();
-          const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
-          delete nextMeta["periodic-leeway"];
-          nextMeta["periodic-host"] = host.id;
-          nextMeta["periodic-occ"] = occIso;
-          const effLeewaySpec = normChildLeeway || host.periodLeeway;
-          const itemLeeway = resolvePeriodicLeeway(occIso, nextOccIso, effLeewaySpec);
-          if (effLeewaySpec === "none") {
-            nextMeta["leeway-override"] = "none";
-          } else {
-            delete nextMeta["leeway-override"];
-          }
-          const cloned = TaskItem.create(newParent, title, newRank, {
-            id: newId,
-            created_at: nowIso,
-            description: tpl.description,
-            status,
-            importance: imp,
-            tomatoes: 0,
-            frozen: false,
-            leeway_until: itemLeeway.leewayUntil,
-            leeway_since: itemLeeway.leewaySince,
-            depends_on: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
-            human_assignee: tpl.humanAssignee,
-            last_assignee_name: null,
-            private: tpl.isPrivate || host.isPrivate,
-            metadata: nextMeta,
-          });
-          changes.push(Change.create(cloned));
-        } else if (!tpl.url) {
-          const { title: rawTitle, body } = splitNoteTitleAndBody(tpl.text);
-          const baseTitle = rawTitle.trim() || "Untitled";
-          const title = isRoot ? `${baseTitle} (${occIso})` : baseTitle;
-          const strMeta: Record<string, string> = {};
-          for (const [k, v] of Object.entries(tpl.metadata)) {
-            if (v !== undefined && v !== null) strMeta[k] = String(v);
-          }
-          const rawChildLeeway = (strMeta["periodic-leeway"] || "").trim();
-          const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
-          delete strMeta["periodic-leeway"];
-          strMeta["periodic-host"] = host.id;
-          strMeta["periodic-occ"] = occIso;
-          const effLeewaySpec = normChildLeeway || host.periodLeeway;
-          const noteLeeway = resolvePeriodicLeeway(occIso, nextOccIso, effLeewaySpec);
-          if (effLeewaySpec === "none") {
-            strMeta["leeway-override"] = "none";
-          } else {
-            delete strMeta["leeway-override"];
-          }
-          const cloned = TaskItem.create(newParent, title, newRank, {
-            id: newId,
-            created_at: nowIso,
-            description: body,
-            status: "ready",
-            importance: isRoot ? host.importance : null,
-            tomatoes: 0,
-            frozen: false,
-            leeway_until: noteLeeway.leewayUntil,
-            leeway_since: noteLeeway.leewaySince,
-            depends_on: [],
-            human_assignee: null,
-            last_assignee_name: null,
-            private: tpl.isPrivate || host.isPrivate,
-            metadata: strMeta,
-          });
-          changes.push(Change.create(cloned));
-        } else {
-          const cloned = Note.create({
-            id: newId,
-            parentId: newParent,
-            text: tpl.text,
-            url: tpl.url || undefined,
-            style: tpl.style,
-            metadata: tpl.metadata,
-            rank: newRank,
-            created_at: nowIso,
-            private: tpl.isPrivate || host.isPrivate,
-          });
-          changes.push(Change.create(cloned));
-        }
-      }
-    }
-
-    store.applyDelta(Delta.fromChanges(changes));
-    // Ensure host's parent is expanded so the newly spawned sibling is immediately visible
-    if (host.parentId && host.parentId !== TREE_ROOT_ID) {
-      state.collapsedIds.delete(host.parentId);
-    }
-  }
-
   @action
   spawnCurrentPeriodicOccurrence(state: AppViewState, hostId: string): void {
-    this._spawnPeriodicOccurrence(state, hostId, "current");
+    periodicActions.spawnPeriodicOccurrence(state, hostId, "current");
   }
 
   @action
   spawnNextPeriodicOccurrence(state: AppViewState, hostId: string): void {
-    this._spawnPeriodicOccurrence(state, hostId, "next");
+    periodicActions.spawnPeriodicOccurrence(state, hostId, "next");
   }
 
   @action
@@ -1866,24 +1422,9 @@ class TreeActions {
 
   @action
   setArchivedState(state: AppViewState, id: string, archived: boolean): void {
-    if (archived) {
-      this.archiveItems(state, [id]);
-      return;
-    }
-    const node = triage.storage.store.getNode(id);
-    if (!node) return;
-    node.replace({ archived_at: null });
-    triage.storage.store.updateOne(node);
+    archiveActions.setArchivedState(state, id, archived);
   }
 
-  /**
-   * Archive one or more TreeNodes (and/or explicitly selected settled Agents) atomically:
-   * - Records `last_assignee_name` on swept TaskItems.
-   * - Removes agents listed in `opts.archiveAgentIds` (and already-archived agents not in
-   *   `opts.keepAgentIds`) from TriageTree.
-   * - Rescues all remaining agents on swept nodes — including settled agents left unchecked —
-   *   to the nearest surviving non-archived enclosing Folder lobby (or Buffer).
-   */
   @action
   archiveItems(
     state: AppViewState,
@@ -1893,146 +1434,9 @@ class TreeActions {
       keepAgentIds?: readonly string[];
     }
   ): number {
-    const store = triage.storage.store;
-    const nowIso = new Date().toISOString();
-    const idSet = new Set(ids);
-    const archiveAgentIdSet = new Set(opts?.archiveAgentIds ?? []);
-    const keepAgentIdSet = new Set(opts?.keepAgentIds ?? []);
-    const newlyArchivedRootIds = new Set<string>();
-    const rootNodes: AnyTreeNode[] = [];
-
-    for (const id of idSet) {
-      const node = store.getNode(id);
-      if (!node || node.archivedAt) continue;
-      newlyArchivedRootIds.add(node.id);
-      rootNodes.push(node);
-    }
-    if (rootNodes.length === 0 && archiveAgentIdSet.size === 0) return 0;
-
-    // Collect every node swept into the archive (root + non-archived descendants)
-    const sweptNodes: AnyTreeNode[] = [];
-    const sweptIds = new Set<string>();
-    const collectSubtree = (node: AnyTreeNode) => {
-      if (sweptIds.has(node.id)) return;
-      sweptIds.add(node.id);
-      sweptNodes.push(node);
-      for (const kid of store.treeChildrenOf(node.id)) {
-        if (!kid.archivedAt) collectSubtree(kid);
-      }
-    };
-    for (const root of rootNodes) {
-      collectSubtree(root);
-    }
-
-    const changes: Change[] = [];
-    const rescueRankByParent = new Map<string, number>();
-    const nextRescueRank = (parentId: string): number => {
-      const prev = rescueRankByParent.get(parentId);
-      if (prev !== undefined) {
-        const next = prev / 2;
-        rescueRankByParent.set(parentId, next);
-        return next;
-      }
-      const existing = store.agentsOf(parentId);
-      const first = existing.length > 0 ? existing[0].rank / 2 : 1;
-      rescueRankByParent.set(parentId, first);
-      return first;
-    };
-
-    const handledAgentIds = new Set<string>();
-    const removedAgentIds = new Set<string>();
-
-    for (const swept of sweptNodes) {
-      const agentsHere = store.agentsOf(swept.id);
-      let recordedName: string | null = null;
-      if (agentsHere.length > 0) {
-        recordedName = agentsHere[0].name || null;
-      } else if (swept instanceof TaskItem && swept.humanAssignee) {
-        recordedName = state.selfName || "Me";
-      }
-
-      const isRoot = newlyArchivedRootIds.has(swept.id);
-      if (isRoot || (swept instanceof TaskItem && recordedName && !swept.lastAssigneeName)) {
-        const updated = swept.copy();
-        if (swept instanceof TaskItem) {
-          updated.replace({
-            ...(isRoot ? { archived_at: nowIso } : {}),
-            ...(recordedName ? { last_assignee_name: recordedName } : {}),
-          });
-        } else if (isRoot) {
-          updated.replace({ archived_at: nowIso });
-        }
-        changes.push(swept.changeFrom(updated));
-      }
-
-      // Handle agents under this swept node
-      const rescueParent =
-        store.findEnclosingFolderId(swept.parentId, sweptIds) ?? BUFFER_ROOT_ID;
-      for (const ag of agentsHere) {
-        if (handledAgentIds.has(ag.id)) continue;
-        handledAgentIds.add(ag.id);
-        const shouldRemove =
-          archiveAgentIdSet.has(ag.id) ||
-          (ag instanceof T3Thread && ag.archived && !keepAgentIdSet.has(ag.id));
-        if (shouldRemove) {
-          changes.push(Change.delete(ag));
-          removedAgentIds.add(ag.id);
-          continue;
-        }
-        const updatedAg = ag.copy();
-        updatedAg.replace({
-          parent_id: rescueParent,
-          pending_dispatch: false,
-          rank: nextRescueRank(rescueParent),
-        });
-        changes.push(ag.changeFrom(updatedAg));
-      }
-    }
-
-    // Remove explicitly archived agents that live outside the swept nodes (e.g. lobbies, Buffer, open issues)
-    for (const aid of archiveAgentIdSet) {
-      if (handledAgentIds.has(aid)) continue;
-      const ag = store.getAgent(aid);
-      if (!ag) continue;
-      handledAgentIds.add(aid);
-      changes.push(Change.delete(ag));
-      removedAgentIds.add(ag.id);
-    }
-
-    const prevIdx =
-      state.reviewMode && state.reviewId
-        ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-        : null;
-
-    if (changes.length > 0) {
-      store.applyDelta(Delta.fromChanges(changes));
-    }
-
-    if (state.activeChatThreadId && removedAgentIds.has(state.activeChatThreadId)) {
-      state.activeChatThreadId = null;
-    }
-
-    const isArchivedNow = (nodeId: string): boolean => store.isEffectivelyArchived(nodeId);
-
-    pruneSelection(state, isArchivedNow);
-    if (state.editingId && isArchivedNow(state.editingId)) {
-      state.editingId = null;
-    }
-    if (state.linkingDep && isArchivedNow(state.linkingDep.itemId)) {
-      state.linkingDep = null;
-      state.hoveredDepId = null;
-    }
-    if (state.reviewMode && state.reviewId && isArchivedNow(state.reviewId)) {
-      advanceReviewAfterMutation(state, prevIdx);
-    }
-    return newlyArchivedRootIds.size + removedAgentIds.size;
+    return archiveActions.archiveItems(state, ids, opts);
   }
 
-  /**
-   * Archive selected settled items and settled T3 agents together.
-   * Dispatches `thread.archive` in T3 for each selected agent before removing it from TriageTree;
-   * any agent whose T3 archive fails is preserved (and drops to lobby if its issue was archived).
-   */
   async archiveSettled(
     state: AppViewState,
     itemIds: readonly string[],
@@ -2043,48 +1447,7 @@ class TreeActions {
     archivedAgents: number;
     failedAgents: Array<{ id: string; name: string; error: string }>;
   }> {
-    const store = triage.storage.store;
-    const succeededAgentIds: string[] = [];
-    const failedAgents: Array<{ id: string; name: string; error: string }> = [];
-
-    const uniqueAgentIds = Array.from(new Set(agentIds));
-    const results = await Promise.allSettled(
-      uniqueAgentIds.map(async (aid) => {
-        const ag = store.getAgent(aid);
-        if (!ag) return { id: aid, skipped: true };
-        if (ag instanceof T3Thread && !ag.archived) {
-          await triage.t3.updateThreadState(ag.id, "archive");
-        }
-        return { id: aid, skipped: false };
-      })
-    );
-
-    results.forEach((res, idx) => {
-      const aid = uniqueAgentIds[idx];
-      if (res.status === "fulfilled") {
-        if (!res.value.skipped) succeededAgentIds.push(aid);
-      } else {
-        const ag = store.getAgent(aid);
-        const msg = res.reason instanceof Error ? res.reason.message : String(res.reason);
-        failedAgents.push({ id: aid, name: ag?.name || aid, error: msg });
-      }
-    });
-
-    const keepAll = [...keepAgentIds, ...failedAgents.map((f) => f.id)];
-    const archivedItemsCount = itemIds.filter((id) => {
-      const node = store.getNode(id);
-      return Boolean(node && !node.archivedAt);
-    }).length;
-    this.archiveItems(state, itemIds, {
-      archiveAgentIds: succeededAgentIds,
-      keepAgentIds: keepAll,
-    });
-
-    return {
-      archivedItems: archivedItemsCount,
-      archivedAgents: succeededAgentIds.length,
-      failedAgents,
-    };
+    return archiveActions.archiveSettled(state, itemIds, agentIds, keepAgentIds);
   }
 
   @action
@@ -2519,45 +1882,12 @@ class TreeActions {
 
   @action
   setReviewMode(state: AppViewState, on: boolean): void {
-    state.reviewMode = on;
-    state.reviewId = null;
-    state.reviewSessionIds = [];
-    state.detailOpen = false;
-    if (on) {
-      const store = triage.storage.store;
-      const expand = (parentId: string) => {
-        for (const node of store.treeChildrenOf(parentId)) {
-          if (node.archivedAt || (state.hidePrivate && node.isPrivate)) continue;
-          if (node instanceof Note && node.url) continue;
-          if (!(node instanceof Note) && node.frozen && node.leewayUntil) continue;
-          state.collapsedIds.delete(node.id);
-          expand(node.id);
-        }
-      };
-      expand(TREE_ROOT_ID);
-
-      const initialAgenda = collectStoreReviewAgenda(store, state.hidePrivate, state.collapsedIds);
-      state.reviewSessionIds = initialAgenda.rows.filter((r) => r.reviewable).map((r) => r.id);
-      advanceReviewAfterMutation(state, 0, { syncSelection: "always" });
-    }
+    reviewActions.setReviewMode(state, on);
   }
 
   @action
   stepReview(state: AppViewState, delta: number): void {
-    if (!state.reviewMode) return;
-    const nextId = resolveSteppedReviewId(
-      state.visibleTreeRows.map((r) => r.item.id),
-      state.reviewSessionItemIds,
-      state.reviewId,
-      delta
-    );
-    if (!nextId) {
-      state.reviewId = null;
-      clearSelectionState(state);
-      return;
-    }
-    state.reviewId = nextId;
-    setSingleSelection(state, nextId);
+    reviewActions.stepReview(state, delta);
   }
 }
 
