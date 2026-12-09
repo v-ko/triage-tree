@@ -52,14 +52,18 @@ export const PhaseCell: React.FC<{
   const { item } = row;
   const closed = item.isDone || item.isRejected;
   const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
+  const isPeriodicHost = item.nodeKind === "folder" && item.isPeriodicSelf;
   const isTemplateTask = row.inPeriodicTemplate && item.nodeKind !== "folder";
-  const canDragDue = !linking && !closed && !item.isPeriodicSelf && (!row.inPeriodicTemplate || isTemplateTask);
-  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate;
+  const isRelativeLeeway = isTemplateTask || isPeriodicHost;
+  const canDragDue = !linking && !closed && (!row.inPeriodicTemplate || isTemplateTask);
+  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost;
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const ownTplLeeway = isTemplateTask
     ? normalizeLeewaySpec(item.metadata["periodic-leeway"], true)
-    : "";
+    : isPeriodicHost
+      ? normalizeLeewaySpec(item.periodLeeway, false)
+      : "";
   const hostTplLeeway = isTemplateTask
     ? (state.getEnclosingPeriodicHost(item.id)?.periodLeeway ?? "")
     : "";
@@ -71,7 +75,7 @@ export const PhaseCell: React.FC<{
     ? dragStep > 0
       ? Math.max(4, Math.round((dragStep / maxIdx) * 100))
       : 0
-    : isTemplateTask
+    : isRelativeLeeway
       ? ownTplLeeway && ownTplLeeway !== "none"
         ? ownTplLeeway === "cycle"
           ? 100
@@ -89,57 +93,77 @@ export const PhaseCell: React.FC<{
 
   const displayKind = isDragging
     ? dragStep > 0
-      ? isTemplateTask
+      ? isRelativeLeeway
         ? "periodic"
         : "due"
-      : null
-    : isTemplateTask
-      ? ownTplLeeway
+      : isPeriodicHost
         ? "periodic"
         : null
-      : phase
-        ? phase.kind === "due" && fromPeriodicHost
+    : isPeriodicHost
+      ? "periodic"
+      : isTemplateTask
+        ? ownTplLeeway
           ? "periodic"
-          : phase.kind
-        : null;
+          : null
+        : phase
+          ? phase.kind === "due" && fromPeriodicHost
+            ? "periodic"
+            : phase.kind
+          : null;
   const displayLabel = isDragging
-    ? isTemplateTask
+    ? isRelativeLeeway
       ? dragStep > 0
         ? `+${formatFreezeStepShort(dragStep)}`
-        : ""
+        : isPeriodicHost
+          ? "cycle"
+          : ""
       : formatFreezeStepShort(dragStep)
-    : isTemplateTask
+    : isPeriodicHost
       ? ownTplLeeway
-        ? ownTplLeeway === "none" || ownTplLeeway === "cycle"
+        ? ownTplLeeway === "none" || ownTplLeeway === "0d"
           ? ownTplLeeway
           : `+${ownTplLeeway}`
-        : hostTplLeeway
-          ? formatLeewaySpecShort(hostTplLeeway)
-          : ""
-      : (phase?.label ?? "");
+        : "cycle"
+      : isTemplateTask
+        ? ownTplLeeway
+          ? ownTplLeeway === "none" || ownTplLeeway === "cycle" || ownTplLeeway === "0d"
+            ? ownTplLeeway
+            : `+${ownTplLeeway}`
+          : hostTplLeeway
+            ? formatLeewaySpecShort(hostTplLeeway)
+            : ""
+        : (phase?.label ?? "");
   const showFill = isDragging
-    ? dragStep > 0
-    : isTemplateTask
-      ? Boolean(ownTplLeeway || hostTplLeeway)
-      : phase !== null;
+    ? dragStep > 0 || isPeriodicHost
+    : isPeriodicHost
+      ? true
+      : isTemplateTask
+        ? Boolean(ownTplLeeway || hostTplLeeway)
+        : phase !== null;
 
   const tooltip = isDragging
-    ? isTemplateTask
+    ? isPeriodicHost
       ? dragStep > 0
-        ? `Template leeway: ${DURATION_STEPS[dragStep].label} per spawn`
-        : "Release to inherit Periodic host leeway"
-      : dragStep > 0
-        ? `${DURATION_STEPS[dragStep].label} leeway (until ${stepToDateIso(dragStep)})`
-        : "Release to clear leeway"
-    : isTemplateTask
-      ? ownTplLeeway
-        ? `Template leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge inherits host)`
-        : `Inherits host leeway: ${formatLeewaySpecHuman(hostTplLeeway)} (click or drag to override)`
-      : canDragDue
-        ? phase
-          ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
-          : "Click or drag to set leeway (1d – 1y; left edge clears)"
-        : (phase?.tooltip ?? "No leeway or periodic schedule");
+        ? `Default spawn leeway: ${DURATION_STEPS[dragStep].label} per spawn`
+        : "Release to reset to full cycle leeway"
+      : isTemplateTask
+        ? dragStep > 0
+          ? `Template leeway: ${DURATION_STEPS[dragStep].label} per spawn`
+          : "Release to inherit Periodic host leeway"
+        : dragStep > 0
+          ? `${DURATION_STEPS[dragStep].label} leeway (until ${stepToDateIso(dragStep)})`
+          : "Release to clear leeway"
+    : isPeriodicHost
+      ? `Default spawn leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge resets to full cycle)`
+      : isTemplateTask
+        ? ownTplLeeway
+          ? `Template leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge inherits host)`
+          : `Inherits host leeway: ${formatLeewaySpecHuman(hostTplLeeway)} (click or drag to override)`
+        : canDragDue
+          ? phase
+            ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
+            : "Click or drag to set leeway (1d – 1y; left edge clears)"
+          : (phase?.tooltip ?? "No leeway or periodic schedule");
 
   return (
     <div
@@ -176,7 +200,9 @@ export const PhaseCell: React.FC<{
         if (dragStep === null) return;
         const step = pixelToFreezeStep(e.currentTarget, e.clientX);
         setDragStep(null);
-        if (isTemplateTask) {
+        if (isPeriodicHost) {
+          treeActions.setHostPeriodLeeway(state, item.id, step > 0 ? durationStepToLeewaySpec(step) : "");
+        } else if (isTemplateTask) {
           treeActions.setTemplateLeeway(state, item.id, step > 0 ? durationStepToLeewaySpec(step) : "");
         } else {
           treeActions.setDueDate(state, item.id, step > 0 ? stepToDateIso(step) : "");
@@ -328,14 +354,18 @@ export const PriorityCell: React.FC<{
   const { item } = row;
   const closed = item.isDone || item.isRejected;
   const fromPeriodicHost = Boolean((item.metadata["periodic-host"] || "").trim());
+  const isPeriodicHost = item.nodeKind === "folder" && item.isPeriodicSelf;
   const isTemplateTask = row.inPeriodicTemplate && item.nodeKind !== "folder";
-  const canDragStart = !linking && !closed && !item.isPeriodicSelf && (!row.inPeriodicTemplate || isTemplateTask);
-  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate;
+  const isRelativeLeeway = isTemplateTask || isPeriodicHost;
+  const canDragStart = !linking && !closed && (!row.inPeriodicTemplate || isTemplateTask);
+  const hidePhase = item.isRejected || item.isDone || row.inPeriodicTemplate || isPeriodicHost;
   const phase = hidePhase ? null : item.getPeriodPhase(state.priorityHorizon);
 
   const ownTplLeeway = isTemplateTask
     ? normalizeLeewaySpec(item.metadata["periodic-leeway"], true)
-    : "";
+    : isPeriodicHost
+      ? normalizeLeewaySpec(item.periodLeeway, false)
+      : "";
   const hostTplLeeway = isTemplateTask
     ? (state.getEnclosingPeriodicHost(item.id)?.periodLeeway ?? "")
     : "";
@@ -347,7 +377,7 @@ export const PriorityCell: React.FC<{
     ? startDrag.step > 0
       ? Math.max(5, Math.round((startDrag.step / maxIdx) * 100))
       : 0
-    : isTemplateTask
+    : isRelativeLeeway
       ? ownTplLeeway && ownTplLeeway !== "none"
         ? ownTplLeeway === "cycle"
           ? 100
@@ -365,37 +395,49 @@ export const PriorityCell: React.FC<{
 
   const startKind = isStartDragging
     ? startDrag.step > 0
-      ? isTemplateTask
+      ? isRelativeLeeway
         ? "periodic"
         : "due"
-      : null
-    : isTemplateTask
-      ? ownTplLeeway
+      : isPeriodicHost
         ? "periodic"
         : null
-      : phase
-        ? phase.kind === "due" && fromPeriodicHost
+    : isPeriodicHost
+      ? "periodic"
+      : isTemplateTask
+        ? ownTplLeeway
           ? "periodic"
-          : phase.kind
-        : null;
+          : null
+        : phase
+          ? phase.kind === "due" && fromPeriodicHost
+            ? "periodic"
+            : phase.kind
+          : null;
   const startLabel = isStartDragging
     ? startDrag.step > 0
-      ? isTemplateTask
+      ? isRelativeLeeway
         ? `+${formatFreezeStepShort(startDrag.step)}`
         : formatFreezeStepShort(startDrag.step)
-      : ""
-    : isTemplateTask
+      : isPeriodicHost
+        ? "cycle"
+        : ""
+    : isPeriodicHost
       ? ownTplLeeway
-        ? ownTplLeeway === "none" || ownTplLeeway === "cycle"
+        ? ownTplLeeway === "none" || ownTplLeeway === "0d"
           ? ownTplLeeway
           : `+${ownTplLeeway}`
-        : hostTplLeeway
-          ? formatLeewaySpecShort(hostTplLeeway)
-          : ""
-      : (phase?.label ?? "");
+        : "cycle"
+      : isTemplateTask
+        ? ownTplLeeway
+          ? ownTplLeeway === "none" || ownTplLeeway === "cycle" || ownTplLeeway === "0d"
+            ? ownTplLeeway
+            : `+${ownTplLeeway}`
+          : hostTplLeeway
+            ? formatLeewaySpecShort(hostTplLeeway)
+            : ""
+        : (phase?.label ?? "");
   const showStartFill = isStartDragging
     ? startDrag.step > 0
-    : isTemplateTask
+    : isRelativeLeeway
       ? Boolean(ownTplLeeway && ownTplLeeway !== "none")
       : phase !== null;
 
@@ -403,7 +445,7 @@ export const PriorityCell: React.FC<{
   const impFillPct = Math.max(0, Math.min(100, (displayImp / 10) * 100));
 
   const dragStartIso =
-    isStartDragging && !isTemplateTask
+    isStartDragging && !isRelativeLeeway
       ? startDrag.step > 0
         ? stepToDateIso(startDrag.step)
         : null
@@ -411,7 +453,7 @@ export const PriorityCell: React.FC<{
   const livePriority = state.computeNodePriority(
     item,
     undefined,
-    (isStartDragging && !isTemplateTask) || impDrag !== null
+    (isStartDragging && !isRelativeLeeway) || impDrag !== null
       ? {
           importance: impDrag !== null ? impDrag : undefined,
           startDate: dragStartIso,
@@ -420,9 +462,9 @@ export const PriorityCell: React.FC<{
   );
 
   const hasStartVal =
-    isStartDragging && !isTemplateTask
+    isStartDragging && !isRelativeLeeway
       ? startDrag.step > 0
-      : Boolean(!hidePhase && (item.isPeriodicSelf || item.leewayUntil));
+      : Boolean(!hidePhase && item.leewayUntil);
   const hasAnyScore = hasStartVal || displayImp > 0;
   const clampedScore = Math.max(0, Math.min(10, livePriority.score));
   const scalarFillPct = hasAnyScore ? Math.max(4, Math.round((clampedScore / 10) * 100)) : 0;
@@ -435,22 +477,28 @@ export const PriorityCell: React.FC<{
         : "tier-low";
 
   const startTooltip = isStartDragging
-    ? isTemplateTask
+    ? isPeriodicHost
       ? startDrag.step > 0
-        ? `Template leeway: ${DURATION_STEPS[startDrag.step].label} per spawn`
-        : "Release to inherit Periodic host leeway"
-      : startDrag.step > 0
-        ? `${DURATION_STEPS[startDrag.step].label} leeway (until ${stepToDateIso(startDrag.step)})`
-        : "Release to clear leeway"
-    : isTemplateTask
-      ? ownTplLeeway
-        ? `Template leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge inherits host)`
-        : `Inherits host leeway: ${formatLeewaySpecHuman(hostTplLeeway)} (click or drag to override)`
-      : canDragStart
-        ? phase
-          ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
-          : "Click or drag to set leeway (1d – 1y; left edge clears)"
-        : (phase?.tooltip ?? "No leeway or periodic schedule");
+        ? `Default spawn leeway: ${DURATION_STEPS[startDrag.step].label} per spawn`
+        : "Release to reset to full cycle leeway"
+      : isTemplateTask
+        ? startDrag.step > 0
+          ? `Template leeway: ${DURATION_STEPS[startDrag.step].label} per spawn`
+          : "Release to inherit Periodic host leeway"
+        : startDrag.step > 0
+          ? `${DURATION_STEPS[startDrag.step].label} leeway (until ${stepToDateIso(startDrag.step)})`
+          : "Release to clear leeway"
+    : isPeriodicHost
+      ? `Default spawn leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge resets to full cycle)`
+      : isTemplateTask
+        ? ownTplLeeway
+          ? `Template leeway: ${formatLeewaySpecHuman(ownTplLeeway)} (click or drag to set; left edge inherits host)`
+          : `Inherits host leeway: ${formatLeewaySpecHuman(hostTplLeeway)} (click or drag to override)`
+        : canDragStart
+          ? phase
+            ? `${phase.tooltip} (click or drag to set leeway; left edge clears)`
+            : "Click or drag to set leeway (1d – 1y; left edge clears)"
+          : (phase?.tooltip ?? "No leeway or periodic schedule");
 
   const impTooltip =
     displayImp > 0
@@ -536,7 +584,13 @@ export const PriorityCell: React.FC<{
             if (startDrag === null) return;
             const step = pixelToFreezeStep(e.currentTarget, e.clientX);
             setStartDrag(null);
-            if (isTemplateTask) {
+            if (isPeriodicHost) {
+              treeActions.setHostPeriodLeeway(
+                state,
+                item.id,
+                step > 0 ? durationStepToLeewaySpec(step) : ""
+              );
+            } else if (isTemplateTask) {
               treeActions.setTemplateLeeway(
                 state,
                 item.id,
@@ -554,7 +608,7 @@ export const PriorityCell: React.FC<{
             <div className="priority-track-fill" style={{ width: `${startFillPct}%` }} />
           )}
           <span className="priority-track-watermark" aria-hidden="true">
-            {item.isPeriodicSelf ? "per" : "leeway"}
+            leeway
           </span>
           {startLabel && <span className="priority-track-val">{startLabel}</span>}
         </div>
@@ -637,18 +691,22 @@ export const PriorityCell: React.FC<{
             {startDrag.step > 0 ? (
               <>
                 <span className="priority-scrub-delta">
-                  {isTemplateTask
+                  {isRelativeLeeway
                     ? `+${formatFreezeStepShort(startDrag.step)}`
                     : formatFreezeStepShort(startDrag.step)}
                 </span>
                 <span className="priority-scrub-sep">·</span>
                 <span className="priority-scrub-date">
-                  {isTemplateTask ? "per spawn" : formatTargetDateShort(scrubDateIso)}
+                  {isRelativeLeeway ? "per spawn" : formatTargetDateShort(scrubDateIso)}
                 </span>
               </>
             ) : (
               <span className="priority-scrub-clear">
-                {isTemplateTask ? "Inherit host leeway" : "Clear leeway"}
+                {isPeriodicHost
+                  ? "Full cycle leeway"
+                  : isTemplateTask
+                    ? "Inherit host leeway"
+                    : "Clear leeway"}
               </span>
             )}
           </div>,

@@ -1007,6 +1007,49 @@ async function run() {
         })()`),
       "template child rendered with explicit Template badge"
     );
+    // Periodic host Leeway cell shows "cycle" by default and supports direct drag to set/reset default spawn leeway
+    assert.equal(
+      await page.evaluate(
+        `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.draggable-freeze .phase-label')?.textContent === 'cycle'`
+      ),
+      true,
+      "Periodic host Leeway cell defaults to 'cycle' and is draggable"
+    );
+    const hostLeewayBox = await page.boxCenter(`#treePane .row[data-id="${taskC}"] .row-phase-col`);
+    await page.mouseClick(hostLeewayBox.left + hostLeewayBox.width * 0.25, hostLeewayBox.y);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `/^\\+\\d+[dwmy]$/.test(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent || '')`
+        ),
+      "Periodic host Leeway cell set custom relative leeway"
+    );
+    await page.mouseClick(hostLeewayBox.left + 2, hostLeewayBox.y);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent === 'cycle'`
+        ),
+      "Periodic host Leeway cell left-edge click reset leeway to 'cycle'"
+    );
+
+    // Selecting a periodic template item shows selected row background instead of staying green
+    await page.click(`#treePane .row[data-id="${tplChildId}"] .row-main`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const row = document.querySelector('#treePane .row[data-id="${tplChildId}"]');
+          if (!row?.classList.contains('selected')) return false;
+          const probe = document.createElement('div');
+          probe.className = 'row selected';
+          row.parentElement.appendChild(probe);
+          const expectedBg = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return getComputedStyle(row).backgroundColor === expectedBg;
+        })()`),
+      "selected periodic template row uses selected background instead of green template tint"
+    );
+
     // Open Periodic host properties (1w: no Anchor input needed) -> Spawn current & Spawn next flip to Respawn
     await page.dblclick(`#treePane .row[data-id="${taskC}"] .row-main`);
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.detail-pane .gcal-spawn-actions'))`), "periodic properties spawn buttons");

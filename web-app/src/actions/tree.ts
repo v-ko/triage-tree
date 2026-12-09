@@ -689,6 +689,18 @@ class TreeActions {
   }
 
   @action
+  setHostPeriodLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
+    const store = triage.storage.store;
+    const existing = store.getNode(id);
+    if (!existing || !(existing instanceof Folder) || !existing.isPeriodic) return;
+    const norm = normalizeLeewaySpec(leewaySpec, false);
+    const prev = normalizeLeewaySpec(existing.periodLeeway, false);
+    if (norm === prev) return;
+    existing.replace({ period_leeway: norm || null });
+    store.updateOne(existing);
+  }
+
+  @action
   setTemplateLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
     const store = triage.storage.store;
     const existing = store.getNode(id);

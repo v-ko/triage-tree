@@ -23,10 +23,13 @@
 .row.is-periodic-host .row-title {
   color: var(--green-text);
 }
-.row.in-periodic-template {
+.row.in-periodic-template:not(.selected):not(.review-current) {
   background: var(--green-bg-soft);
 }
-.row.in-periodic-template .row-title {
+.row.in-periodic-template:not(.selected):not(.review-current):hover {
+  background: var(--green-bg-hover);
+}
+.row.in-periodic-template:not(.selected):not(.review-current) .row-title {
   color: var(--text-muted);
 }
 .periodic-template-badge {
