@@ -6,8 +6,6 @@
 export const LARGE_PASTE_CONFIRM_THRESHOLD = 100;
 
 export interface PasteTargetResolutionInput {
-  reviewMode: boolean;
-  reviewId: string | null;
   selectedId: string | null;
   isValidTreeParent: (id: string) => boolean;
 }
@@ -31,9 +29,6 @@ export function parsePastedNoteBlocks(rawText: string): string[] {
  * Returns `null` when nothing eligible is selected (meaning paste at tree root).
  */
 export function resolvePasteTargetParentId(input: PasteTargetResolutionInput): string | null {
-  if (input.reviewMode && input.reviewId && input.isValidTreeParent(input.reviewId)) {
-    return input.reviewId;
-  }
   if (input.selectedId && input.isValidTreeParent(input.selectedId)) {
     return input.selectedId;
   }

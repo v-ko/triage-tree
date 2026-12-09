@@ -522,7 +522,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               treeActions.toggleSelect(state, item.id);
             } else {
               const alreadyOnlySelected =
-                !state.reviewMode &&
                 state.selectedId === item.id &&
                 state.selectedIds.size === 1;
               gutterDeselectIdRef.current = alreadyOnlySelected ? item.id : null;
@@ -573,9 +572,9 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               treeActions.applyLinkingDep(state, item.id, e.shiftKey);
               return;
             }
-            if (e.shiftKey && state.rangeAnchorId && !state.reviewMode) {
+            if (e.shiftKey && state.rangeAnchorId) {
               treeActions.selectRange(state, state.rangeAnchorId, item.id);
-            } else if ((e.ctrlKey || e.metaKey) && !state.reviewMode) {
+            } else if (e.ctrlKey || e.metaKey) {
               treeActions.toggleSelect(state, item.id);
             } else {
               treeActions.selectSingle(state, item.id);

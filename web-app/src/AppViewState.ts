@@ -58,8 +58,6 @@ import {
   isFrozenTask,
   isLeewayRipenedTask,
   isPeriodicTask,
-  isReviewableNode,
-  isReviewEligibleIgnoringImportance,
   isSelfAssigneeUri,
   IssueStatus,
   ItemKind,
@@ -112,6 +110,7 @@ import {
   type PriorityQueueSortable,
   type PriorityQueueZone,
 } from "./model/priorityQueue";
+import { computeReviewAgenda } from "./model/reviewSession";
 import { loadUiState, type RightPaneMode } from "./services/UiStatePersistence";
 import type { UndoEntry } from "./model/undoHistory";
 
@@ -2592,45 +2591,9 @@ export class AppViewState {
   }
 
   get reviewableItemIds(): ReadonlySet<string> {
-    const childrenByParent = this.childrenByParentId;
-    const prismMap = this.nodePrismById;
-    const ids = new Set<string>();
-    const visited = new Set<string>();
-    const walk = (parentId: string) => {
-      for (const item of childrenByParent.get(parentId) || []) {
-        if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
-          continue;
-        }
-        visited.add(item.id);
-        const visibleKids = (childrenByParent.get(item.id) || []).filter(
-          (k) => !k.isArchivedSelf && !(this.hidePrivate && k.isPrivateSelf)
-        );
-        const isBarePeriodicHost = item.isPeriodicSelf && visibleKids.length === 0;
-        const prism = prismMap.get(item.id) ?? EMPTY_NODE_PRISM;
-        // A date on an unfrozen item sets leeway. A timed freeze also defers its children.
-        const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
-        if (
-          isReviewableNode(
-            {
-              nodeKind: item.nodeKind,
-              status: item.status,
-              importance: item.importance,
-              inheritedImportance: prism.hasRatedAncestor ? prism.parentMultiplier : null,
-              metadata: item.metadata,
-              isBarePeriodicHost,
-            },
-            hasTimedFreeze
-          )
-        ) {
-          ids.add(item.id);
-        }
-        if (!hasTimedFreeze) {
-          walk(item.id);
-        }
-      }
-    };
-    walk(TREE_ROOT_ID);
-    return ids;
+    return computeReviewAgenda(this.childrenByParentId, TREE_ROOT_ID, {
+      hidePrivate: this.hidePrivate,
+    }).reviewableIds;
   }
 
   get reviewableRows(): VisibleTreeRow[] {
@@ -2647,47 +2610,10 @@ export class AppViewState {
     if (!this.reviewMode || this.reviewSessionIds.length === 0) {
       return this.reviewableItemIds;
     }
-    const sessionSet = new Set(this.reviewSessionIds);
-    const childrenByParent = this.childrenByParentId;
-    const prismMap = this.nodePrismById;
-    const ids = new Set<string>();
-    const visited = new Set<string>();
-    const walk = (parentId: string) => {
-      for (const item of childrenByParent.get(parentId) || []) {
-        if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
-          continue;
-        }
-        visited.add(item.id);
-        const visibleKids = (childrenByParent.get(item.id) || []).filter(
-          (k) => !k.isArchivedSelf && !(this.hidePrivate && k.isPrivateSelf)
-        );
-        const isBarePeriodicHost = item.isPeriodicSelf && visibleKids.length === 0;
-        const prism = prismMap.get(item.id) ?? EMPTY_NODE_PRISM;
-        const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
-        const reviewSummary = {
-          nodeKind: item.nodeKind,
-          status: item.status,
-          importance: item.importance,
-          inheritedImportance: prism.hasRatedAncestor ? prism.parentMultiplier : null,
-          metadata: item.metadata,
-          isBarePeriodicHost,
-        };
-        const inheritedOnly = prism.localImportance === null && prism.hasRatedAncestor;
-        if (
-          isReviewableNode(reviewSummary, hasTimedFreeze) ||
-          (!inheritedOnly &&
-            sessionSet.has(item.id) &&
-            isReviewEligibleIgnoringImportance(reviewSummary, hasTimedFreeze))
-        ) {
-          ids.add(item.id);
-        }
-        if (!hasTimedFreeze) {
-          walk(item.id);
-        }
-      }
-    };
-    walk(TREE_ROOT_ID);
-    return ids;
+    return computeReviewAgenda(this.childrenByParentId, TREE_ROOT_ID, {
+      hidePrivate: this.hidePrivate,
+      sessionIds: new Set(this.reviewSessionIds),
+    }).sessionIds;
   }
 
   get reviewSessionRows(): VisibleTreeRow[] {
@@ -2747,9 +2673,6 @@ export class AppViewState {
   get focalItemId(): string | null {
     if (this.linkingDep && this.getTreeNode(this.linkingDep.itemId)) {
       return this.linkingDep.itemId;
-    }
-    if (this.reviewMode && this.reviewId && this.getTreeNode(this.reviewId)) {
-      return this.reviewId;
     }
     if (this.selectedId && this.getTreeNode(this.selectedId)) {
       return this.selectedId;

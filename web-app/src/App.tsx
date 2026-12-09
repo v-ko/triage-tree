@@ -229,7 +229,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         treeActions.togglePrivateSelected(state);
       } else if (matchesLetterKey(e, "b") && current) {
         e.preventDefault();
-        const targetId = state.reviewMode && state.reviewId ? state.reviewId : current.item.id;
+        const targetId = current.item.id;
         if (state.linkingDep?.itemId === targetId) {
           treeActions.cancelLinkingDep(state);
         } else {
@@ -240,7 +240,7 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
         treeActions.setImportanceSelected(state, digit === 0 ? null : digit);
       } else if (
         (e.key === "Delete" || e.key === "Backspace") &&
-        (state.selectedIds.size > 0 || (state.reviewMode && Boolean(state.reviewId)))
+        state.selectedIds.size > 0
       ) {
         e.preventDefault();
         const bufferItem = state.selectedBufferItem;
@@ -250,8 +250,6 @@ export const App: React.FC<{ state: AppViewState }> = observer(({ state }) => {
           else if (!state.hidePrivate || !bufferItem.isPrivateSelf) {
             treeActions.deleteItem(state, bufferItem.id);
           }
-        } else if (state.reviewMode && state.reviewId) {
-          treeActions.deleteItem(state, state.reviewId);
         } else {
           treeActions.deleteSelectedTreeItems(state);
         }

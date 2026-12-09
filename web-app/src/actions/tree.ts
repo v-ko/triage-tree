@@ -17,6 +17,13 @@ import {
 import type { PriorityFormulaId } from "../model/priorityScore";
 import { computeValidNudgedLocal } from "../model/priorityQueue";
 import {
+  computeReviewAgenda,
+  resolveReconciledReviewId,
+  resolveSteppedReviewId,
+  type ReviewAgendaResult,
+  type ReviewTreeNodeInput,
+} from "../model/reviewSession";
+import {
   clearSelectionState,
   pruneSelection,
   selectRangeInOrder,
@@ -31,8 +38,6 @@ import {
   computePeriodicSchedule,
   formatPeriodDays,
   isFrozenTask,
-  isReviewableNode,
-  isReviewEligibleIgnoringImportance,
   type IssueStatus,
   type ItemKind,
   normalizeImportance,
@@ -106,11 +111,6 @@ export interface DetailDraft {
   metadata: Record<string, string>;
 }
 
-interface StoreRowSummary {
-  id: string;
-  reviewable: boolean;
-}
-
 function getRootMostIds(state: AppViewState, ids: Set<string>): string[] {
   const ordered = state.visibleTreeRows
     .map((r) => r.item.id)
@@ -121,19 +121,6 @@ function getRootMostIds(state: AppViewState, ids: Set<string>): string[] {
 }
 
 function getTargetIdsForBulkAction(state: AppViewState, rootMostOnly: boolean): string[] {
-  if (state.reviewMode && state.reviewId) {
-    // If the user deliberately clicked another row (e.g. a Folder) during Review, target that row
-    if (
-      state.selectedId &&
-      state.selectedId !== state.reviewId &&
-      state.selectedIds.has(state.selectedId)
-    ) {
-      return rootMostOnly
-        ? getRootMostIds(state, state.selectedIds)
-        : Array.from(state.selectedIds);
-    }
-    return [state.reviewId];
-  }
   if (state.selectedIds.size) {
     return rootMostOnly
       ? getRootMostIds(state, state.selectedIds)
@@ -212,13 +199,13 @@ export function ensureIssueOrFolderInStore(
   return ensureTaskItemInStore(store, id);
 }
 
-function collectStoreTreeRows(
+export function collectStoreReviewAgenda(
   store: TriageStore,
   hidePrivate: boolean,
   collapsedIds: ReadonlySet<string>,
   sessionIds: ReadonlySet<string> = new Set()
-): StoreRowSummary[] {
-  const childrenByParent = new Map<string, AnyTreeNode[]>();
+): ReviewAgendaResult {
+  const rawByParent = new Map<string, AnyTreeNode[]>();
 
   for (const entity of store.find({})) {
     if (
@@ -229,77 +216,74 @@ function collectStoreTreeRows(
       continue;
     }
     if (entity.archivedAt || (hidePrivate && entity.isPrivate)) continue;
-    let bucket = childrenByParent.get(entity.parentId);
+    let bucket = rawByParent.get(entity.parentId);
     if (!bucket) {
       bucket = [];
-      childrenByParent.set(entity.parentId, bucket);
+      rawByParent.set(entity.parentId, bucket);
     }
     bucket.push(entity);
   }
 
-  const rows: StoreRowSummary[] = [];
-  const visited = new Set<string>();
-
-  const walk = (parentId: string, ancestorTimedFreeze: boolean, ancestorRatedImportance: number | null) => {
-    for (const node of TreeNode.sortByRank(childrenByParent.get(parentId) || [])) {
-      if (visited.has(node.id)) continue;
-      visited.add(node.id);
-      const isPeriodicHost = node instanceof Folder && node.isPeriodic;
-      const visibleKids = childrenByParent.get(node.id) || [];
-      const isBarePeriodicHost = isPeriodicHost && visibleKids.length === 0;
-      const hasTimedFreeze =
-        ancestorTimedFreeze ||
-        (!(node instanceof Note) && node.frozen && Boolean(node.leewayUntil));
-      const ownImp = node instanceof TaskItem || node instanceof Folder ? node.importance : null;
-      const nodeSummary = {
-        nodeKind: (node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note") as ItemKind,
+  const childrenByParent = new Map<string, ReviewTreeNodeInput[]>();
+  for (const [parentId, kids] of rawByParent.entries()) {
+    childrenByParent.set(
+      parentId,
+      TreeNode.sortByRank(kids).map((node) => ({
+        id: node.id,
+        nodeKind: (node instanceof Folder
+          ? "folder"
+          : node instanceof TaskItem
+            ? "issue"
+            : "note") as ItemKind,
         status: node instanceof TaskItem ? node.status : ("" as IssueStatus),
-        importance: ownImp,
-        inheritedImportance: ancestorRatedImportance,
+        importance: node instanceof TaskItem || node instanceof Folder ? node.importance : null,
+        isFrozenSelf: !(node instanceof Note) && node.frozen,
+        leewayUntil: !(node instanceof Note) ? node.leewayUntil : null,
+        isPeriodicSelf: node instanceof Folder && node.isPeriodic,
+        isArchivedSelf: Boolean(node.archivedAt),
+        isPrivateSelf: node.isPrivate,
         metadata: node.metadata,
-        isBarePeriodicHost,
-      };
-      const inheritedOnly = normalizeImportance(ownImp) === null && ancestorRatedImportance !== null;
-      const reviewable =
-        isReviewableNode(nodeSummary, hasTimedFreeze) ||
-        (!inheritedOnly &&
-          sessionIds.has(node.id) &&
-          isReviewEligibleIgnoringImportance(nodeSummary, hasTimedFreeze));
-      rows.push({ id: node.id, reviewable });
-      if (!collapsedIds.has(node.id)) {
-        const nextAncRated =
-          normalizeImportance(ownImp) !== null ? ownImp : ancestorRatedImportance;
-        walk(node.id, hasTimedFreeze, nextAncRated);
-      }
-    }
-  };
-  walk(TREE_ROOT_ID, false, null);
-  return rows;
+      }))
+    );
+  }
+
+  return computeReviewAgenda(childrenByParent, TREE_ROOT_ID, {
+    hidePrivate,
+    collapsedIds,
+    sessionIds,
+  });
 }
 
-function advanceReviewAfterMutation(state: AppViewState, prevRowIdx: number | null): void {
+function advanceReviewAfterMutation(
+  state: AppViewState,
+  prevRowIdx: number | null,
+  opts?: { syncSelection?: "always" | "ifOnReview" }
+): void {
   if (!state.reviewMode) return;
-  const sessionSet = new Set(state.reviewSessionIds);
-  const rows = collectStoreTreeRows(
+  const prevReviewId = state.reviewId;
+  const wasSelectedOnReview = Boolean(
+    prevReviewId && state.selectedId === prevReviewId && state.selectedIds.size === 1
+  );
+  const agenda = collectStoreReviewAgenda(
     triage.storage.store,
     state.hidePrivate,
     state.collapsedIds,
-    sessionSet
+    new Set(state.reviewSessionIds)
   );
-  const reviewable = rows.filter((r) => r.reviewable);
-  if (reviewable.length === 0) {
-    state.reviewId = null;
-    clearSelectionState(state);
-    return;
+  const nextReviewId = resolveReconciledReviewId(agenda, prevReviewId, prevRowIdx);
+  state.reviewId = nextReviewId;
+
+  const shouldSyncSelection =
+    opts?.syncSelection === "always" ||
+    wasSelectedOnReview ||
+    state.selectedIds.size === 0;
+  if (shouldSyncSelection) {
+    if (nextReviewId) {
+      setSingleSelection(state, nextReviewId);
+    } else {
+      clearSelectionState(state);
+    }
   }
-  if (state.reviewId && reviewable.some((r) => r.id === state.reviewId)) {
-    setSingleSelection(state, state.reviewId);
-    return;
-  }
-  const start = prevRowIdx !== null && prevRowIdx >= 0 ? Math.min(prevRowIdx, rows.length) : 0;
-  const next = rows.slice(start).find((r) => r.reviewable) || reviewable[reviewable.length - 1];
-  state.reviewId = next.id;
-  setSingleSelection(state, next.id);
 }
 
 /** Reconcile Review Mode cursor against the live store after external/bulk writes (suggestions, undo/redo). */
@@ -308,25 +292,30 @@ export function reconcileReviewSelection(state: AppViewState): void {
   const prevIdx = state.reviewId
     ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
     : 0;
-  advanceReviewAfterMutation(state, prevIdx >= 0 ? prevIdx : 0);
+  advanceReviewAfterMutation(state, prevIdx >= 0 ? prevIdx : 0, { syncSelection: "ifOnReview" });
 }
 
 function selectAfterDelete(
   state: AppViewState,
   prevRowIdx: number | null,
-  hadDetailOpen: boolean
+  hadDetailOpen: boolean,
+  deletedReviewItem: boolean = false
 ): void {
-  if (state.reviewMode) {
-    advanceReviewAfterMutation(state, prevRowIdx);
+  if (state.reviewMode && deletedReviewItem) {
+    advanceReviewAfterMutation(state, prevRowIdx, { syncSelection: "always" });
     return;
   }
-  const rows = collectStoreTreeRows(triage.storage.store, state.hidePrivate, state.collapsedIds);
-  if (rows.length === 0 || prevRowIdx === null || prevRowIdx < 0) {
+  const agenda = collectStoreReviewAgenda(
+    triage.storage.store,
+    state.hidePrivate,
+    state.collapsedIds
+  );
+  if (agenda.rows.length === 0 || prevRowIdx === null || prevRowIdx < 0) {
     clearSelectionState(state);
     return;
   }
-  const nextIdx = Math.min(prevRowIdx, rows.length - 1);
-  const nextId = rows[nextIdx].id;
+  const nextIdx = Math.min(prevRowIdx, agenda.rows.length - 1);
+  const nextId = agenda.rows[nextIdx].id;
   setSingleSelection(state, nextId, { openDetail: hadDetailOpen });
 }
 
@@ -2205,6 +2194,7 @@ class TreeActions {
     const prevIdx = state.visibleTreeRows.findIndex((r) => r.item.id === id);
     const wasTreeRow = prevIdx >= 0;
     const hadDetailOpen = state.detailOpen;
+    const prevReviewId = state.reviewMode ? state.reviewId : null;
     const deletedSelection = Array.from(state.selectedIds).some(
       (sid) => sid === id || store.isDescendant(id, sid)
     );
@@ -2214,12 +2204,13 @@ class TreeActions {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    if (state.reviewMode && state.reviewId && !store.getNode(state.reviewId)) {
+    const deletedReviewItem = Boolean(prevReviewId && !store.getNode(prevReviewId));
+    if (deletedReviewItem) {
       state.reviewId = null;
     }
 
-    if (wasTreeRow && deletedSelection) {
-      selectAfterDelete(state, prevIdx, hadDetailOpen);
+    if (wasTreeRow && (deletedSelection || deletedReviewItem)) {
+      selectAfterDelete(state, prevIdx, hadDetailOpen, deletedReviewItem);
     }
   }
 
@@ -2233,6 +2224,7 @@ class TreeActions {
     if (!ids.length) return;
     const firstIdx = state.visibleTreeRows.findIndex((r) => ids.includes(r.item.id));
     const hadDetailOpen = state.detailOpen;
+    const prevReviewId = state.reviewMode ? state.reviewId : null;
 
     for (const id of ids) {
       store.removeSubtree(id);
@@ -2241,11 +2233,12 @@ class TreeActions {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    if (state.reviewId && !store.getNode(state.reviewId)) {
+    const deletedReviewItem = Boolean(prevReviewId && !store.getNode(prevReviewId));
+    if (deletedReviewItem) {
       state.reviewId = null;
     }
 
-    selectAfterDelete(state, firstIdx >= 0 ? firstIdx : null, hadDetailOpen);
+    selectAfterDelete(state, firstIdx >= 0 ? firstIdx : null, hadDetailOpen, deletedReviewItem);
   }
 
   @action
@@ -2543,41 +2536,26 @@ class TreeActions {
       };
       expand(TREE_ROOT_ID);
 
-      const initialRows = collectStoreTreeRows(store, state.hidePrivate, state.collapsedIds);
-      state.reviewSessionIds = initialRows.filter((r) => r.reviewable).map((r) => r.id);
-      advanceReviewAfterMutation(state, 0);
+      const initialAgenda = collectStoreReviewAgenda(store, state.hidePrivate, state.collapsedIds);
+      state.reviewSessionIds = initialAgenda.rows.filter((r) => r.reviewable).map((r) => r.id);
+      advanceReviewAfterMutation(state, 0, { syncSelection: "always" });
     }
   }
 
   @action
   stepReview(state: AppViewState, delta: number): void {
     if (!state.reviewMode) return;
-    const rev = state.reviewSessionRows;
-    if (!rev.length) {
+    const nextId = resolveSteppedReviewId(
+      state.visibleTreeRows.map((r) => r.item.id),
+      state.reviewSessionItemIds,
+      state.reviewId,
+      delta
+    );
+    if (!nextId) {
       state.reviewId = null;
       clearSelectionState(state);
       return;
     }
-    const curIdx = rev.findIndex((r) => r.item.id === state.reviewId);
-    let nextIdx: number;
-    if (curIdx >= 0) {
-      nextIdx = Math.max(0, Math.min(rev.length - 1, curIdx + delta));
-    } else if (state.reviewId) {
-      const vis = state.visibleTreeRows;
-      const visIdx = vis.findIndex((r) => r.item.id === state.reviewId);
-      if (visIdx >= 0 && delta > 0) {
-        const after = vis.slice(visIdx + 1).find((r) => state.reviewSessionItemIds.has(r.item.id));
-        nextIdx = after ? rev.findIndex((r) => r.item.id === after.item.id) : rev.length - 1;
-      } else if (visIdx >= 0 && delta < 0) {
-        const before = [...vis.slice(0, visIdx)].reverse().find((r) => state.reviewSessionItemIds.has(r.item.id));
-        nextIdx = before ? rev.findIndex((r) => r.item.id === before.item.id) : 0;
-      } else {
-        nextIdx = 0;
-      }
-    } else {
-      nextIdx = 0;
-    }
-    const nextId = rev[nextIdx].item.id;
     state.reviewId = nextId;
     setSingleSelection(state, nextId);
   }

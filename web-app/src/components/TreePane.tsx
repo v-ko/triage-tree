@@ -448,7 +448,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
           ) {
             if (linking) {
               treeActions.cancelLinkingDep(state);
-            } else if (!state.reviewMode) {
+            } else {
               treeActions.clearSelection(state);
             }
           }

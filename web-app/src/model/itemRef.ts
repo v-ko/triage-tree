@@ -12,8 +12,6 @@ export interface ItemRefInput {
 }
 
 export interface CopyTargetResolutionInput {
-  reviewMode: boolean;
-  reviewId: string | null;
   selectedIds: Iterable<string>;
   selectedId: string | null;
   visibleRowIds: string[];
@@ -78,14 +76,10 @@ export function formatItemsChatRef(items: ItemRefInput[]): string {
 }
 
 /**
- * Resolve which node IDs should be copied for the current UI selection state.
- * Priority: Review Mode item > unified selection (visual tree order, then Buffer/Archive).
+ * Resolve which node IDs should be copied from the unified selection
+ * (visual tree order first, then Buffer/Archive).
  */
 export function resolveCopyTargetIds(input: CopyTargetResolutionInput): string[] {
-  if (input.reviewMode && input.reviewId && input.hasNode(input.reviewId)) {
-    return [input.reviewId];
-  }
-
   const selectedSet = new Set(input.selectedIds);
   if (selectedSet.size > 0) {
     const ordered: string[] = [];

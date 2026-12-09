@@ -36,6 +36,7 @@ function clearTreeNodeSelection(appState: AppViewState, id: string): void {
   if (appState.reviewId === id) appState.reviewId = null;
   if (appState.linkingDep?.itemId === id) appState.linkingDep = null;
   if (appState.hoveredDepId === id) appState.hoveredDepId = null;
+  if (appState.activePrismItemId === id) appState.activePrismItemId = null;
   if (appState.importancePreview?.itemId === id) appState.importancePreview = null;
 }
 

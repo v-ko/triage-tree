@@ -278,11 +278,11 @@
   background: var(--blue-bg);
   box-shadow: inset 0 0 0 2px var(--drop);
 }
-.tree-pane.review-mode .row:not(.review-current) {
+.tree-pane.review-mode .row:not(.review-current):not(.selected) {
   opacity: 0.52;
   transition: opacity 0.12s ease;
 }
-.tree-pane.review-mode .row:not(.review-current):hover { opacity: 0.9; }
+.tree-pane.review-mode .row:not(.review-current):not(.selected):hover { opacity: 0.9; }
 
 .row {
   display: flex;
