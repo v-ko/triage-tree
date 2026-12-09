@@ -296,6 +296,7 @@ export class TriageStorage {
   private _onUserDelta: ((actionName: string, delta: Delta) => UndoPushReceipt | null) | null = null;
   private _onPushFailed: ((receipt: UndoPushReceipt) => void) | null = null;
   private _onOrgUserDelta: ((actionName: string, delta: Delta) => void) | null = null;
+  private _pendingUndoReceipt: UndoPushReceipt | null = null;
 
   constructor(
     wsUrl: string,
@@ -320,10 +321,17 @@ export class TriageStorage {
           }
         }
       }
-      const undoReceipt = this._onUserDelta?.(rootAction.name, undoable) ?? null;
-      if (!local.isEmpty()) this._push(local, undoReceipt);
-      if (!undoable.isEmpty()) this._onOrgUserDelta?.(rootAction.name, undoable);
+      const explicitReceipt = this._pendingUndoReceipt;
+      this._pendingUndoReceipt = null;
+      const undoReceipt = explicitReceipt ?? (this._onUserDelta?.(rootAction.name, undoable) ?? null);
+      if (!local.isEmpty()) {
+        this._push(local, undoReceipt, !undoable.isEmpty() ? { actionName: rootAction.name, undoable } : null);
+      }
     });
+  }
+
+  setPendingUndoReceipt(receipt: UndoPushReceipt | null): void {
+    this._pendingUndoReceipt = receipt;
   }
 
   setUndoHooks(hooks: {
@@ -345,14 +353,37 @@ export class TriageStorage {
     this.store.applyDelta(delta, this._syncService.origin, true);
   }
 
-  private _push(delta: Delta, undoReceipt: UndoPushReceipt | null = null): void {
-    this._syncService.pushDelta(delta).catch((err) => {
-      log.error("Pushing changes failed, reverting", err);
-      this._revert(delta);
-      if (undoReceipt && undoReceipt.kind !== "noop") {
-        this._onPushFailed?.(undoReceipt);
-      }
-    });
+  private _push(
+    delta: Delta,
+    undoReceipt: UndoPushReceipt | null = null,
+    orgPayload: { actionName: string; undoable: Delta } | null = null
+  ): void {
+    this._syncService
+      .pushDelta(delta)
+      .then(() => {
+        if (orgPayload) {
+          this._onOrgUserDelta?.(orgPayload.actionName, orgPayload.undoable);
+        }
+      })
+      .catch((err: unknown) => {
+        const eff: Delta =
+          err &&
+          typeof err === "object" &&
+          "effectiveDelta" in err &&
+          (err as { effectiveDelta?: unknown }).effectiveDelta instanceof Delta
+            ? (err as { effectiveDelta: Delta }).effectiveDelta
+            : delta;
+        if (eff.isEmpty()) {
+          // Superseded by a server full_state snapshot; local store already matches authority.
+          log.warning("Push superseded by server snapshot, skipping local revert", err);
+          return;
+        }
+        log.error("Pushing changes failed, reverting", err);
+        this._revert(eff);
+        if (undoReceipt && undoReceipt.kind !== "noop") {
+          this._onPushFailed?.(undoReceipt);
+        }
+      });
   }
 
   @action({ issuer: "service" })

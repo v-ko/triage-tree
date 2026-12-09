@@ -115,9 +115,22 @@ function singleCreatedEntityId(deltaData: DeltaData): string | null {
 
 export type UndoPushReceipt =
   | { kind: "noop" }
-  | { kind: "pushed"; id: string }
-  | { kind: "coalesced"; id: string; prevEntry: UndoEntry }
-  | { kind: "cancelled_create"; removedEntry: UndoEntry };
+  | { kind: "pushed"; id: string; prevRedoStack?: UndoEntry[] }
+  | {
+      kind: "coalesced";
+      id: string;
+      entityId: string;
+      prevEntry: UndoEntry;
+      prevRedoStack?: UndoEntry[];
+    }
+  | {
+      kind: "cancelled_create";
+      removedEntry: UndoEntry;
+      removedIndex: number;
+      prevRedoStack?: UndoEntry[];
+    }
+  | { kind: "undid"; undoEntry: UndoEntry; redoEntryId: string }
+  | { kind: "redid"; redoEntry: UndoEntry; undoEntryId: string };
 
 /**
  * Append a new user delta to the undo stack, coalescing `finishInlineEdit`
@@ -147,7 +160,11 @@ export function pushUndoEntryWithReceipt(
         if (isComponentEmpty(nextFwd) && Object.prototype.hasOwnProperty.call(nextRev, "id")) {
           return {
             stack: stack.slice(0, -1),
-            receipt: { kind: "cancelled_create", removedEntry: prev },
+            receipt: {
+              kind: "cancelled_create",
+              removedEntry: prev,
+              removedIndex: stack.length - 1,
+            },
           };
         }
         // Brand-new entity was immediately renamed/updated: fold into the initial create
@@ -168,7 +185,7 @@ export function pushUndoEntryWithReceipt(
               delta: { [createdId]: [createdId, {}, mergedFwd] },
             },
           ],
-          receipt: { kind: "coalesced", id: prev.id, prevEntry: prev },
+          receipt: { kind: "coalesced", id: prev.id, entityId: createdId, prevEntry: prev },
         };
       }
     }
@@ -181,28 +198,98 @@ export function pushUndoEntryWithReceipt(
 }
 
 /**
- * Reverse the exact undo-stack transition described by `receipt` when a server push fails.
+ * Reverse the exact undo/redo stack transition described by `receipt` when a server push fails.
  */
+export function rollbackUndoStacks(
+  undoStack: readonly UndoEntry[],
+  redoStack: readonly UndoEntry[],
+  receipt: UndoPushReceipt,
+  opts: {
+    maxEntries?: number;
+    readEntity?: (entityId: string) => Record<string, any> | null;
+  } = {}
+): { undoStack: UndoEntry[]; redoStack: UndoEntry[] } {
+  const maxEntries = opts.maxEntries ?? MAX_UNDO_ENTRIES;
+  const restoreRedoIfCleared = (saved?: UndoEntry[]): UndoEntry[] =>
+    redoStack.length === 0 && saved && saved.length > 0 ? [...saved] : [...redoStack];
+
+  if (receipt.kind === "noop") {
+    return { undoStack: [...undoStack], redoStack: [...redoStack] };
+  }
+  if (receipt.kind === "pushed") {
+    const idx = undoStack.findIndex((e) => e.id === receipt.id);
+    if (idx < 0) return { undoStack: [...undoStack], redoStack: [...redoStack] };
+    return {
+      undoStack: [...undoStack.slice(0, idx), ...undoStack.slice(idx + 1)],
+      redoStack: restoreRedoIfCleared(receipt.prevRedoStack),
+    };
+  }
+  if (receipt.kind === "coalesced") {
+    const idx = undoStack.findIndex((e) => e.id === receipt.id);
+    if (idx < 0) return { undoStack: [...undoStack], redoStack: [...redoStack] };
+    const current = opts.readEntity ? opts.readEntity(receipt.entityId) : undefined;
+    const restoredEntry: UndoEntry =
+      current !== undefined
+        ? current !== null
+          ? {
+              ...undoStack[idx],
+              delta: { [receipt.entityId]: [receipt.entityId, {}, structuredClone(current)] },
+            }
+          : receipt.prevEntry
+        : receipt.prevEntry;
+    return {
+      undoStack: [...undoStack.slice(0, idx), restoredEntry, ...undoStack.slice(idx + 1)],
+      redoStack: restoreRedoIfCleared(receipt.prevRedoStack),
+    };
+  }
+  if (receipt.kind === "cancelled_create") {
+    if (undoStack.some((e) => e.id === receipt.removedEntry.id)) {
+      return { undoStack: [...undoStack], redoStack: [...redoStack] };
+    }
+    const insertAt = Math.max(0, Math.min(receipt.removedIndex, undoStack.length));
+    const next = [
+      ...undoStack.slice(0, insertAt),
+      receipt.removedEntry,
+      ...undoStack.slice(insertAt),
+    ];
+    return {
+      undoStack: next.length > maxEntries ? next.slice(next.length - maxEntries) : next,
+      redoStack: restoreRedoIfCleared(receipt.prevRedoStack),
+    };
+  }
+  if (receipt.kind === "undid") {
+    const rIdx = redoStack.findIndex((e) => e.id === receipt.redoEntryId);
+    const nextRedo =
+      rIdx >= 0 ? [...redoStack.slice(0, rIdx), ...redoStack.slice(rIdx + 1)] : [...redoStack];
+    const nextUndo = undoStack.some((e) => e.id === receipt.undoEntry.id)
+      ? [...undoStack]
+      : [...undoStack, receipt.undoEntry];
+    return {
+      undoStack:
+        nextUndo.length > maxEntries ? nextUndo.slice(nextUndo.length - maxEntries) : nextUndo,
+      redoStack: nextRedo,
+    };
+  }
+  // redid
+  const uIdx = undoStack.findIndex((e) => e.id === receipt.undoEntryId);
+  const nextUndo =
+    uIdx >= 0 ? [...undoStack.slice(0, uIdx), ...undoStack.slice(uIdx + 1)] : [...undoStack];
+  const nextRedo = redoStack.some((e) => e.id === receipt.redoEntry.id)
+    ? [...redoStack]
+    : [...redoStack, receipt.redoEntry];
+  return {
+    undoStack: nextUndo,
+    redoStack:
+      nextRedo.length > maxEntries ? nextRedo.slice(nextRedo.length - maxEntries) : nextRedo,
+  };
+}
+
 export function rollbackUndoPush(
   stack: readonly UndoEntry[],
   receipt: UndoPushReceipt,
   maxEntries: number = MAX_UNDO_ENTRIES
 ): UndoEntry[] {
-  if (receipt.kind === "noop") return [...stack];
-  if (receipt.kind === "pushed") {
-    const idx = stack.findIndex((e) => e.id === receipt.id);
-    if (idx < 0) return [...stack];
-    return [...stack.slice(0, idx), ...stack.slice(idx + 1)];
-  }
-  if (receipt.kind === "coalesced") {
-    const idx = stack.findIndex((e) => e.id === receipt.id);
-    if (idx < 0) return [...stack];
-    return [...stack.slice(0, idx), receipt.prevEntry, ...stack.slice(idx + 1)];
-  }
-  // cancelled_create: restore the acknowledged create entry if not already present
-  if (stack.some((e) => e.id === receipt.removedEntry.id)) return [...stack];
-  const next = [...stack, receipt.removedEntry];
-  return next.length > maxEntries ? next.slice(next.length - maxEntries) : next;
+  return rollbackUndoStacks(stack, [], receipt, { maxEntries }).undoStack;
 }
 
 export function pushUndoEntry(

@@ -92,6 +92,7 @@ interface T3StatusResponse {
 export class T3Service {
   private _onStatusUpdate: ((update: T3StatusUpdate) => void) | null = null;
   private _pollTimer: number | null = null;
+  private _pollAbort: AbortController | null = null;
   private _stopped = true;
   private _generation = 0;
   private _pollSeq = 0;
@@ -115,6 +116,10 @@ export class T3Service {
     this._stopped = true;
     this._generation += 1;
     this._onStatusUpdate = null;
+    if (this._pollAbort) {
+      this._pollAbort.abort();
+      this._pollAbort = null;
+    }
     if (this._pollTimer !== null) {
       window.clearTimeout(this._pollTimer);
       this._pollTimer = null;
@@ -131,12 +136,21 @@ export class T3Service {
       window.clearTimeout(this._pollTimer);
       this._pollTimer = null;
     }
+    if (this._pollAbort) {
+      this._pollAbort.abort();
+      this._pollAbort = null;
+    }
 
     const gen = this._generation;
     const pollSeq = ++this._pollSeq;
+    const controller = new AbortController();
+    this._pollAbort = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 8_000);
     let connected = false;
     try {
-      const resp = await fetch(`${SERVER_BASE_URL}/api/t3/status`);
+      const resp = await fetch(`${SERVER_BASE_URL}/api/t3/status`, {
+        signal: controller.signal,
+      });
       if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
       if (resp.ok) {
         const data = (await resp.json()) as T3StatusResponse;
@@ -149,6 +163,11 @@ export class T3Service {
             data.active_thread_id !== undefined ? (data.active_thread_id ?? null) : undefined,
           catalog: data.catalog,
         });
+      } else {
+        this._onStatusUpdate?.({
+          connected: false,
+          activeThreadId: null,
+        });
       }
     } catch {
       if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
@@ -156,6 +175,11 @@ export class T3Service {
         connected: false,
         activeThreadId: null,
       });
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (this._pollAbort === controller) {
+        this._pollAbort = null;
+      }
     }
 
     if (!this._stopped && gen === this._generation && pollSeq === this._pollSeq) {

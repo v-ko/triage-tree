@@ -49,10 +49,6 @@ from triage_tree_server.services.helpers import (
     same_agent_uri as _same_agent_uri,
 )
 from triage_tree_server.services.periodic_spawner import (
-    collect_sorted_children as _collect_sorted_children_impl,
-    existing_periodic_spawns as _existing_periodic_spawns_impl,
-    is_periodic_host_active_in_tree as _is_periodic_host_active_in_tree_impl,
-    sibling_ranks_after as _sibling_ranks_after_impl,
     spawn_periodic_items as _spawn_periodic_items_impl,
 )
 from triage_tree_server.services.prototype_import import (
@@ -108,18 +104,7 @@ class StorageService:
             return clean or None
         return None
 
-    def _is_periodic_host_active_in_tree(self, folder: Folder) -> bool:
-        return _is_periodic_host_active_in_tree_impl(self.store, folder)
-
-    def _collect_sorted_children(self, parent_id: str) -> list[TreeNode]:
-        return _collect_sorted_children_impl(self.store, parent_id)
-
-    def _sibling_ranks_after(self, host: Folder, count: int) -> list[float]:
-        return _sibling_ranks_after_impl(self.store, host, count)
-
-    def _existing_periodic_spawns(self) -> set[tuple[str, str]]:
-        return _existing_periodic_spawns_impl(self.store)
-
+    @action("triage.spawn_periodic_items", issuer="service")
     def spawn_periodic_items(self, today: str | None = None) -> int:
         """Spawn the current cycle occurrence for Periodic Folders if no linked item exists yet."""
         return _spawn_periodic_items_impl(self.store, today=today)

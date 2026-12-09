@@ -157,10 +157,13 @@ class SuggestionActions {
       );
       state.undoStack = state.undoStack.slice(0, -1);
       if (!applied.isEmpty()) {
-        state.redoStack = [
-          ...state.redoStack,
-          { ...entry, delta: applied.reversed().copy().data },
-        ];
+        const redoEntry = { ...entry, delta: applied.reversed().copy().data };
+        state.redoStack = [...state.redoStack, redoEntry];
+        triage.storage.setPendingUndoReceipt({
+          kind: "undid",
+          undoEntry: entry,
+          redoEntryId: redoEntry.id,
+        });
         reconcileReviewSelection(state, reviewSnap);
         noteActions.setStatusBanner(state, { kind: "info", message: `Undid: ${entry.label}` }, 1800);
       } else {
@@ -193,7 +196,13 @@ class SuggestionActions {
       );
       state.redoStack = state.redoStack.slice(0, -1);
       if (!applied.isEmpty()) {
-        state.undoStack = [...state.undoStack, { ...entry, delta: applied.copy().data }];
+        const undoEntry = { ...entry, delta: applied.copy().data };
+        state.undoStack = [...state.undoStack, undoEntry];
+        triage.storage.setPendingUndoReceipt({
+          kind: "redid",
+          redoEntry: entry,
+          undoEntryId: undoEntry.id,
+        });
         reconcileReviewSelection(state, reviewSnap);
         noteActions.setStatusBanner(state, { kind: "info", message: `Redid: ${entry.label}` }, 1800);
       } else {

@@ -47,7 +47,9 @@ export function configProjection(
   if (!settings) return;
   const pref: ThemePreference = settings.themePreference;
   const resolved = resolveThemeMode(pref);
-  onThemePreference?.(pref);
+  if (pref !== appState.themePreference) {
+    onThemePreference?.(pref);
+  }
   appState.threadOpenTarget = settings.threadOpenTarget;
   appState.defaultT3ProjectId = settings.defaultT3ProjectId;
   appState.themePreference = pref;
@@ -73,16 +75,7 @@ export function mainProjection(
   // Initial hydration after WebSocketSyncedStore.initialize() loads the snapshot.
   // Skip when the store is still empty (e.g. startup actions before WS snapshot arrives)
   // so locally persisted collapsedIds are not pruned prematurely.
-  const storeEntities =
-    appState.foldersById.size === 0 &&
-    appState.itemsById.size === 0 &&
-    appState.notesById.size === 0 &&
-    appState.agentsById.size === 0 &&
-    appState.suggestionsById.size === 0 &&
-    appState.kanbanColumnsById.size === 0 &&
-    appState.kanbanCardsById.size === 0
-      ? Array.from(store.find({}))
-      : null;
+  const storeEntities = !appState.hasHydratedStore ? Array.from(store.find({})) : null;
 
   if (storeEntities && storeEntities.length > 0) {
     for (const entity of storeEntities) {
@@ -116,7 +109,7 @@ export function mainProjection(
         appState.orgStatsLastSettledAt = entity.lastSettledAt;
       }
     }
-    appState.hasPersistedCollapsedIds = true;
+    appState.hasHydratedStore = true;
     for (const id of Array.from(appState.collapsedIds)) {
       if (!appState.getTreeNode(id)) appState.collapsedIds.delete(id);
     }

@@ -418,15 +418,41 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                 }))
               }
               onSpawnCurrent={() => {
+                clearImpPreviewRef.current();
                 if (isDirty) {
-                  treeActions.saveDetailDraft(state, item.id, activeDraft);
+                  let nextDraft = activeDraft;
+                  if (metaKey.trim()) {
+                    nextDraft = {
+                      ...activeDraft,
+                      metadata: {
+                        ...activeDraft.metadata,
+                        [metaKey.trim()]: metaVal.trim() || "true",
+                      },
+                    };
+                    setMetaKey("");
+                    setMetaVal("");
+                  }
+                  treeActions.saveDetailDraft(state, item.id, nextDraft);
                   setDraft(null);
                 }
                 treeActions.spawnCurrentPeriodicOccurrence(state, item.id);
               }}
               onSpawnNext={() => {
+                clearImpPreviewRef.current();
                 if (isDirty) {
-                  treeActions.saveDetailDraft(state, item.id, activeDraft);
+                  let nextDraft = activeDraft;
+                  if (metaKey.trim()) {
+                    nextDraft = {
+                      ...activeDraft,
+                      metadata: {
+                        ...activeDraft.metadata,
+                        [metaKey.trim()]: metaVal.trim() || "true",
+                      },
+                    };
+                    setMetaKey("");
+                    setMetaVal("");
+                  }
+                  treeActions.saveDetailDraft(state, item.id, nextDraft);
                   setDraft(null);
                 }
                 treeActions.spawnNextPeriodicOccurrence(state, item.id);

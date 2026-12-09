@@ -265,7 +265,7 @@ export class AppViewState {
   bufferWidth: number = 340;
   selfName: string = "Me";
   collapsedIds: ObservableSet<string> = observable.set();
-  hasPersistedCollapsedIds: boolean = false;
+  hasHydratedStore: boolean = false;
   priorityHorizon: PriorityHorizon = "2w";
   priorityFormula: PriorityFormulaId = "z";
   priorityMinScore: number = 0;
@@ -305,7 +305,6 @@ export class AppViewState {
     if (v.combinePriorityColumn !== undefined) {
       this.combinePriorityColumn = v.combinePriorityColumn;
     }
-    this.hasPersistedCollapsedIds = loaded.hasCollapsedIds;
 
     makeObservable(this, {
       connected: observable,

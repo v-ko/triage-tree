@@ -1,12 +1,13 @@
 /**
  * App-level & service-issued synchronous `@action` mutations on `AppViewState` and `TriageStore`.
  *
- * Per SivKit principles, services and the facade never mutate observable ViewState fields
- * directly via raw `runInAction`; every state transition goes through a named `@action`.
+ * Per SivKit principles, every state transition goes through a named `@action` (with the sole
+ * documented exception of local undo-stack recording inside SivKit's root-action change handler
+ * in `facade.ts`, where starting a nested `@action` would re-enter root-action dispatch).
  */
 import { Change } from "sivkit/model/Change";
 import { Delta } from "sivkit/model/Delta";
-import { loadFromDict, type SerializedEntityData } from "sivkit/model/Entity";
+import { dumpToDict, loadFromDict, type SerializedEntityData } from "sivkit/model/Entity";
 import { action } from "sivkit/registries/Action";
 import type { AppViewState } from "../AppViewState";
 import type { TriageStorage, TriageStore } from "../TriageStorage";
@@ -15,7 +16,7 @@ import {
   OrgActivityStats,
   type OrgActionCounts,
 } from "../model/OrgActivityStats";
-import { rollbackUndoPush, type UndoPushReceipt } from "../model/undoHistory";
+import { rollbackUndoStacks, type UndoPushReceipt } from "../model/undoHistory";
 import type { ThemeMode, ThemePreference } from "../model/UserSettings";
 import type { T3StatusUpdate } from "../services/T3Service";
 
@@ -69,8 +70,21 @@ class AppActions {
   }
 
   @action({ issuer: "service" })
-  rollbackUndoEntry(state: AppViewState, receipt: UndoPushReceipt): void {
-    state.undoStack = rollbackUndoPush(state.undoStack, receipt);
+  rollbackUndoEntry(
+    state: AppViewState,
+    receipt: UndoPushReceipt,
+    store?: TriageStore
+  ): void {
+    const next = rollbackUndoStacks(state.undoStack, state.redoStack, receipt, {
+      readEntity: store
+        ? (entityId) => {
+            const ent = store.findOne({ id: entityId });
+            return ent ? (dumpToDict(ent) as Record<string, any>) : null;
+          }
+        : undefined,
+    });
+    state.undoStack = next.undoStack;
+    state.redoStack = next.redoStack;
   }
 
   @action({ issuer: "service" })

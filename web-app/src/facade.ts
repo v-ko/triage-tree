@@ -64,7 +64,9 @@ class TriageFacade {
     this.storage.setUndoHooks({
       onUserDelta: (actionName, delta) => this._recordUserDelta(actionName, delta),
       onPushFailed: (receipt) => {
-        if (this._appViewState) appActions.rollbackUndoEntry(this._appViewState, receipt);
+        if (this._appViewState) {
+          appActions.rollbackUndoEntry(this._appViewState, receipt, this.storage.store);
+        }
       },
       onOrgUserDelta: (actionName, delta) => this._recordOrgUserDelta(actionName, delta),
     });
@@ -73,10 +75,9 @@ class TriageFacade {
   private _recordOrgUserDelta(actionName: string, delta: Delta): void {
     const increments = classifyOrgAction(actionName, delta.data);
     if (totalOrgActionCount(increments) === 0) return;
-    // Dispatch on microtask so SivKit finishes draining the original root action's handlers first.
-    queueMicrotask(() => {
-      appActions.applyOrgActivityIncrements(this.storage.store, increments);
-    });
+    // Invoked after server ACK of the user's push, so it runs as its own service action
+    // and never increments counts for a failed push.
+    appActions.applyOrgActivityIncrements(this.storage.store, increments);
   }
 
   setNextUndoLabel(label: string | null): void {
@@ -99,13 +100,15 @@ class TriageFacade {
     delta: Delta,
     explicitLabel?: string | null
   ): UndoPushReceipt | null {
+    if (!this._appViewState || delta.isEmpty()) return null;
     const customLabel = explicitLabel !== undefined ? explicitLabel : this._nextUndoLabel;
     if (explicitLabel === undefined) this._nextUndoLabel = null;
-    if (!this._appViewState || delta.isEmpty()) return null;
 
     const id = `undo-${++this._undoSeq}`;
     const actionKey = extractActionKey(actionName);
     const label = formatActionLabel(actionName, customLabel);
+    const prevRedoStack =
+      this._appViewState.redoStack.length > 0 ? [...this._appViewState.redoStack] : undefined;
     const { stack: nextStack, receipt } = pushUndoEntryWithReceipt(
       this._appViewState.undoStack,
       {
@@ -115,14 +118,21 @@ class TriageFacade {
         delta: delta.copy().data,
       }
     );
-    // Update undo view state within a plain MobX transaction (not a nested SivKit @action)
-    // so we never re-enter SivKit's root-action completion handler drain.
+    const receiptWithRedo: UndoPushReceipt =
+      receipt.kind === "pushed" ||
+      receipt.kind === "coalesced" ||
+      receipt.kind === "cancelled_create"
+        ? { ...receipt, prevRedoStack }
+        : receipt;
+    // Update undo/redo stacks in a plain MobX transaction (not a nested SivKit @action):
+    // SivKit pops the action stack before running root-action change handlers, so calling an
+    // @action here would re-enter root-action dispatch.
     runInAction(() => {
       if (!this._appViewState) return;
       this._appViewState.undoStack = nextStack;
       this._appViewState.redoStack = [];
     });
-    return receipt;
+    return receiptWithRedo;
   }
 
   get appViewState(): AppViewState {
