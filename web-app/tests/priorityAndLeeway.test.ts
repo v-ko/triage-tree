@@ -7,6 +7,7 @@ import {
 } from "../src/model/priorityScore.ts";
 import {
   classifyLeewayForHorizon,
+  computeNudgeBounds,
   computeNudgedImportance,
   effectiveQueueImportance,
   partitionPriorityQueue,
@@ -14,15 +15,18 @@ import {
 } from "../src/model/priorityQueue.ts";
 import {
   clampImportance,
+  computeTreePrismMap,
   formatImportance,
   formatImportancePrecise,
   horizonCutoffIso,
   importanceToLogSliderPos,
   isReviewableNode,
   logSliderPosToImportance,
+  type NodePrismInput,
   normalizeImportance,
   normalizeLeewaySpec,
   resolvePeriodicLeeway,
+  solveLocalImportance,
   spreadImportancesIncremental,
 } from "../src/model/taskLogic.ts";
 
@@ -340,4 +344,117 @@ test("nullable log-scale importance: symmetric mapping, center 1.0 snap, adaptiv
   );
   const span2 = step2.get("d")! / step2.get("a")!;
   assert.ok(span2 > span1);
+});
+
+test("multiplicative prism, ancestor leeway inheritance, review exclusion, and prism-aware midpoint nudging", () => {
+  // Tree:
+  //   root
+  //     ├─ f-unset (imp=null) -> i-unrated (imp=null)
+  //     ├─ f-one   (imp=1.0)  -> i-under-one (imp=null)
+  //     └─ f-prism (imp=2.0, leeway="2026-05-01")
+  //         ├─ i-inherited (imp=null, leeway=null)
+  //         └─ i-override  (imp=0.35, leeway="2026-04-15") -> i-grandchild (imp=null, leeway=null)
+  const childrenByParent = new Map<string, NodePrismInput[]>([
+    [
+      "__root__",
+      [
+        { id: "f-unset", importance: null, leewayUntil: null, leewaySince: null },
+        { id: "f-one", importance: 1.0, leewayUntil: null, leewaySince: null },
+        { id: "f-prism", importance: 2.0, leewayUntil: "2026-05-01", leewaySince: "2026-04-01" },
+      ],
+    ],
+    ["f-unset", [{ id: "i-unrated", importance: null, leewayUntil: null, leewaySince: null }]],
+    ["f-one", [{ id: "i-under-one", importance: null, leewayUntil: null, leewaySince: null }]],
+    [
+      "f-prism",
+      [
+        { id: "i-inherited", importance: null, leewayUntil: null, leewaySince: null },
+        { id: "i-override", importance: 0.35, leewayUntil: "2026-04-15", leewaySince: "2026-04-01" },
+      ],
+    ],
+    [
+      "i-override",
+      [{ id: "i-grandchild", importance: null, leewayUntil: null, leewaySince: null }],
+    ],
+  ]);
+
+  const prism = computeTreePrismMap(childrenByParent, ["__root__"]);
+
+  // Unset ancestor stays quiet and keeps children unrated & reviewable
+  const underUnset = prism.get("i-unrated")!;
+  assert.equal(underUnset.effectiveImportance, null);
+  assert.equal(underUnset.hasRatedAncestor, false);
+  assert.equal(underUnset.isInheritedImportance, false);
+  assert.equal(
+    isReviewableNode(
+      {
+        nodeKind: "issue",
+        status: "",
+        importance: underUnset.localImportance,
+        inheritedImportance: underUnset.hasRatedAncestor ? underUnset.parentMultiplier : null,
+        metadata: {},
+      },
+      false
+    ),
+    true
+  );
+
+  // Explicit 1.0 ancestor marks unrated child as inherited (excluded from review)
+  const underOne = prism.get("i-under-one")!;
+  assert.equal(underOne.effectiveImportance, 1.0);
+  assert.equal(underOne.hasRatedAncestor, true);
+  assert.equal(underOne.isInheritedImportance, true);
+  assert.equal(
+    isReviewableNode(
+      {
+        nodeKind: "issue",
+        status: "",
+        importance: underOne.localImportance,
+        inheritedImportance: underOne.hasRatedAncestor ? underOne.parentMultiplier : null,
+        metadata: {},
+      },
+      false
+    ),
+    false
+  );
+
+  // Multiplicative prism + leeway inheritance cascade down to child & grandchild
+  const inherited = prism.get("i-inherited")!;
+  assert.equal(inherited.effectiveImportance, 2.0);
+  assert.equal(inherited.isInheritedImportance, true);
+  assert.deepEqual(inherited.ratedAncestorIds, ["f-prism"]);
+  assert.equal(inherited.effectiveLeewayUntil, "2026-05-01");
+  assert.equal(inherited.inheritedLeewayAncestorId, "f-prism");
+
+  const override = prism.get("i-override")!;
+  assert.equal(override.effectiveImportance, 0.7);
+  assert.equal(override.isInheritedImportance, false);
+  assert.equal(override.effectiveLeewayUntil, "2026-04-15");
+  assert.equal(override.inheritedLeewayAncestorId, null);
+
+  const grandchild = prism.get("i-grandchild")!;
+  assert.equal(grandchild.effectiveImportance, 0.7);
+  assert.deepEqual(grandchild.ratedAncestorIds, ["f-prism", "i-override"]);
+  assert.equal(grandchild.effectiveLeewayUntil, "2026-04-15");
+  assert.equal(grandchild.inheritedLeewayAncestorId, "i-override");
+
+  // Prism-aware midpoint nudging scales past 10.0 and solves local = targetEffective / parentMultiplier
+  const parentMult = 4.0;
+  const bounds = computeNudgeBounds(parentMult);
+  assert.equal(bounds.maxScore, 40);
+  const targetEff = computeNudgedImportance(
+    [
+      { id: "top", score: 16.0, belowThreshold: false },
+      { id: "mid", score: 12.0, belowThreshold: false },
+      { id: "child", score: 8.0, belowThreshold: false },
+    ],
+    "child",
+    "up",
+    0,
+    bounds
+  );
+  assert.equal(targetEff, 14.0);
+  const localSolved = solveLocalImportance(targetEff, parentMult);
+  assert.equal(localSolved, 3.5);
+  assert.equal(localSolved! * parentMult, 14.0);
 });

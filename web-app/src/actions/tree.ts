@@ -15,7 +15,7 @@ import {
   splitNoteTitleAndBody,
 } from "../model/Note";
 import type { PriorityFormulaId } from "../model/priorityScore";
-import { computeNudgedImportance } from "../model/priorityQueue";
+import { computeNudgeBounds, computeNudgedImportance } from "../model/priorityQueue";
 import {
   clearSelectionState,
   pruneSelection,
@@ -41,6 +41,7 @@ import {
   parsePeriodDays,
   PriorityHorizon,
   resolvePeriodicLeeway,
+  solveLocalImportance,
   spreadImportancesIncremental,
   TaskItem,
   todayIso,
@@ -227,7 +228,7 @@ function collectStoreTreeRows(
   const rows: StoreRowSummary[] = [];
   const visited = new Set<string>();
 
-  const walk = (parentId: string, ancestorTimedFreeze: boolean, periodicHostImportance: number | null) => {
+  const walk = (parentId: string, ancestorTimedFreeze: boolean, ancestorRatedImportance: number | null) => {
     for (const node of TreeNode.sortByRank(childrenByParent.get(parentId) || [])) {
       if (visited.has(node.id)) continue;
       visited.add(node.id);
@@ -237,22 +238,26 @@ function collectStoreTreeRows(
       const hasTimedFreeze =
         ancestorTimedFreeze ||
         (!(node instanceof Note) && node.frozen && Boolean(node.leewayUntil));
+      const ownImp = node instanceof TaskItem || node instanceof Folder ? node.importance : null;
       const nodeSummary = {
         nodeKind: (node instanceof Folder ? "folder" : node instanceof TaskItem ? "issue" : "note") as ItemKind,
         status: node instanceof TaskItem ? node.status : ("" as IssueStatus),
-        importance: node instanceof TaskItem || node instanceof Folder ? node.importance : null,
-        inheritedImportance: periodicHostImportance,
+        importance: ownImp,
+        inheritedImportance: ancestorRatedImportance,
         metadata: node.metadata,
         isBarePeriodicHost,
       };
+      const inheritedOnly = normalizeImportance(ownImp) === null && ancestorRatedImportance !== null;
       const reviewable =
         isReviewableNode(nodeSummary, hasTimedFreeze) ||
-        (sessionIds.has(node.id) &&
+        (!inheritedOnly &&
+          sessionIds.has(node.id) &&
           isReviewEligibleIgnoringImportance(nodeSummary, hasTimedFreeze));
       rows.push({ id: node.id, reviewable });
       if (!collapsedIds.has(node.id)) {
-        const nextPeriodicImp = isPeriodicHost ? node.importance : periodicHostImportance;
-        walk(node.id, hasTimedFreeze, nextPeriodicImp);
+        const nextAncRated =
+          normalizeImportance(ownImp) !== null ? ownImp : ancestorRatedImportance;
+        walk(node.id, hasTimedFreeze, nextAncRated);
       }
     }
   };
@@ -1101,8 +1106,21 @@ class TreeActions {
     ) {
       state.reviewSessionIds = [...state.reviewSessionIds, id];
     }
+    const prevIdx = state.reviewMode
+      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
+      : null;
     target.replace({ importance: clamped });
     store.updateOne(target);
+    // If rating an ancestor (e.g. a Folder) excluded the currently reviewed unrated child, advance smoothly
+    if (
+      state.reviewMode &&
+      clamped !== null &&
+      state.reviewId &&
+      state.reviewId !== id &&
+      !state.reviewSessionItemIds.has(state.reviewId)
+    ) {
+      advanceReviewAfterMutation(state, prevIdx);
+    }
   }
 
   @action
@@ -2375,9 +2393,19 @@ class TreeActions {
       score: e.queueImportance,
       belowThreshold: e.zone === "belowThreshold",
     }));
-    const nextImportance = computeNudgedImportance(ladder, id, direction, state.priorityMinScore);
-    if (nextImportance === null) return false;
-    this.setImportance(state, id, nextImportance);
+    const prism = state.getNodePrism(id);
+    const bounds = computeNudgeBounds(prism.parentMultiplier);
+    const targetEffective = computeNudgedImportance(
+      ladder,
+      id,
+      direction,
+      state.priorityMinScore,
+      bounds
+    );
+    if (targetEffective === null) return false;
+    const localImportance = solveLocalImportance(targetEffective, prism.parentMultiplier);
+    if (localImportance === null) return false;
+    this.setImportance(state, id, localImportance);
     return true;
   }
 

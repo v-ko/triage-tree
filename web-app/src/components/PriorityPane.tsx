@@ -6,8 +6,8 @@ import { kanbanActions } from "../actions/kanban";
 import { copyItemRefsToClipboard } from "../actions/clipboard";
 import { treeActions } from "../actions/tree";
 import { findSelectedKanbanColumn } from "../model/Kanban";
-import { computeNudgedImportance } from "../model/priorityQueue";
-import { formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
+import { computeNudgeBounds, computeNudgedImportance } from "../model/priorityQueue";
+import { formatImportance, formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
 import { CopyIcon, KanbanAddIcon, SunIcon } from "./Icons";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { DragPayload } from "./TreePane";
@@ -357,8 +357,14 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
       dueUpcoming,
       dependantCount,
       agents,
+      startDate,
       queueImportance,
       isNoteCandidate,
+      isFolderEntry,
+      collapsedChildCount,
+      localImportance,
+      parentMultiplier,
+      inheritedLeeway,
       isUnrated,
     } = entry;
     const isSelected = state.focalItemId === item.id;
@@ -380,16 +386,20 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     const impLabel = formatImportancePrecise(queueImportance);
     const impTooltip = isUnrated
       ? isNoteCandidate
-        ? "Unrated note — positioned at 1.00; nudge ↑/↓ to rate and promote to an issue"
-        : "Unrated — positioned at 1.00; nudge ↑/↓ to rate"
-      : `Importance ${impLabel}`;
+        ? "Unrated note — positioned at 1.0; nudge ↑/↓ to rate and promote to an issue"
+        : "Unrated — positioned at 1.0; nudge ↑/↓ to rate"
+      : parentMultiplier !== 1 && localImportance !== null
+        ? `Effective ${impLabel} (local ×${formatImportance(localImportance)} × parent ${formatImportance(parentMultiplier)})`
+        : `Importance ${impLabel}`;
     const showNudgeControls = isSelected && zone !== "upcoming";
+    const nudgeBounds = computeNudgeBounds(parentMultiplier);
     const canNudgeUp =
       showNudgeControls &&
-      computeNudgedImportance(ladderItems, item.id, "up", state.priorityMinScore) !== null;
+      computeNudgedImportance(ladderItems, item.id, "up", state.priorityMinScore, nudgeBounds) !== null;
     const canNudgeDown =
       showNudgeControls &&
-      computeNudgedImportance(ladderItems, item.id, "down", state.priorityMinScore) !== null;
+      computeNudgedImportance(ladderItems, item.id, "down", state.priorityMinScore, nudgeBounds) !== null;
+    const canSendToKanban = !isNoteCandidate && !isFolderEntry;
 
     return (
       <React.Fragment key={item.id}>
@@ -405,12 +415,13 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             zone === "upcoming" ? "is-upcoming" : "",
             zone === "belowThreshold" ? "is-below-threshold" : "",
             isNoteCandidate ? "is-note-candidate" : "",
+            isFolderEntry ? "is-folder-entry" : "",
           ]
             .filter(Boolean)
             .join(" ")}
-          draggable={!isNoteCandidate}
+          draggable={canSendToKanban}
           onDragStart={(e) => {
-            if (isNoteCandidate) return;
+            if (!canSendToKanban) return;
             dragRef.current = {
               source: "priority",
               ids: [item.id],
@@ -461,7 +472,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 className="priority-nudge-btn"
                 disabled={!canNudgeUp}
                 aria-label="Raise importance one slot"
-                title={canNudgeUp ? "Move up (raise importance)" : "Already at maximum importance (10.00)"}
+                title={canNudgeUp ? "Move up (raise importance)" : "Already at maximum importance"}
                 onClick={(e) => handleNudge(e, item.id, "up")}
               >
                 ▲
@@ -471,7 +482,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 className="priority-nudge-btn"
                 disabled={!canNudgeDown}
                 aria-label="Lower importance one slot"
-                title={canNudgeDown ? "Move down (lower importance)" : "Already at minimum importance (0.01)"}
+                title={canNudgeDown ? "Move down (lower importance)" : "Already at minimum importance"}
                 onClick={(e) => handleNudge(e, item.id, "down")}
               >
                 ▼
@@ -498,6 +509,8 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             )}
 
             {(isNoteCandidate ||
+              isFolderEntry ||
+              collapsedChildCount > 0 ||
               hot ||
               reviewNeeded ||
               qaNeeded ||
@@ -516,6 +529,26 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                     Note
                   </span>
                 )}
+                {isFolderEntry && (
+                  <span
+                    className="priority-badge folder-entry"
+                    title={
+                      collapsedChildCount > 0
+                        ? `Rated folder representing ${collapsedChildCount} unrated open item${collapsedChildCount === 1 ? "" : "s"}`
+                        : "Rated folder"
+                    }
+                  >
+                    {collapsedChildCount > 0 ? `Folder · ${collapsedChildCount}` : "Folder"}
+                  </span>
+                )}
+                {!isFolderEntry && collapsedChildCount > 0 && (
+                  <span
+                    className="priority-badge folder-entry"
+                    title={`Includes ${collapsedChildCount} unrated sub-item${collapsedChildCount === 1 ? "" : "s"}`}
+                  >
+                    +{collapsedChildCount} sub
+                  </span>
+                )}
                 {hot && (
                   <span className="priority-badge hot">
                     <SunIcon />
@@ -529,17 +562,17 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 {dueNow && (
                   <span
                     className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
-                    title={`Leeway ended ${item.leewayUntil}`}
+                    title={`Leeway ended ${startDate}${inheritedLeeway ? " (inherited from ancestor)" : ""}`}
                   >
-                    {fromPeriodicHost ? "↻ " : ""}Leeway {item.leewayUntil}
+                    {fromPeriodicHost ? "↻ " : ""}Leeway {startDate}
                   </span>
                 )}
                 {dueUpcoming && (
                   <span
                     className="priority-badge upcoming"
-                    title={`Leeway until ${item.leewayUntil}`}
+                    title={`Leeway until ${startDate}${inheritedLeeway ? " (inherited from ancestor)" : ""}`}
                   >
-                    {fromPeriodicHost ? "↻ " : ""}Until {item.leewayUntil}
+                    {fromPeriodicHost ? "↻ " : ""}Until {startDate}
                   </span>
                 )}
                 {dependantCount > 0 && (
@@ -558,20 +591,22 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
 
           {!isNoteCandidate && (
             <div className="priority-card-actions">
-              <button
-                type="button"
-                className="priority-kanban-btn"
-                title={kanbanTargetTitle}
-                aria-label={kanbanTargetTitle}
-                onMouseDown={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  kanbanActions.addTaskToSelectedColumn(state, item.id);
-                }}
-              >
-                <KanbanAddIcon />
-              </button>
+              {canSendToKanban && (
+                <button
+                  type="button"
+                  className="priority-kanban-btn"
+                  title={kanbanTargetTitle}
+                  aria-label={kanbanTargetTitle}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    kanbanActions.addTaskToSelectedColumn(state, item.id);
+                  }}
+                >
+                  <KanbanAddIcon />
+                </button>
+              )}
               <StatusMenuButton
                 state={state}
                 item={item}
@@ -621,7 +656,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 <div className="status-menu-sep" />
               </>
             )}
-            {!ctxMenu.entry.isNoteCandidate && (
+            {!ctxMenu.entry.isNoteCandidate && !ctxMenu.entry.isFolderEntry && (
               <button
                 type="button"
                 className="status-menu-item"

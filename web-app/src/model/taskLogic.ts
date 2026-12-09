@@ -782,6 +782,150 @@ export function logSliderPosToImportance(
   return Math.min(LOG_SLIDER_MAX, Math.round(raw * 10) / 10);
 }
 
+export interface NodePrismInput {
+  id: string;
+  importance: number | null;
+  leewayUntil: string | null;
+  leewaySince: string | null;
+  isPeriodicSelf?: boolean;
+  isArchivedSelf?: boolean;
+}
+
+export interface NodePrismState {
+  /** Stored local importance multiplier on the node itself (`null` if unset). */
+  localImportance: number | null;
+  /** Product of explicit importance values on all ancestors (`1.0` when no ancestor is rated). */
+  parentMultiplier: number;
+  /** Effective multiplied importance: `null` if neither self nor any ancestor is rated; else `(local ?? 1) × parentMultiplier`. */
+  effectiveImportance: number | null;
+  /** True iff at least one ancestor has explicit `importance !== null`. */
+  hasRatedAncestor: boolean;
+  /** Ancestor IDs (from root-most down) that have explicit `importance !== null`. */
+  ratedAncestorIds: string[];
+  /** True iff `localImportance === null` and `hasRatedAncestor` (inherits from parent prism). */
+  isInheritedImportance: boolean;
+  /** Own `leewayUntil` if set, otherwise nearest ancestor's `leewayUntil` (or `""`). */
+  effectiveLeewayUntil: string;
+  /** Paired `leewaySince` matching `effectiveLeewayUntil`. */
+  effectiveLeewaySince: string;
+  /** Nearest ancestor ID providing inherited leeway, or `null` if own/none. */
+  inheritedLeewayAncestorId: string | null;
+}
+
+export const EMPTY_NODE_PRISM: NodePrismState = {
+  localImportance: null,
+  parentMultiplier: DEFAULT_IMPORTANCE,
+  effectiveImportance: null,
+  hasRatedAncestor: false,
+  ratedAncestorIds: [],
+  isInheritedImportance: false,
+  effectiveLeewayUntil: "",
+  effectiveLeewaySince: "",
+  inheritedLeewayAncestorId: null,
+};
+
+export function computeEffectiveImportance(
+  localImportance: number | null,
+  parentMultiplier: number,
+  hasRatedAncestor: boolean
+): number | null {
+  const local = normalizeImportance(localImportance);
+  if (local === null && !hasRatedAncestor) return null;
+  const mult = Number.isFinite(parentMultiplier) && parentMultiplier > 0 ? parentMultiplier : 1;
+  return normalizeImportance((local ?? DEFAULT_IMPORTANCE) * mult);
+}
+
+export function solveLocalImportance(
+  targetEffective: number | null,
+  parentMultiplier: number
+): number | null {
+  const eff = normalizeImportance(targetEffective);
+  if (eff === null) return null;
+  const mult = Number.isFinite(parentMultiplier) && parentMultiplier > 0 ? parentMultiplier : 1;
+  return normalizeImportance(eff / mult);
+}
+
+/**
+ * Walk a tree from `rootIds` (e.g. `[TREE_ROOT_ID]`) and compute multiplicative prism
+ * importance and inherited leeway for every reachable node.
+ */
+export function computeTreePrismMap<T extends NodePrismInput>(
+  childrenByParent: ReadonlyMap<string, readonly T[]>,
+  rootIds: readonly string[]
+): Map<string, NodePrismState> {
+  const result = new Map<string, NodePrismState>();
+  const visited = new Set<string>();
+
+  const walk = (
+    parentId: string,
+    parentMultiplier: number,
+    hasRatedAncestor: boolean,
+    ratedAncestorIds: string[],
+    ancLeewayUntil: string,
+    ancLeewaySince: string,
+    ancLeewayId: string | null
+  ) => {
+    const kids = childrenByParent.get(parentId) || [];
+    for (const node of kids) {
+      if (visited.has(node.id)) continue;
+      visited.add(node.id);
+      if (node.isArchivedSelf) continue;
+
+      const localImp = normalizeImportance(node.importance);
+      const effectiveImportance = computeEffectiveImportance(
+        localImp,
+        parentMultiplier,
+        hasRatedAncestor
+      );
+
+      const ownLeewayUntil = node.isPeriodicSelf ? "" : (node.leewayUntil || "").trim();
+      const ownLeewaySince = node.isPeriodicSelf ? "" : (node.leewaySince || "").trim();
+      const effectiveLeewayUntil = ownLeewayUntil || ancLeewayUntil;
+      const effectiveLeewaySince = ownLeewayUntil ? ownLeewaySince : ancLeewaySince;
+      const inheritedLeewayAncestorId =
+        !ownLeewayUntil && ancLeewayUntil ? ancLeewayId : null;
+
+      result.set(node.id, {
+        localImportance: localImp,
+        parentMultiplier,
+        effectiveImportance,
+        hasRatedAncestor,
+        ratedAncestorIds,
+        isInheritedImportance: localImp === null && hasRatedAncestor,
+        effectiveLeewayUntil,
+        effectiveLeewaySince,
+        inheritedLeewayAncestorId,
+      });
+
+      const nextMultiplier =
+        localImp !== null
+          ? Math.min(MAX_IMPORTANCE, Math.max(MIN_IMPORTANCE, parentMultiplier * localImp))
+          : parentMultiplier;
+      const nextHasRated = hasRatedAncestor || localImp !== null;
+      const nextRatedIds =
+        localImp !== null ? [...ratedAncestorIds, node.id] : ratedAncestorIds;
+      const nextLeewayUntil = ownLeewayUntil || ancLeewayUntil;
+      const nextLeewaySince = ownLeewayUntil ? ownLeewaySince : ancLeewaySince;
+      const nextLeewayId = ownLeewayUntil ? node.id : ancLeewayId;
+
+      walk(
+        node.id,
+        nextMultiplier,
+        nextHasRated,
+        nextRatedIds,
+        nextLeewayUntil,
+        nextLeewaySince,
+        nextLeewayId
+      );
+    }
+  };
+
+  for (const rootId of rootIds) {
+    walk(rootId, DEFAULT_IMPORTANCE, false, [], "", "", null);
+  }
+  return result;
+}
+
 export function clampTomatoes(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n) || n <= 0) return 0;

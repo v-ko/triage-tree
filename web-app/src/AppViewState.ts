@@ -46,9 +46,12 @@ import {
   clampImportance,
   clampTomatoes,
   computeDerivedNodeStates,
+  computeEffectiveImportance,
   computePeriodPhase,
   computePeriodicSchedule,
+  computeTreePrismMap,
   DerivedNodeState,
+  EMPTY_NODE_PRISM,
   horizonCutoffIso,
   horizonLabel,
   horizonSpanDays,
@@ -61,6 +64,7 @@ import {
   IssueStatus,
   ItemKind,
   ItemMetadata,
+  NodePrismState,
   normalizeImportance,
   normalizeLeewaySpec,
   normalizePeriodSpec,
@@ -68,6 +72,7 @@ import {
   PhaseScale,
   PriorityHorizon,
   RollupNodeInput,
+  UNRATED_QUEUE_IMPORTANCE,
   TaskItem,
   TaskItemData,
   todayIso,
@@ -105,8 +110,6 @@ import {
   classifyLeewayForHorizon,
   compareImportanceEntries,
   compareUpcomingEntries,
-  effectiveQueueImportance,
-  isUnratedImportance,
   partitionPriorityQueue,
   type PriorityQueueSortable,
   type PriorityQueueZone,
@@ -135,14 +138,26 @@ const STATUS_ROLLUP_ORDER: Record<IssueStatus, number> = {
 };
 
 export interface PriorityQueueEntry extends PriorityQueueSortable {
-  item: TaskItemViewState | NoteViewState;
+  item: TaskItemViewState | FolderViewState | NoteViewState;
   chain: string[];
   fromPeriodicHost: boolean;
   hot: boolean;
   agents: AgentViewState[];
   /** True when the entry is the currently focused plain tree Note shown as a temporary 1.00 candidate. */
   isNoteCandidate: boolean;
-  /** True when stored importance is 0 (positioned visually at 1.00 until rated/nudged). */
+  /** True when the entry is an explicitly rated Folder/Project representing itself or collapsed unrated children. */
+  isFolderEntry: boolean;
+  /** Number of unrated open descendant issues collapsed under this rated parent card. */
+  collapsedChildCount: number;
+  /** Stored local importance multiplier on the entry itself (`null` if unrated). */
+  localImportance: number | null;
+  /** Ancestor prism multiplier (`1.0` when no ancestor is rated). */
+  parentMultiplier: number;
+  /** True when at least one ancestor has an explicit importance rating. */
+  hasRatedAncestor: boolean;
+  /** True when `startDate` (leeway) was inherited from an ancestor rather than set on the item itself. */
+  inheritedLeeway: boolean;
+  /** True when stored importance is null and no ancestor is rated (positioned visually at 1.0 until rated/nudged). */
   isUnrated: boolean;
   /** Assigned queue zone after partitioning by threshold & leeway. */
   zone: PriorityQueueZone;
@@ -192,6 +207,7 @@ export interface VisibleTreeRow {
   periodicTemplateChildCount: number;
   derivedLeewayUntil?: string | null;
   derivedLeewaySince?: string;
+  prism: NodePrismState;
   isBlocked: boolean;
   blockerCount: number;
   dependantCount: number;
@@ -1231,6 +1247,7 @@ export class AppViewState {
       attachmentNotesByParentId: computed,
       agentsByParentId: computed,
       derivedNodeStates: computed,
+      nodePrismById: computed,
       dependantsById: computed,
       visibleTreeRows: computed,
       reviewableItemIds: computed,
@@ -1426,6 +1443,14 @@ export class AppViewState {
       );
     }
     return computeDerivedNodeStates(inputsById, filteredChildren);
+  }
+
+  get nodePrismById(): Map<string, NodePrismState> {
+    return computeTreePrismMap(this.childrenByParentId, [TREE_ROOT_ID, BUFFER_ROOT_ID]);
+  }
+
+  getNodePrism(nodeId: string): NodePrismState {
+    return this.nodePrismById.get(nodeId) ?? EMPTY_NODE_PRISM;
   }
 
   isEffectivelyDone(itemId: string): boolean {
@@ -1750,6 +1775,7 @@ export class AppViewState {
   get visibleTreeRows(): VisibleTreeRow[] {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
+    const prismMap = this.nodePrismById;
     const dependants = this.dependantsById;
     const reviewableIds = this.reviewableItemIds;
     const rows: VisibleTreeRow[] = [];
@@ -1795,6 +1821,7 @@ export class AppViewState {
           periodicTemplateChildCount: item.isPeriodicSelf ? visibleKids.length : 0,
           derivedLeewayUntil: derived?.derivedLeewayUntil,
           derivedLeewaySince: derived?.derivedLeewaySince,
+          prism: prismMap.get(item.id) ?? EMPTY_NODE_PRISM,
           isBlocked,
           blockerCount,
           dependantCount,
@@ -1946,16 +1973,17 @@ export class AppViewState {
   ): PriorityScoreResult {
     const spanDays = horizonSpanDays(this.priorityHorizon);
     const hLabel = horizonLabel(this.priorityHorizon);
+    const prism = this.getNodePrism(node.id);
     const importance =
       override?.importance !== undefined
         ? clampImportance(override.importance)
-        : clampImportance(node.importance);
+        : clampImportance(prism.effectiveImportance);
     const startDateStr =
       override?.startDate !== undefined
         ? override.startDate
         : node.isPeriodicSelf
           ? node.nextDue
-          : node.leewayUntil;
+          : prism.effectiveLeewayUntil;
     const effectiveLeewaySince =
       override?.startDate !== undefined
         ? override.startDate
@@ -1963,7 +1991,7 @@ export class AppViewState {
             ? node.leewaySince
             : today
           : null
-        : node.leewaySince;
+        : prism.effectiveLeewaySince || null;
     const daysToStart = startDateStr ? daysBetweenIso(today, startDateStr) : null;
     const periodicHost = node.isPeriodicSelf ? null : this.getPeriodicHostForNode(node);
     const hasPeriodicOrigin = Boolean(
@@ -2000,6 +2028,7 @@ export class AppViewState {
   get priorityQueueZones(): PriorityQueueZones {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
+    const prismMap = this.nodePrismById;
     const dependants = this.dependantsById;
     const kanbanTaskIds = this.kanbanLinkedTaskIds;
     const today = todayIso();
@@ -2008,6 +2037,55 @@ export class AppViewState {
     const candidates: PriorityQueueEntry[] = [];
     const visited = new Set<string>();
     let order = 0;
+
+    // Count unrated open non-kanban descendant issues collapsed under a rated parent,
+    // plus whether the parent owns any active non-periodic issue/rated-folder work at all.
+    const inspectCollapsedDescendants = (
+      rootId: string,
+      ancFrozen: boolean,
+      ancPrivate: boolean
+    ): { collapsedCount: number; hasActiveChildWork: boolean } => {
+      let collapsedCount = 0;
+      let hasActiveChildWork = false;
+      const seenSub = new Set<string>([rootId]);
+
+      const scan = (parentId: string, frozenAcc: boolean, privAcc: boolean) => {
+        for (const kid of byParent.get(parentId) || []) {
+          if (seenSub.has(kid.id)) continue;
+          seenSub.add(kid.id);
+          if (kid.isArchivedSelf || kid.isPeriodicSelf) continue;
+          const effPriv = privAcc || kid.isPrivateSelf;
+          if (this.hidePrivate && effPriv) continue;
+          const closed = kid.isDone || kid.isRejected;
+          if (closed) continue;
+          const kidDerived = derivedMap.get(kid.id);
+          const effFrz = frozenAcc || Boolean(kidDerived?.frozen ?? kid.isFrozenSelf);
+          if (effFrz) continue;
+
+          const kidPrism = prismMap.get(kid.id) ?? EMPTY_NODE_PRISM;
+          if (kid.nodeKind === "issue") {
+            hasActiveChildWork = true;
+            if (kidPrism.localImportance === null && !kanbanTaskIds.has(kid.id)) {
+              collapsedCount += 1;
+            }
+            // If kid itself is rated, its own unrated children belong to kid, not rootId
+            if (kidPrism.localImportance === null) {
+              scan(kid.id, effFrz, effPriv);
+            }
+          } else if (kid.nodeKind === "folder") {
+            if (kidPrism.localImportance !== null) {
+              if (!kidDerived?.settled) hasActiveChildWork = true;
+              // Rated subfolder owns its own subtree in the queue
+            } else {
+              scan(kid.id, effFrz, effPriv);
+            }
+          }
+        }
+      };
+
+      scan(rootId, ancFrozen, ancPrivate);
+      return { collapsedCount, hasActiveChildWork };
+    };
 
     const walk = (
       parentId: string,
@@ -2026,45 +2104,111 @@ export class AppViewState {
         if (this.hidePrivate && effPrivate) continue;
 
         const derived = derivedMap.get(node.id);
+        const prism = prismMap.get(node.id) ?? EMPTY_NODE_PRISM;
         const closed = node.isRejected || node.isDone;
         const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
+        const effSettled = !closed && !effFrozen && Boolean(derived?.settled);
 
-        if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
+        if (node.nodeKind === "folder" && !closed && !effFrozen && !effSettled && prism.localImportance !== null) {
           const openBlockers = node.dependsOnIds.filter((depId) => {
             const dep = this.getDepNode(depId);
             return Boolean(dep && !this.isEffectivelyDone(depId));
           });
           if (openBlockers.length === 0) {
-            const startDateStr = node.leewayUntil;
-            const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
-            const dueNow = Boolean(startDateStr && startDateStr <= today);
-            const dueUpcoming = Boolean(startDateStr && !dueNow);
-            const queueImportance = effectiveQueueImportance(node.importance);
-            const priority = this.computeNodePriority(node, today);
-            const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
-            candidates.push({
-              id: node.id,
-              item: node,
-              chain,
-              fromPeriodicHost,
-              hot: node.isHotSelf,
-              reviewNeeded: node.isReviewNeeded,
-              qaNeeded: node.isQaNeeded,
-              inProgress: node.isInProgressExplicit,
-              ready: node.isReady,
-              dueNow,
-              dueUpcoming,
-              dependantCount: (dependants.get(node.id) || []).length,
-              agents: this.getAgentsForNode(node.id),
-              startDate: startDateStr || "",
-              queueImportance,
-              leewayBucket: bucket,
-              isNoteCandidate: false,
-              isUnrated: isUnratedImportance(node.importance),
-              zone: "actionable",
-              priority,
-              treeOrder: order++,
+            const { collapsedCount, hasActiveChildWork } = inspectCollapsedDescendants(
+              node.id,
+              effFrozen,
+              effPrivate
+            );
+            // Show rated Folder when it represents collapsed unrated issues OR has no active child work yet
+            if (collapsedCount > 0 || !hasActiveChildWork) {
+              const startDateStr = prism.effectiveLeewayUntil;
+              const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
+              const dueNow = Boolean(startDateStr && startDateStr <= today);
+              const dueUpcoming = Boolean(startDateStr && !dueNow);
+              const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
+              const priority = this.computeNodePriority(node, today);
+              candidates.push({
+                id: node.id,
+                item: node,
+                chain,
+                fromPeriodicHost: Boolean((node.metadata["periodic-host"] || "").trim()),
+                hot: node.isHotSelf,
+                reviewNeeded: false,
+                qaNeeded: false,
+                inProgress: false,
+                ready: false,
+                dueNow,
+                dueUpcoming,
+                dependantCount: (dependants.get(node.id) || []).length,
+                agents: this.getAgentsForNode(node.id),
+                startDate: startDateStr,
+                queueImportance,
+                leewayBucket: bucket,
+                isNoteCandidate: false,
+                isFolderEntry: true,
+                collapsedChildCount: collapsedCount,
+                localImportance: prism.localImportance,
+                parentMultiplier: prism.parentMultiplier,
+                hasRatedAncestor: prism.hasRatedAncestor,
+                inheritedLeeway: Boolean(prism.inheritedLeewayAncestorId),
+                isUnrated: false,
+                zone: "actionable",
+                priority,
+                treeOrder: order++,
+              });
+            }
+          }
+        } else if (node.nodeKind === "issue" && !closed && !effFrozen && !kanbanTaskIds.has(node.id)) {
+          // Collapse unrated issues when an ancestor is already explicitly rated (parent represents them)
+          const collapsedByRatedParent = prism.localImportance === null && prism.hasRatedAncestor;
+          if (!collapsedByRatedParent) {
+            const openBlockers = node.dependsOnIds.filter((depId) => {
+              const dep = this.getDepNode(depId);
+              return Boolean(dep && !this.isEffectivelyDone(depId));
             });
+            if (openBlockers.length === 0) {
+              const startDateStr = prism.effectiveLeewayUntil;
+              const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
+              const dueNow = Boolean(startDateStr && startDateStr <= today);
+              const dueUpcoming = Boolean(startDateStr && !dueNow);
+              const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
+              const priority = this.computeNodePriority(node, today);
+              const fromPeriodicHost = Boolean((node.metadata["periodic-host"] || "").trim());
+              const collapsedChildCount =
+                prism.localImportance !== null
+                  ? inspectCollapsedDescendants(node.id, effFrozen, effPrivate).collapsedCount
+                  : 0;
+              candidates.push({
+                id: node.id,
+                item: node,
+                chain,
+                fromPeriodicHost,
+                hot: node.isHotSelf,
+                reviewNeeded: node.isReviewNeeded,
+                qaNeeded: node.isQaNeeded,
+                inProgress: node.isInProgressExplicit,
+                ready: node.isReady,
+                dueNow,
+                dueUpcoming,
+                dependantCount: (dependants.get(node.id) || []).length,
+                agents: this.getAgentsForNode(node.id),
+                startDate: startDateStr,
+                queueImportance,
+                leewayBucket: bucket,
+                isNoteCandidate: false,
+                isFolderEntry: false,
+                collapsedChildCount,
+                localImportance: prism.localImportance,
+                parentMultiplier: prism.parentMultiplier,
+                hasRatedAncestor: prism.hasRatedAncestor,
+                inheritedLeeway: Boolean(prism.inheritedLeewayAncestorId),
+                isUnrated: prism.localImportance === null && !prism.hasRatedAncestor,
+                zone: "actionable",
+                priority,
+                treeOrder: order++,
+              });
+            }
           }
         } else if (
           node.nodeKind === "note" &&
@@ -2072,7 +2216,11 @@ export class AppViewState {
           !effFrozen &&
           !node.url
         ) {
-          const queueImportance = effectiveQueueImportance(0);
+          const startDateStr = prism.effectiveLeewayUntil;
+          const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
+          const dueNow = Boolean(startDateStr && startDateStr <= today);
+          const dueUpcoming = Boolean(startDateStr && !dueNow);
+          const queueImportance = prism.effectiveImportance ?? UNRATED_QUEUE_IMPORTANCE;
           const priority = this.computeNodePriority(node, today, { importance: queueImportance });
           candidates.push({
             id: node.id,
@@ -2084,15 +2232,21 @@ export class AppViewState {
             qaNeeded: false,
             inProgress: false,
             ready: false,
-            dueNow: false,
-            dueUpcoming: false,
+            dueNow,
+            dueUpcoming,
             dependantCount: 0,
             agents: [],
-            startDate: "",
+            startDate: startDateStr,
             queueImportance,
-            leewayBucket: "actionable",
+            leewayBucket: bucket,
             isNoteCandidate: true,
-            isUnrated: true,
+            isFolderEntry: false,
+            collapsedChildCount: 0,
+            localImportance: null,
+            parentMultiplier: prism.parentMultiplier,
+            hasRatedAncestor: prism.hasRatedAncestor,
+            inheritedLeeway: Boolean(prism.inheritedLeewayAncestorId),
+            isUnrated: !prism.hasRatedAncestor,
             zone: "actionable",
             priority,
             treeOrder: order++,
@@ -2142,8 +2296,14 @@ export class AppViewState {
     const node = this.getTreeNode(preview.itemId);
     if (!node) return null;
 
-    const importance = normalizeImportance(preview.importance);
-    const queueImportance = effectiveQueueImportance(importance);
+    const prism = this.getNodePrism(node.id);
+    const localPreview = normalizeImportance(preview.importance);
+    const effectivePreview = computeEffectiveImportance(
+      localPreview,
+      prism.parentMultiplier,
+      prism.hasRatedAncestor
+    );
+    const queueImportance = effectivePreview ?? UNRATED_QUEUE_IMPORTANCE;
     const today = todayIso();
     const horizonCutoff = horizonCutoffIso(this.priorityHorizon, today);
     const zones = this.priorityQueueZones;
@@ -2161,12 +2321,25 @@ export class AppViewState {
       };
       eligibleForQueue = true;
     } else {
-      // Plain tree Notes convert to TaskItems when importance is set; check if it's in the active unfrozen tree.
+      // Check if rating this node makes it eligible (plain Note, collapsed unrated Issue, or unrated Folder).
       let inActiveUnfrozenTree = false;
+      const closed = node.isDone || node.isRejected;
+      const onKanban = node.nodeKind === "issue" && this.kanbanLinkedTaskIds.has(node.id);
+      const isSettledFolder = node.nodeKind === "folder" && Boolean(this.derivedNodeStates.get(node.id)?.settled);
+      const openBlockers = node.dependsOnIds.filter((depId) => {
+        const dep = this.getDepNode(depId);
+        return Boolean(dep && !this.isEffectivelyDone(depId));
+      });
       if (
-        node.nodeKind === "note" &&
+        !closed &&
         !node.isArchivedSelf &&
-        !(this.hidePrivate && this.isEffectivelyPrivate(node.id))
+        !node.isFrozenSelf &&
+        !node.isPeriodicSelf &&
+        !onKanban &&
+        !isSettledFolder &&
+        openBlockers.length === 0 &&
+        !(this.hidePrivate && this.isEffectivelyPrivate(node.id)) &&
+        (localPreview !== null || node.nodeKind === "note")
       ) {
         let curId = node.parentId;
         const seen = new Set<string>();
@@ -2185,7 +2358,7 @@ export class AppViewState {
       }
       eligibleForQueue = inActiveUnfrozenTree;
 
-      const startDateStr = node.isPeriodicSelf ? node.nextDue : node.leewayUntil;
+      const startDateStr = node.isPeriodicSelf ? node.nextDue : prism.effectiveLeewayUntil;
       const bucket = classifyLeewayForHorizon(startDateStr, horizonCutoff);
       leewayBucket = bucket;
       const dueNow = Boolean(startDateStr && startDateStr <= today);
@@ -2248,7 +2421,7 @@ export class AppViewState {
     return {
       itemId: node.id,
       itemTitle: node.title || "Untitled",
-      importance,
+      importance: localPreview,
       queueImportance,
       zone: targetZone,
       insertSlot,
@@ -2441,9 +2614,10 @@ export class AppViewState {
 
   get reviewableItemIds(): ReadonlySet<string> {
     const childrenByParent = this.childrenByParentId;
+    const prismMap = this.nodePrismById;
     const ids = new Set<string>();
     const visited = new Set<string>();
-    const walk = (parentId: string, periodicHostImportance: number | null) => {
+    const walk = (parentId: string) => {
       for (const item of childrenByParent.get(parentId) || []) {
         if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
           continue;
@@ -2453,6 +2627,7 @@ export class AppViewState {
           (k) => !k.isArchivedSelf && !(this.hidePrivate && k.isPrivateSelf)
         );
         const isBarePeriodicHost = item.isPeriodicSelf && visibleKids.length === 0;
+        const prism = prismMap.get(item.id) ?? EMPTY_NODE_PRISM;
         // A date on an unfrozen item sets leeway. A timed freeze also defers its children.
         const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
         if (
@@ -2461,7 +2636,7 @@ export class AppViewState {
               nodeKind: item.nodeKind,
               status: item.status,
               importance: item.importance,
-              inheritedImportance: periodicHostImportance,
+              inheritedImportance: prism.hasRatedAncestor ? prism.parentMultiplier : null,
               metadata: item.metadata,
               isBarePeriodicHost,
             },
@@ -2471,12 +2646,11 @@ export class AppViewState {
           ids.add(item.id);
         }
         if (!hasTimedFreeze) {
-          const nextPeriodicImp = item.isPeriodicSelf ? item.importance : periodicHostImportance;
-          walk(item.id, nextPeriodicImp);
+          walk(item.id);
         }
       }
     };
-    walk(TREE_ROOT_ID, null);
+    walk(TREE_ROOT_ID);
     return ids;
   }
 
@@ -2486,8 +2660,9 @@ export class AppViewState {
 
   /**
    * Active Review Mode session set: includes all currently unrated (`reviewable`) items
-   * plus any items that were in the Review session when it started and were rated during
-   * this session (so `↑`/`↓` can revisit them until Review Mode exits).
+   * plus any items that were in the Review session when it started and were explicitly rated
+   * during this session (so `↑`/`↓` can revisit them until Review Mode exits).
+   * Unrated children whose ancestor gets rated mid-review are immediately excluded.
    */
   get reviewSessionItemIds(): ReadonlySet<string> {
     if (!this.reviewMode || this.reviewSessionIds.length === 0) {
@@ -2495,9 +2670,10 @@ export class AppViewState {
     }
     const sessionSet = new Set(this.reviewSessionIds);
     const childrenByParent = this.childrenByParentId;
+    const prismMap = this.nodePrismById;
     const ids = new Set<string>();
     const visited = new Set<string>();
-    const walk = (parentId: string, periodicHostImportance: number | null) => {
+    const walk = (parentId: string) => {
       for (const item of childrenByParent.get(parentId) || []) {
         if (visited.has(item.id) || item.isArchivedSelf || (this.hidePrivate && item.isPrivateSelf)) {
           continue;
@@ -2507,28 +2683,31 @@ export class AppViewState {
           (k) => !k.isArchivedSelf && !(this.hidePrivate && k.isPrivateSelf)
         );
         const isBarePeriodicHost = item.isPeriodicSelf && visibleKids.length === 0;
+        const prism = prismMap.get(item.id) ?? EMPTY_NODE_PRISM;
         const hasTimedFreeze = item.isFrozenSelf && Boolean(item.leewayUntil);
         const reviewSummary = {
           nodeKind: item.nodeKind,
           status: item.status,
           importance: item.importance,
-          inheritedImportance: periodicHostImportance,
+          inheritedImportance: prism.hasRatedAncestor ? prism.parentMultiplier : null,
           metadata: item.metadata,
           isBarePeriodicHost,
         };
+        const inheritedOnly = prism.localImportance === null && prism.hasRatedAncestor;
         if (
           isReviewableNode(reviewSummary, hasTimedFreeze) ||
-          (sessionSet.has(item.id) && isReviewEligibleIgnoringImportance(reviewSummary, hasTimedFreeze))
+          (!inheritedOnly &&
+            sessionSet.has(item.id) &&
+            isReviewEligibleIgnoringImportance(reviewSummary, hasTimedFreeze))
         ) {
           ids.add(item.id);
         }
         if (!hasTimedFreeze) {
-          const nextPeriodicImp = item.isPeriodicSelf ? item.importance : periodicHostImportance;
-          walk(item.id, nextPeriodicImp);
+          walk(item.id);
         }
       }
     };
-    walk(TREE_ROOT_ID, null);
+    walk(TREE_ROOT_ID);
     return ids;
   }
 

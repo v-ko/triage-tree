@@ -12,6 +12,8 @@
 
 import {
   clampImportance,
+  MAX_IMPORTANCE,
+  MIN_IMPORTANCE,
   normalizeImportance,
   UNRATED_QUEUE_IMPORTANCE,
 } from "./taskLogic.ts";
@@ -133,21 +135,49 @@ export function partitionPriorityQueue<T extends PriorityQueueSortable>(
   return { actionable, upcoming, belowThreshold };
 }
 
+export interface NudgeBounds {
+  minScore?: number;
+  maxScore?: number;
+}
+
+/**
+ * Effective importance bounds for nudging a node whose ancestors contribute `parentMultiplier`.
+ * Keeps standard `[0.01, 10]` bounds when `parentMultiplier === 1`, while scaling cleanly
+ * for prism-multiplied effective scores without artificially clamping below `10`.
+ */
+export function computeNudgeBounds(parentMultiplier: number = 1): {
+  minScore: number;
+  maxScore: number;
+} {
+  const mult = Number.isFinite(parentMultiplier) && parentMultiplier > 0 ? parentMultiplier : 1;
+  const minScore = Math.min(
+    MIN_RATED_IMPORTANCE,
+    Math.max(MIN_IMPORTANCE, Math.round(MIN_RATED_IMPORTANCE * mult * 10_000) / 10_000)
+  );
+  const maxScore = Math.max(
+    10,
+    Math.min(MAX_IMPORTANCE, Math.round(10 * mult * 10_000) / 10_000)
+  );
+  return { minScore, maxScore };
+}
+
 function stepUpFrom(base: number, ceiling: number = 10): number {
-  const hi = Math.min(10, ceiling);
+  const hi = Math.min(MAX_IMPORTANCE, ceiling);
   if (base >= hi) return clampImportance(hi);
   const room = hi - base;
-  const candidate = room <= EDGE_STEP * 2 ? base + room / 2 : base + EDGE_STEP;
+  const step = base >= 10 ? Math.max(EDGE_STEP, base * 0.25) : EDGE_STEP;
+  const candidate = room <= step * 2 ? base + room / 2 : base + step;
   const rounded = clampImportance(candidate);
   if (rounded > base && rounded <= hi) return rounded;
   return clampImportance(Math.min(hi, base + MIN_IMPORTANCE_EPS));
 }
 
 function stepDownFrom(base: number, floor: number = MIN_RATED_IMPORTANCE): number {
-  const lo = Math.max(MIN_RATED_IMPORTANCE, floor);
+  const lo = Math.max(MIN_IMPORTANCE, floor);
   if (base <= lo) return clampImportance(lo);
   const room = base - lo;
-  const candidate = room <= EDGE_STEP * 2 ? base - room / 2 : base - EDGE_STEP;
+  const step = base > 10 ? Math.max(EDGE_STEP, base * 0.2) : EDGE_STEP;
+  const candidate = room <= step * 2 ? base - room / 2 : base - step;
   const rounded = clampImportance(candidate);
   if (rounded < base && rounded >= lo) return rounded;
   return clampImportance(Math.max(lo, base - MIN_IMPORTANCE_EPS));
@@ -168,25 +198,28 @@ export interface ImportanceLadderItem {
 }
 
 /**
- * Compute the new importance when nudging `itemId` one slot `"up"` or `"down"`
+ * Compute the new effective importance when nudging `itemId` one slot `"up"` or `"down"`
  * along the importance ladder (`[...actionable, ...belowThreshold]`).
  *
  * - Each tick places the item at the midpoint between its two new adjacent neighbors.
  * - When `threshold > 0`, nudging across the threshold boundary first lands on the
  *   other side of the threshold line before overtaking the next card.
- * - At the top/bottom edges, steps smoothly toward `10.0` or `0.01`.
- * - Returns `null` when already at the extreme cap (`10.0` moving up, `0.01` moving down).
+ * - At the top/bottom edges, steps smoothly toward `maxScore` (default `10.0`) or `minScore` (`0.01`).
+ * - Returns `null` when already at the extreme cap.
  */
 export function computeNudgedImportance(
   ladder: readonly ImportanceLadderItem[],
   itemId: string,
   direction: "up" | "down",
-  threshold: number = 0
+  threshold: number = 0,
+  bounds?: NudgeBounds
 ): number | null {
   const idx = ladder.findIndex((item) => item.id === itemId);
   if (idx < 0) return null;
 
-  const thresh = Math.max(0, Math.min(10, threshold));
+  const minScore = Math.max(MIN_IMPORTANCE, bounds?.minScore ?? MIN_RATED_IMPORTANCE);
+  const maxScore = Math.min(MAX_IMPORTANCE, Math.max(minScore, bounds?.maxScore ?? 10));
+  const thresh = Math.max(0, Math.min(maxScore, threshold));
   const cur = ladder[idx];
   const aboveCount = ladder.filter((item) => !item.belowThreshold).length;
 
@@ -194,7 +227,7 @@ export function computeNudgedImportance(
     // Crossing UP across the threshold line (top of belowThreshold -> bottom of actionable)
     if (thresh > 0 && cur.belowThreshold && idx === aboveCount) {
       if (aboveCount === 0) {
-        return stepUpFrom(thresh, 10);
+        return stepUpFrom(thresh, maxScore);
       }
       const lowestAbove = ladder[aboveCount - 1].score;
       if (lowestAbove > thresh) {
@@ -210,13 +243,13 @@ export function computeNudgedImportance(
       }
       return upperBound !== null
         ? midpointBetween(lowestAbove, upperBound)
-        : stepUpFrom(lowestAbove, 10);
+        : stepUpFrom(lowestAbove, maxScore);
     }
 
     // Already at the very top of the ladder
     if (idx === 0) {
-      if (cur.score >= 10) return null;
-      return stepUpFrom(cur.score, 10);
+      if (cur.score >= maxScore) return null;
+      return stepUpFrom(cur.score, maxScore);
     }
 
     // Move strictly above neighbor `idx - 1`
@@ -244,27 +277,27 @@ export function computeNudgedImportance(
     if (stayBelowThreshold && thresh > lo) {
       return midpointBetween(lo, thresh);
     }
-    if (lo >= 10) return cur.score >= 10 ? null : 10;
-    return stepUpFrom(lo, 10);
+    if (lo >= maxScore) return cur.score >= maxScore ? null : maxScore;
+    return stepUpFrom(lo, maxScore);
   }
 
   // direction === "down"
   // Crossing DOWN across the threshold line (bottom of actionable -> top of belowThreshold)
   if (thresh > 0 && !cur.belowThreshold && idx === aboveCount - 1) {
     if (aboveCount >= ladder.length) {
-      return stepDownFrom(thresh, MIN_RATED_IMPORTANCE);
+      return stepDownFrom(thresh, minScore);
     }
     const highestBelow = ladder[aboveCount].score;
     if (highestBelow < thresh) {
       return midpointBetween(highestBelow, thresh);
     }
-    return stepDownFrom(thresh, MIN_RATED_IMPORTANCE);
+    return stepDownFrom(thresh, minScore);
   }
 
   // Already at the very bottom of the ladder
   if (idx === ladder.length - 1) {
-    if (cur.score <= MIN_RATED_IMPORTANCE) return null;
-    return stepDownFrom(cur.score, MIN_RATED_IMPORTANCE);
+    if (cur.score <= minScore) return null;
+    return stepDownFrom(cur.score, minScore);
   }
 
   // Move strictly below neighbor `idx + 1`
@@ -291,8 +324,8 @@ export function computeNudgedImportance(
   if (stayAboveThreshold && hi > thresh) {
     return midpointBetween(thresh, hi);
   }
-  if (hi <= MIN_RATED_IMPORTANCE) {
-    return cur.score <= MIN_RATED_IMPORTANCE ? null : MIN_RATED_IMPORTANCE;
+  if (hi <= minScore) {
+    return cur.score <= minScore ? null : minScore;
   }
-  return stepDownFrom(hi, MIN_RATED_IMPORTANCE);
+  return stepDownFrom(hi, minScore);
 }
