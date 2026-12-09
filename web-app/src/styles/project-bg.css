@@ -135,6 +135,14 @@
   background: color-mix(in srgb, var(--drop) 14%, transparent);
   box-shadow: inset 0 1px 0 var(--border-selected), inset 0 -1px 0 var(--border-selected);
 }
+.row.has-bg.review-current.selected::before {
+  background: color-mix(in srgb, var(--drop) 18%, transparent);
+  box-shadow:
+    inset 3px 0 0 var(--drop),
+    inset 0 1px 0 var(--border-selected),
+    inset 0 -1px 0 var(--border-selected),
+    inset 0 0 0 1px color-mix(in srgb, var(--drop) 45%, transparent);
+}
 .row.has-bg.is-dep-blocker:not(.selected):not(.review-current)::before {
   box-shadow: inset 3px 0 0 var(--red);
 }

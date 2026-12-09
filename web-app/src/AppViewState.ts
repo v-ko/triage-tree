@@ -57,7 +57,6 @@ import {
   horizonSpanDays,
   isFrozenTask,
   isLeewayRipenedTask,
-  isPeriodicTask,
   isSelfAssigneeUri,
   IssueStatus,
   ItemKind,
@@ -110,7 +109,11 @@ import {
   type PriorityQueueSortable,
   type PriorityQueueZone,
 } from "./model/priorityQueue";
-import { computeReviewAgenda } from "./model/reviewSession";
+import {
+  computeReviewAgenda,
+  folderReviewStatus,
+  isFolderPeriodicSelf,
+} from "./model/reviewSession";
 import { loadUiState, type RightPaneMode } from "./services/UiStatePersistence";
 import type { UndoEntry } from "./model/undoHistory";
 
@@ -312,7 +315,7 @@ export class FolderViewState extends ProjectedViewState {
     return Boolean(this._data.done);
   }
   get status(): IssueStatus {
-    return this.isDone ? "done" : "";
+    return folderReviewStatus(this.isDone);
   }
   get isRejected(): boolean {
     return false;
@@ -350,7 +353,7 @@ export class FolderViewState extends ProjectedViewState {
     return this._data.metadata?.hot === "true";
   }
   get isPeriodicSelf(): boolean {
-    return Boolean(this._data.is_periodic) || isPeriodicTask({ period: this._data.period });
+    return isFolderPeriodicSelf(Boolean(this._data.is_periodic), this._data.period);
   }
   get periodSpec(): string {
     return normalizePeriodSpec(this._data.period);

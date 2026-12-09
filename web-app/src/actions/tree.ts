@@ -42,17 +42,20 @@ import {
   todayIso,
   TREE_ROOT_ID,
 } from "../model/TaskItem";
+import { resolveSurvivingNeighborId } from "../model/reviewSession";
 import { TreeNode } from "../model/TreeNode";
 import { archiveActions } from "./archive";
 import { periodicActions } from "./periodic";
 import {
   advanceReviewAfterMutation,
+  captureReviewSnapshot,
   collectStoreReviewAgenda,
   reconcileReviewSelection,
   reviewActions,
+  type ReviewMutationSnapshot,
 } from "./review";
 
-export { reconcileReviewSelection };
+export { captureReviewSnapshot, reconcileReviewSelection };
 
 export type DropPosition = "before" | "into" | "after";
 
@@ -199,32 +202,35 @@ export function ensureIssueOrFolderInStore(
   return ensureTaskItemInStore(store, id);
 }
 
-function selectAfterDelete(
+function selectSurvivingTreeNeighbor(
   state: AppViewState,
-  prevRowIdx: number | null,
-  hadDetailOpen: boolean,
-  deletedReviewItem: boolean = false
+  prevRowIds: readonly string[],
+  anchorRowId: string | null,
+  hadDetailOpen: boolean
 ): void {
-  if (state.reviewMode && deletedReviewItem) {
-    advanceReviewAfterMutation(state, prevRowIdx, { syncSelection: "always" });
-    return;
-  }
   const agenda = collectStoreReviewAgenda(
     triage.storage.store,
     state.hidePrivate,
     state.collapsedIds
   );
-  if (agenda.rows.length === 0 || prevRowIdx === null || prevRowIdx < 0) {
+  const nextId = resolveSurvivingNeighborId(
+    agenda.rows.map((r) => r.id),
+    prevRowIds,
+    anchorRowId
+  );
+  if (!nextId) {
     clearSelectionState(state);
     return;
   }
-  const nextIdx = Math.min(prevRowIdx, agenda.rows.length - 1);
-  const nextId = agenda.rows[nextIdx].id;
   setSingleSelection(state, nextId, { openDetail: hadDetailOpen });
 }
 
-function pruneHiddenPrivateUiState(state: AppViewState, prevRowIdx: number | null = null): void {
+function pruneHiddenPrivateUiState(
+  state: AppViewState,
+  reviewSnap?: ReviewMutationSnapshot
+): void {
   if (!state.hidePrivate) return;
+  const snap = reviewSnap ?? captureReviewSnapshot(state);
   pruneSelection(state, isEffectivelyPrivateInStore);
   if (state.editingId && isEffectivelyPrivateInStore(state.editingId)) {
     state.editingId = null;
@@ -235,8 +241,8 @@ function pruneHiddenPrivateUiState(state: AppViewState, prevRowIdx: number | nul
   if (state.hoveredDepId && isEffectivelyPrivateInStore(state.hoveredDepId)) {
     state.hoveredDepId = null;
   }
-  if (state.reviewMode && state.reviewId && isEffectivelyPrivateInStore(state.reviewId)) {
-    advanceReviewAfterMutation(state, prevRowIdx);
+  if (state.reviewMode && snap.prevReviewId && isEffectivelyPrivateInStore(snap.prevReviewId)) {
+    advanceReviewAfterMutation(state, snap);
   }
 }
 
@@ -415,6 +421,7 @@ class TreeActions {
       if (pos >= 0) insertIdx = position === "before" ? pos : pos + 1;
     }
 
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
     const movedIds = new Set<string>();
     for (const id of movingIds) {
       const node = store.getNode(id);
@@ -435,7 +442,14 @@ class TreeActions {
       movedIds.add(id);
     }
     if (movedIds.size > 0) {
-      pruneSelection(state, (sid) => movedIds.has(sid));
+      pruneSelection(
+        state,
+        (sid) =>
+          movedIds.has(sid) || Array.from(movedIds).some((mid) => store.isDescendant(mid, sid))
+      );
+      if (reviewSnap) {
+        advanceReviewAfterMutation(state, reviewSnap);
+      }
     }
   }
 
@@ -520,8 +534,19 @@ class TreeActions {
     const isCollapsed = state.collapsedIds.has(id);
     const next = force !== undefined ? force : !isCollapsed;
     if (next === isCollapsed) return;
+    const reviewSnap = next ? captureReviewSnapshot(state) : null;
     if (next) state.collapsedIds.add(id);
     else state.collapsedIds.delete(id);
+    if (next && reviewSnap) {
+      const visibleSet = new Set(state.visibleTreeRows.map((r) => r.item.id));
+      pruneSelection(state, (sid) => {
+        const node = state.getTreeNode(sid);
+        return Boolean(node && node.parentId !== BUFFER_ROOT_ID && !visibleSet.has(sid));
+      });
+      if (state.reviewMode && reviewSnap.prevReviewId && !visibleSet.has(reviewSnap.prevReviewId)) {
+        advanceReviewAfterMutation(state, reviewSnap);
+      }
+    }
   }
 
   @action
@@ -529,9 +554,7 @@ class TreeActions {
     const store = triage.storage.store;
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
 
     const nextMeta = { ...target.metadata };
     if (frozen) {
@@ -554,8 +577,8 @@ class TreeActions {
     }
     store.updateOne(target);
 
-    if (state.reviewMode) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap) {
+      advanceReviewAfterMutation(state, reviewSnap);
     }
   }
 
@@ -584,10 +607,7 @@ class TreeActions {
     const store = triage.storage.store;
     const target = ensureIssueOrFolderInStore(store, id);
     if (!target) return;
-    const prevIdx =
-      state.reviewMode && target.frozen
-        ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-        : null;
+    const reviewSnap = state.reviewMode && target.frozen ? captureReviewSnapshot(state) : null;
 
     const cleanUntil = until.trim();
     const nextMeta =
@@ -614,7 +634,7 @@ class TreeActions {
       });
     }
     store.updateOne(target);
-    if (prevIdx !== null) advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap) advanceReviewAfterMutation(state, reviewSnap);
   }
 
   @action
@@ -700,15 +720,13 @@ class TreeActions {
     ) {
       state.reviewSessionIds = [...state.reviewSessionIds, id];
     }
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
     target.replace({ importance: clamped });
     store.updateOne(target);
     // Reconcile against live store directly (not stale MobX projection) in case rating an ancestor
     // excluded the currently reviewed unrated child from the Review session.
-    if (state.reviewMode && clamped !== null && state.reviewId && state.reviewId !== id) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap) {
+      advanceReviewAfterMutation(state, reviewSnap);
     }
   }
 
@@ -872,14 +890,12 @@ class TreeActions {
   setPrivateState(state: AppViewState, id: string, isPrivate: boolean): void {
     const node = triage.storage.store.getNode(id);
     if (!node) return;
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : undefined;
     node.replace({ private: isPrivate });
     triage.storage.store.updateOne(node);
 
     if (isPrivate && state.hidePrivate) {
-      pruneHiddenPrivateUiState(state, prevIdx);
+      pruneHiddenPrivateUiState(state, reviewSnap);
     }
   }
 
@@ -892,9 +908,7 @@ class TreeActions {
     const store = triage.storage.store;
     const existing = store.getNode(id);
     if (!existing) return;
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
 
     const wantsFolder = kind === "folder" || kind === "project" || kind === "periodic";
     const wantsProjectFlag = kind === "project";
@@ -927,6 +941,7 @@ class TreeActions {
         });
       }
       store.updateOne(existing);
+      if (reviewSnap) advanceReviewAfterMutation(state, reviewSnap);
       return;
     }
     if (kind === "issue" && existing instanceof TaskItem) return;
@@ -1037,8 +1052,8 @@ class TreeActions {
     }
 
     store.applyDelta(Delta.fromChanges(changes));
-    if (state.reviewMode) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap) {
+      advanceReviewAfterMutation(state, reviewSnap);
     }
   }
 
@@ -1061,9 +1076,7 @@ class TreeActions {
     const existing = store.getNode(id);
     if (!existing) return;
 
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
 
     const cleanMeta: Record<string, string> = {};
     for (const [k, v] of Object.entries(draft.metadata)) {
@@ -1269,13 +1282,13 @@ class TreeActions {
     }
 
     if (draft.isPrivate && state.hidePrivate) {
-      pruneHiddenPrivateUiState(state, prevIdx);
+      pruneHiddenPrivateUiState(state, reviewSnap ?? undefined);
     }
-    if (state.reviewMode) {
+    if (reviewSnap) {
       if (state.reviewId === id && !state.reviewSessionIds.includes(id)) {
         state.reviewSessionIds = [...state.reviewSessionIds, id];
       }
-      advanceReviewAfterMutation(state, prevIdx);
+      advanceReviewAfterMutation(state, reviewSnap);
     }
   }
 
@@ -1283,6 +1296,7 @@ class TreeActions {
   setIssueStatus(state: AppViewState, id: string, status: IssueStatus): void {
     const store = triage.storage.store;
     const existing = store.getNode(id);
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
     if (existing instanceof Folder) {
       if (status === "done") {
         existing.replace({
@@ -1296,13 +1310,11 @@ class TreeActions {
         existing.replace({ done: false });
         store.updateOne(existing);
       }
+      if (reviewSnap) advanceReviewAfterMutation(state, reviewSnap);
       return;
     }
     const item = ensureTaskItemInStore(store, id);
     if (!item) return;
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
 
     const patch: Partial<TaskItem["_data"]> = {
       status,
@@ -1325,8 +1337,8 @@ class TreeActions {
       store.applyDelta(Delta.fromChanges(changes));
     }
 
-    if (state.reviewMode) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap) {
+      advanceReviewAfterMutation(state, reviewSnap);
     }
   }
 
@@ -1402,13 +1414,10 @@ class TreeActions {
   toggleHidePrivate(state: AppViewState, force?: boolean): void {
     const next = force !== undefined ? force : !state.hidePrivate;
     if (next === state.hidePrivate) return;
-    const prevIdx =
-      state.reviewMode && state.reviewId
-        ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-        : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : undefined;
     state.hidePrivate = next;
     if (next) {
-      pruneHiddenPrivateUiState(state, prevIdx);
+      pruneHiddenPrivateUiState(state, reviewSnap);
     }
   }
 
@@ -1554,10 +1563,8 @@ class TreeActions {
   @action
   deleteItem(state: AppViewState, id: string): void {
     const store = triage.storage.store;
-    const prevIdx = state.visibleTreeRows.findIndex((r) => r.item.id === id);
-    const wasTreeRow = prevIdx >= 0;
-    const hadDetailOpen = state.detailOpen;
-    const prevReviewId = state.reviewMode ? state.reviewId : null;
+    const reviewSnap = captureReviewSnapshot(state);
+    const wasTreeRow = reviewSnap.prevRowIds.includes(id);
     const deletedSelection = Array.from(state.selectedIds).some(
       (sid) => sid === id || store.isDescendant(id, sid)
     );
@@ -1567,13 +1574,26 @@ class TreeActions {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    const deletedReviewItem = Boolean(prevReviewId && !store.getNode(prevReviewId));
+    pruneSelection(state, (sid) => !store.getNode(sid));
+    const deletedReviewItem = Boolean(
+      reviewSnap.prevReviewId && !store.getNode(reviewSnap.prevReviewId)
+    );
     if (deletedReviewItem) {
       state.reviewId = null;
     }
 
-    if (wasTreeRow && (deletedSelection || deletedReviewItem)) {
-      selectAfterDelete(state, prevIdx, hadDetailOpen, deletedReviewItem);
+    if (state.reviewMode && deletedReviewItem) {
+      advanceReviewAfterMutation(state, reviewSnap, {
+        syncSelection:
+          state.selectedIds.size === 0 && (reviewSnap.wasSelectedOnReview || deletedSelection)
+            ? "always"
+            : "ifOnReview",
+      });
+      return;
+    }
+
+    if (wasTreeRow && deletedSelection && state.selectedIds.size === 0) {
+      selectSurvivingTreeNeighbor(state, reviewSnap.prevRowIds, id, reviewSnap.hadDetailOpen);
     }
   }
 
@@ -1585,9 +1605,9 @@ class TreeActions {
     );
     const ids = getRootMostIds(state, activeIds);
     if (!ids.length) return;
-    const firstIdx = state.visibleTreeRows.findIndex((r) => ids.includes(r.item.id));
-    const hadDetailOpen = state.detailOpen;
-    const prevReviewId = state.reviewMode ? state.reviewId : null;
+    const reviewSnap = captureReviewSnapshot(state);
+    const firstAnchorId =
+      reviewSnap.prevRowIds.find((rowId) => ids.includes(rowId)) ?? ids[0] ?? null;
 
     for (const id of ids) {
       store.removeSubtree(id);
@@ -1596,12 +1616,29 @@ class TreeActions {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    const deletedReviewItem = Boolean(prevReviewId && !store.getNode(prevReviewId));
+    pruneSelection(state, (sid) => !store.getNode(sid));
+    const deletedReviewItem = Boolean(
+      reviewSnap.prevReviewId && !store.getNode(reviewSnap.prevReviewId)
+    );
     if (deletedReviewItem) {
       state.reviewId = null;
     }
 
-    selectAfterDelete(state, firstIdx >= 0 ? firstIdx : null, hadDetailOpen, deletedReviewItem);
+    if (state.reviewMode && deletedReviewItem) {
+      advanceReviewAfterMutation(state, reviewSnap, {
+        syncSelection: state.selectedIds.size === 0 ? "always" : "ifOnReview",
+      });
+      return;
+    }
+
+    if (state.selectedIds.size === 0) {
+      selectSurvivingTreeNeighbor(
+        state,
+        reviewSnap.prevRowIds,
+        firstAnchorId,
+        reviewSnap.hadDetailOpen
+      );
+    }
   }
 
   @action
@@ -1615,15 +1652,13 @@ class TreeActions {
     const current = target.dependsOn;
     if (current.includes(dependsOnId)) return true;
 
-    const prevIdx = state.reviewMode
-      ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-      : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
 
     target.replace({ depends_on: [...current, dependsOnId] });
     store.updateOne(target);
 
-    if (state.reviewMode) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap) {
+      advanceReviewAfterMutation(state, reviewSnap);
     }
     return true;
   }

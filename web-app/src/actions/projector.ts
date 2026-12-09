@@ -19,9 +19,10 @@ import { Agent } from "../model/Agent";
 import { Folder } from "../model/Folder";
 import { KanbanCard, KanbanColumn } from "../model/Kanban";
 import { Note } from "../model/Note";
-import { pruneSelection } from "../model/selection";
+import { computeReviewAgenda, resolveReconciledReviewId } from "../model/reviewSession";
+import { clearSelectionState, pruneSelection, setSingleSelection } from "../model/selection";
 import { Suggestion } from "../model/Suggestion";
-import { TaskItem } from "../model/TaskItem";
+import { TaskItem, TREE_ROOT_ID } from "../model/TaskItem";
 import {
   IssueWorktreeBinding,
   ProjectWorkspace,
@@ -88,6 +89,16 @@ export function mainProjection(
       if (!appState.getTreeNode(id)) appState.collapsedIds.delete(id);
     }
   }
+
+  const shouldReconcileReview = appState.reviewMode && !delta.isEmpty();
+  const prevReviewId = shouldReconcileReview ? appState.reviewId : null;
+  const prevRowIds = shouldReconcileReview
+    ? appState.visibleTreeRows.map((r) => r.item.id)
+    : [];
+  const wasSelectedOnReview = Boolean(
+    prevReviewId && appState.selectedId === prevReviewId && appState.selectedIds.size === 1
+  );
+  const hadDetailOpen = appState.detailOpen;
 
   for (const cdata of Object.values(delta.data)) {
     const id = cdata[0];
@@ -189,6 +200,25 @@ export function mainProjection(
       const existing = appState.queuedActionsById.get(id);
       if (existing) existing.update(entity);
       else appState.queuedActionsById.set(id, new QueuedActionViewState(entity));
+    }
+  }
+
+  if (shouldReconcileReview) {
+    const agenda = computeReviewAgenda(appState.childrenByParentId, TREE_ROOT_ID, {
+      hidePrivate: appState.hidePrivate,
+      collapsedIds: appState.collapsedIds,
+      sessionIds: new Set(appState.reviewSessionIds),
+    });
+    const nextReviewId = resolveReconciledReviewId(agenda, prevReviewId, prevRowIds);
+    if (nextReviewId !== appState.reviewId) {
+      appState.reviewId = nextReviewId;
+    }
+    if (wasSelectedOnReview && nextReviewId !== prevReviewId) {
+      if (nextReviewId) {
+        setSingleSelection(appState, nextReviewId, { openDetail: hadDetailOpen });
+      } else {
+        clearSelectionState(appState);
+      }
     }
   }
 }

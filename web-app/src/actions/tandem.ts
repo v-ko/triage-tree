@@ -5,7 +5,7 @@ import { AppViewState } from "../AppViewState";
 import { Note } from "../model/Note";
 import { normalizeImportance } from "../model/TaskItem";
 import { noteActions } from "./notes";
-import { reconcileReviewSelection } from "./tree";
+import { captureReviewSnapshot, reconcileReviewSelection } from "./tree";
 import { triage } from "../facade";
 
 class SuggestionActions {
@@ -115,8 +115,9 @@ class SuggestionActions {
       combined.addChange(Change.delete(sugg));
 
       triage.setNextUndoLabel(sugg.note || "Accept suggestion");
+      const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : undefined;
       store.applyDelta(combined);
-      reconcileReviewSelection(state);
+      reconcileReviewSelection(state, reviewSnap);
 
       state.suggestionErrors.delete(suggestionId);
       if (state.selectedSuggestionId === suggestionId) state.selectedSuggestionId = null;
@@ -147,6 +148,7 @@ class SuggestionActions {
     if (state.undoStack.length === 0) return false;
     const entry = state.undoStack[state.undoStack.length - 1];
     try {
+      const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : undefined;
       const reversed = new Delta(structuredClone(entry.delta)).reversed();
       const applied = triage.storage.store.applyDelta(
         reversed,
@@ -159,7 +161,7 @@ class SuggestionActions {
           ...state.redoStack,
           { ...entry, delta: applied.reversed().copy().data },
         ];
-        reconcileReviewSelection(state);
+        reconcileReviewSelection(state, reviewSnap);
         noteActions.setStatusBanner(state, { kind: "info", message: `Undid: ${entry.label}` }, 1800);
       } else {
         noteActions.setStatusBanner(
@@ -182,6 +184,7 @@ class SuggestionActions {
     if (state.redoStack.length === 0) return false;
     const entry = state.redoStack[state.redoStack.length - 1];
     try {
+      const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : undefined;
       const forward = new Delta(structuredClone(entry.delta));
       const applied = triage.storage.store.applyDelta(
         forward,
@@ -191,7 +194,7 @@ class SuggestionActions {
       state.redoStack = state.redoStack.slice(0, -1);
       if (!applied.isEmpty()) {
         state.undoStack = [...state.undoStack, { ...entry, delta: applied.copy().data }];
-        reconcileReviewSelection(state);
+        reconcileReviewSelection(state, reviewSnap);
         noteActions.setStatusBanner(state, { kind: "info", message: `Redid: ${entry.label}` }, 1800);
       } else {
         noteActions.setStatusBanner(

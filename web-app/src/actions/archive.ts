@@ -7,7 +7,7 @@ import { AnyTreeNode } from "../TriageStorage";
 import { T3Thread } from "../model/Agent";
 import { pruneSelection } from "../model/selection";
 import { BUFFER_ROOT_ID, TaskItem } from "../model/TaskItem";
-import { advanceReviewAfterMutation } from "./review";
+import { advanceReviewAfterMutation, captureReviewSnapshot } from "./review";
 
 class ArchiveActions {
   @action
@@ -142,10 +142,7 @@ class ArchiveActions {
       removedAgentIds.add(ag.id);
     }
 
-    const prevIdx =
-      state.reviewMode && state.reviewId
-        ? state.visibleTreeRows.findIndex((r) => r.item.id === state.reviewId)
-        : null;
+    const reviewSnap = state.reviewMode ? captureReviewSnapshot(state) : null;
 
     if (changes.length > 0) {
       store.applyDelta(Delta.fromChanges(changes));
@@ -165,8 +162,8 @@ class ArchiveActions {
       state.linkingDep = null;
       state.hoveredDepId = null;
     }
-    if (state.reviewMode && state.reviewId && isArchivedNow(state.reviewId)) {
-      advanceReviewAfterMutation(state, prevIdx);
+    if (reviewSnap && reviewSnap.prevReviewId && isArchivedNow(reviewSnap.prevReviewId)) {
+      advanceReviewAfterMutation(state, reviewSnap);
     }
     return newlyArchivedRootIds.size + removedAgentIds.size;
   }

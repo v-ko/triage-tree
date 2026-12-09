@@ -11,12 +11,23 @@
  */
 
 import {
+  isPeriodicTask,
   isReviewableNode,
   isReviewEligibleIgnoringImportance,
   normalizeImportance,
   type IssueStatus,
   type ItemKind,
 } from "./taskLogic.ts";
+
+/** Shared Folder -> IssueStatus normalization used by both store and view adapters. */
+export function folderReviewStatus(done: boolean): IssueStatus {
+  return done ? "done" : "";
+}
+
+/** Shared Folder periodic check used by both store and view adapters. */
+export function isFolderPeriodicSelf(isPeriodic: boolean, period: string | null | undefined): boolean {
+  return Boolean(isPeriodic) || isPeriodicTask({ period: period ?? null });
+}
 
 export interface ReviewTreeNodeInput {
   id: string;
@@ -113,7 +124,7 @@ export function computeReviewAgenda<T extends ReviewTreeNodeInput>(
       if (inSession) activeSessionIds.add(node.id);
       rows.push({ id: node.id, reviewable, inSession });
 
-      if (!hasTimedFreeze && (!collapsedIds || !collapsedIds.has(node.id))) {
+      if (!collapsedIds || !collapsedIds.has(node.id)) {
         const nextAncRated = ownImp !== null ? ownImp : ancestorRatedImportance;
         walk(node.id, hasTimedFreeze, nextAncRated);
       }
@@ -125,25 +136,62 @@ export function computeReviewAgenda<T extends ReviewTreeNodeInput>(
 }
 
 /**
- * Reconcile the Review agenda bookmark (`reviewId`) after a store mutation.
- * Preserves `currentReviewId` if it is still in `agenda.sessionIds`; otherwise advances
- * to the first session row at or after `prevRowIdx` (falling back to the last session row).
+ * Reconcile the Review agenda bookmark (`reviewId`) after a store or visibility change.
+ * Preserves `currentReviewId` if it is still in `agenda.sessionIds`; otherwise resolves
+ * the first surviving eligible successor after `currentReviewId` in `prevRowIds` (or the
+ * nearest surviving eligible predecessor, falling back to the first session row).
  */
 export function resolveReconciledReviewId(
   agenda: ReviewAgendaResult,
   currentReviewId: string | null,
-  prevRowIdx: number | null
+  prevRowIds: readonly string[] = []
 ): string | null {
   const sessionRows = agenda.rows.filter((r) => r.inSession);
   if (sessionRows.length === 0) return null;
   if (currentReviewId && agenda.sessionIds.has(currentReviewId)) {
     return currentReviewId;
   }
-  const start =
-    prevRowIdx !== null && prevRowIdx >= 0 ? Math.min(prevRowIdx, agenda.rows.length) : 0;
-  const next =
-    agenda.rows.slice(start).find((r) => r.inSession) ?? sessionRows[sessionRows.length - 1];
-  return next.id;
+  if (currentReviewId) {
+    const prevIdx = prevRowIds.indexOf(currentReviewId);
+    if (prevIdx >= 0) {
+      for (let i = prevIdx + 1; i < prevRowIds.length; i++) {
+        if (agenda.sessionIds.has(prevRowIds[i])) {
+          return prevRowIds[i];
+        }
+      }
+      for (let i = prevIdx - 1; i >= 0; i--) {
+        if (agenda.sessionIds.has(prevRowIds[i])) {
+          return prevRowIds[i];
+        }
+      }
+    }
+  }
+  return sessionRows[0].id;
+}
+
+/**
+ * Resolve the nearest surviving tree row after removing `anchorRowId` (and possibly other rows),
+ * scanning forward from `anchorRowId` in `prevRowIds` first, then backward.
+ */
+export function resolveSurvivingNeighborId(
+  survivingRowIds: readonly string[],
+  prevRowIds: readonly string[],
+  anchorRowId: string | null
+): string | null {
+  if (survivingRowIds.length === 0) return null;
+  const survivingSet = new Set(survivingRowIds);
+  if (anchorRowId) {
+    const prevIdx = prevRowIds.indexOf(anchorRowId);
+    if (prevIdx >= 0) {
+      for (let i = prevIdx + 1; i < prevRowIds.length; i++) {
+        if (survivingSet.has(prevRowIds[i])) return prevRowIds[i];
+      }
+      for (let i = prevIdx - 1; i >= 0; i--) {
+        if (survivingSet.has(prevRowIds[i])) return prevRowIds[i];
+      }
+    }
+  }
+  return survivingRowIds[0];
 }
 
 /**
