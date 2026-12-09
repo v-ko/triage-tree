@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
+import { resolveDependencyRowTarget } from "../model/taskLogic";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -43,8 +44,15 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
     const rafRef = useRef<number>(0);
 
     const focalId = state.focalItemId;
-    const blockerIds = focalId ? state.getDependsOnIds(focalId) : [];
-    const dependantIds = focalId ? state.getDependantIds(focalId) : [];
+    const isHiddenDep = (id: string) =>
+      state.isEffectivelyArchived(id) ||
+      (state.hidePrivate && state.isEffectivelyPrivate(id));
+    const blockerIds = focalId
+      ? state.getDependsOnIds(focalId).filter((id) => !isHiddenDep(id))
+      : [];
+    const dependantIds = focalId
+      ? state.getDependantIds(focalId).filter((id) => !isHiddenDep(id))
+      : [];
     const linking = state.linkingDep;
     const hoveredDepId = state.hoveredDepId;
     const rowSignature = state.visibleTreeRows
@@ -100,9 +108,45 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
         const farEndX = badgeCenterX - END_BADGE_RADIUS;
         const maxBow = Math.max(MIN_BOW, (startAnchorX - (gutterLeft + 4)) * 2);
 
+        const visibleRowIds = new Set(state.visibleTreeRows.map((r) => r.item.id));
+        const findTargetRowY = (
+          targetId: string
+        ): { y: number; offscreen: boolean; viaCollapsed: boolean } | null => {
+          const resolved = resolveDependencyRowTarget(targetId, {
+            getNode: (id) => state.getTreeNode(id),
+            visibleRowIds,
+            collapsedIds: state.collapsedIds,
+            hidePrivate: state.hidePrivate,
+          });
+          if (!resolved) return null;
+          const rowEl = pane.querySelector<HTMLElement>(
+            `.row[data-id="${CSS.escape(resolved.rowId)}"]`
+          );
+          if (!rowEl) return null;
+          const cellEl = rowEl.querySelector<HTMLElement>(".row-select-col") ?? rowEl;
+          const cr = cellEl.getBoundingClientRect();
+          const y = (cr.top + cr.bottom) / 2 - stageRect.top;
+          const offscreen = y < paneTop + 2 || y > paneBottom - 2;
+          return { y, offscreen, viaCollapsed: resolved.viaCollapsed };
+        };
+
+        const resolvedBlockers = blockerIds
+          .map((depId) => {
+            const target = findTargetRowY(depId);
+            return target ? { depId, target } : null;
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+        const resolvedDependants = dependantIds
+          .map((nextId) => {
+            const target = findTargetRowY(nextId);
+            return target ? { nextId, target } : null;
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
         const rawFocalY = (gutterRect.top + gutterRect.bottom) / 2 - stageRect.top;
         const focalVisible = rawFocalY >= paneTop - 2 && rawFocalY <= paneBottom + 2;
-        const hasBoth = blockerIds.length > 0 && dependantIds.length > 0;
+        const hasBoth = resolvedBlockers.length > 0 && resolvedDependants.length > 0;
         const focalInY = clamp(rawFocalY + (hasBoth ? -5 : 0), paneTop + 4, paneBottom - 4);
         const focalOutY = clamp(rawFocalY + (hasBoth ? 8 : 0), paneTop + 4, paneBottom - 4);
         const focalTitle = state.getTreeNode(focalId)?.title || "";
@@ -121,32 +165,6 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
 
         const group = svgEl("g", { "clip-path": "url(#dep-gutter-clip)" });
         const controlsGroup = svgEl("g", { "clip-path": "url(#dep-gutter-clip)" });
-
-        const findTargetRowY = (
-          targetId: string
-        ): { y: number; offscreen: boolean; viaCollapsed: boolean } | null => {
-          let curId: string | undefined = targetId;
-          let viaCollapsed = false;
-          const seen = new Set<string>();
-          while (curId && !seen.has(curId)) {
-            seen.add(curId);
-            const rowEl = pane.querySelector<HTMLElement>(
-              `.row[data-id="${CSS.escape(curId)}"]`
-            );
-            if (rowEl) {
-              const cellEl = rowEl.querySelector<HTMLElement>(".row-select-col") ?? rowEl;
-              const cr = cellEl.getBoundingClientRect();
-              const y = (cr.top + cr.bottom) / 2 - stageRect.top;
-              const offscreen = y < paneTop + 2 || y > paneBottom - 2;
-              return { y, offscreen, viaCollapsed };
-            }
-            const item = state.getTreeNode(curId);
-            if (!item) break;
-            curId = item.parentId;
-            viaCollapsed = true;
-          }
-          return null;
-        };
 
         const appendBlockerStartDot = (
           y: number,
@@ -197,8 +215,12 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
           controlsGroup.append(g);
         };
 
-        const appendFocalBlockedBadge = (y: number, allResolved: boolean) => {
-          const isActive = Boolean(hoveredDepId && blockerIds.includes(hoveredDepId));
+        const appendFocalBlockedBadge = (
+          y: number,
+          allResolved: boolean,
+          drawnBlockerIds: string[]
+        ) => {
+          const isActive = Boolean(hoveredDepId && drawnBlockerIds.includes(hoveredDepId));
           const g = svgEl("g", {
             class: `dep-focal-badge blocker${allResolved ? " resolved" : ""}${
               isActive ? " active" : ""
@@ -206,8 +228,7 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
             transform: `translate(${badgeCenterX.toFixed(1)}, ${y.toFixed(1)})`,
             "aria-label": "Blocked by these items",
           });
-          const blockerNames = blockerIds
-            .filter((id) => !(state.hidePrivate && state.isEffectivelyPrivate(id)))
+          const blockerNames = drawnBlockerIds
             .map((id) => state.getTreeNode(id)?.title)
             .filter(Boolean);
           const title = svgEl("title");
@@ -347,12 +368,9 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
         };
 
         // 1. Red blocker arcs: start at each blocker row -> arrive at blocked (⊘) badge on selected row
-        let drawnBlockerCount = 0;
+        const drawnBlockerCount = resolvedBlockers.length;
         let allBlockersResolved = true;
-        for (const depId of blockerIds) {
-          const target = findTargetRowY(depId);
-          if (!target) continue;
-          drawnBlockerCount += 1;
+        for (const { depId, target } of resolvedBlockers) {
           const isResolved = state.isEffectivelyDone(depId);
           if (!isResolved) allBlockersResolved = false;
           const showStartDot = !target.offscreen && !target.viaCollapsed;
@@ -375,15 +393,16 @@ export const DependencyArrowsOverlay: React.FC<DependencyArrowsOverlayProps> = o
           }
         }
         if (focalVisible && drawnBlockerCount > 0) {
-          appendFocalBlockedBadge(focalInY, allBlockersResolved);
+          appendFocalBlockedBadge(
+            focalInY,
+            allBlockersResolved,
+            resolvedBlockers.map((b) => b.depId)
+          );
         }
 
         // 2. Green next-step arcs: start at selected row -> arrive at unblock (▶) badge on each target row
-        let drawnNextCount = 0;
-        for (const nextId of dependantIds) {
-          const target = findTargetRowY(nextId);
-          if (!target) continue;
-          drawnNextCount += 1;
+        const drawnNextCount = resolvedDependants.length;
+        for (const { nextId, target } of resolvedDependants) {
           const showBadge = !target.offscreen && !target.viaCollapsed;
           appendGutterArc({
             sx: startAnchorX,

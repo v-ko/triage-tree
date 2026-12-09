@@ -1133,3 +1133,62 @@ export function isReviewableNode(
   const effImp = ownImp > 0 ? ownImp : clampImportance(node.inheritedImportance ?? 0);
   return isReviewEligibleIgnoringImportance(node, hasTimedFreeze) && effImp === 0;
 }
+
+export interface DepRowNode {
+  id: string;
+  parentId: string;
+  isArchivedSelf: boolean;
+  isPrivateSelf: boolean;
+}
+
+export interface ResolvedDepRowTarget {
+  rowId: string;
+  viaCollapsed: boolean;
+}
+
+/**
+ * Resolve which rendered tree row should anchor a dependency arrow for `targetId`.
+ * - Returns `null` if `targetId` or any ancestor is archived or hidden by `hidePrivate`.
+ * - Returns `{ rowId: targetId, viaCollapsed: false }` when `targetId` itself is rendered.
+ * - Falls back to the nearest rendered ancestor (`viaCollapsed: true`) only when that
+ *   ancestor is collapsed, so archived/hidden/unmounted items never point to a parent folder.
+ */
+export function resolveDependencyRowTarget(
+  targetId: string,
+  opts: {
+    getNode: (id: string) => DepRowNode | undefined;
+    visibleRowIds: ReadonlySet<string>;
+    collapsedIds: ReadonlySet<string>;
+    hidePrivate: boolean;
+  }
+): ResolvedDepRowTarget | null {
+  const { getNode, visibleRowIds, collapsedIds, hidePrivate } = opts;
+
+  const chain: DepRowNode[] = [];
+  const seen = new Set<string>();
+  let curId: string | undefined = targetId;
+  while (curId && !seen.has(curId)) {
+    seen.add(curId);
+    const node = getNode(curId);
+    if (!node) break;
+    if (node.isArchivedSelf) return null;
+    if (hidePrivate && node.isPrivateSelf) return null;
+    chain.push(node);
+    curId = node.parentId;
+  }
+
+  if (chain.length === 0) return null;
+
+  if (visibleRowIds.has(targetId)) {
+    return { rowId: targetId, viaCollapsed: false };
+  }
+
+  for (let i = 1; i < chain.length; i++) {
+    const anc = chain[i];
+    if (visibleRowIds.has(anc.id)) {
+      return collapsedIds.has(anc.id) ? { rowId: anc.id, viaCollapsed: true } : null;
+    }
+  }
+
+  return null;
+}

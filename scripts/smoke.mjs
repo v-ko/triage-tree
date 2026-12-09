@@ -2258,6 +2258,16 @@ async function run() {
       "forked agent marked Settled"
     );
     await setStatusViaMenu(taskC, "Done");
+    // Link unratedReady -> taskC (Done blocker under Smoke Project) so we verify archived blockers do not draw arrows to their parent folder
+    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .dep-toggle`);
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.linking-banner'))`), "dep linking banner for unratedReady -> taskC");
+    await page.click(`#treePane .row[data-id="${taskC}"] .row-title`);
+    await waitFor(() => page.evaluate(`!document.querySelector('.linking-banner')`), "unratedReady linked to taskC");
+    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-title`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.dep-arrows-overlay .dep-arrow.blocker[data-target-id="${taskC}"]'))`),
+      "resolved blocker arrow from taskC to unratedReady rendered before archiving"
+    );
     await waitFor(
       () => page.evaluate(`!document.querySelector('.archive-settled-btn').disabled`),
       "Archive Settled button enabled"
@@ -2276,6 +2286,29 @@ async function run() {
       () => page.evaluate(`!document.querySelector('.archive-modal') && !document.querySelector('#treePane .row[data-id="${taskC}"]')`),
       "taskC and its settled agent archived"
     );
+    // Archived blocker (taskC) must not draw a line from Smoke Project to unratedReady, nor archived dependant from taskA to Smoke Project
+    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-title`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${unratedReady.id}"]')?.classList.contains('selected')`),
+      "unratedReady selected after archiving blocker taskC"
+    );
+    await page.evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('.dep-arrows-overlay .dep-arrow, .dep-arrows-overlay .dep-focal-badge').length`),
+      0,
+      "Archived blocker must not render a dependency line or blocked badge pointing to its folder parent"
+    );
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-title`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`),
+      "taskA selected after archiving dependant taskC"
+    );
+    await page.evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('.dep-arrows-overlay .dep-arrow').length`),
+      0,
+      "Archived dependant must not render a dependency line pointing to its folder parent"
+    );
     const cmdsAfterArchive = await fetch(`${fakeT3Url}/__fake_t3__/commands`).then((r) => r.json());
     assert.ok(
       cmdsAfterArchive.some((c) => c.type === "thread.archive"),
@@ -2292,6 +2325,11 @@ async function run() {
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${taskC}"]'))`),
       "taskC restored from Archive"
+    );
+    await page.click(`#treePane .row[data-id="${unratedReady.id}"] .row-title`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.dep-arrows-overlay .dep-arrow.blocker[data-target-id="${taskC}"]'))`),
+      "blocker arrow reappeared after restoring taskC from Archive"
     );
     await page.click(".archive-toggle-btn");
     step("9. Review Mode, Archive Settled modal & Archive restore");
