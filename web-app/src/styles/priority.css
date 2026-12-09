@@ -196,8 +196,16 @@
   box-shadow: inset -2px 0 0 color-mix(in srgb, var(--amber) 60%, transparent);
 }
 .row-importance-col.is-prism-ancestor {
-  box-shadow: inset 0 0 0 1.5px var(--amber);
   background: color-mix(in srgb, var(--amber) 18%, var(--imp-bg));
+}
+.row-importance-col.is-prism-ancestor::after,
+.row-priority-col.is-prism-ancestor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow: inset 0 0 0 1.5px var(--amber);
 }
 
 .imp-center-tick {
@@ -417,9 +425,6 @@
 .priority-track-imp .priority-track-fill { background: var(--imp-fill); }
 .priority-track-imp.is-inherited .priority-track-fill { opacity: 0.36; }
 .priority-track-imp.dragging .priority-track-fill { background: var(--imp-fill-strong); }
-.row-priority-col.is-prism-ancestor {
-  box-shadow: inset 0 0 0 1.5px var(--amber);
-}
 .priority-track-start.is-inherited .priority-track-fill { opacity: 0.35; }
 .priority-track-start.is-inherited .priority-track-val,
 .priority-track-imp.is-inherited .priority-track-val {
