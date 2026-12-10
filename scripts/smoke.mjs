@@ -2390,12 +2390,22 @@ async function run() {
       "Re-completing taskB from Kanban succeeded"
     );
 
-    // Wide Kanban columns (>= 600px) & collapsing a column into a droppable vertical slip
-    const kanbanWideOk = await page.evaluate(`(() => {
+    // Kanban columns max 600px (2x), squeeze without horizontal overflow, and collapse into vertical slips
+    const kanbanFitInfo = await page.evaluate(`(() => {
+      const container = document.querySelector('.kanban-columns');
       const cols = [...document.querySelectorAll('.kanban-col:not(.collapsed)')];
-      return cols.length >= 2 && cols.every((c) => c.getBoundingClientRect().width >= 599);
+      if (!container || cols.length < 2) return null;
+      const widths = cols.map((c) => c.getBoundingClientRect().width);
+      return {
+        noOverflow: container.scrollWidth <= container.clientWidth + 1,
+        allWithinMax: widths.every((w) => w >= 239 && w <= 601),
+        firstWidth: widths[0],
+        containerWidth: container.clientWidth,
+      };
     })()`);
-    assert.equal(kanbanWideOk, true, "Expanded Kanban columns must be at least 600px wide");
+    assert.ok(kanbanFitInfo, "Kanban columns measured");
+    assert.equal(kanbanFitInfo.noOverflow, true, "Expanded Kanban columns must squeeze without horizontal overflow");
+    assert.equal(kanbanFitInfo.allWithinMax, true, "Expanded Kanban columns must fit between min width and 600px max");
 
     const selectedColId = await page.evaluate(`(() => {
       const col = [...document.querySelectorAll('.kanban-col')].find(
@@ -2405,23 +2415,27 @@ async function run() {
     })()`);
     assert.ok(selectedColId, "Selected column has data-col-id");
 
-    // Collapse 'Selected' into a vertical slip
+    // Collapse 'Selected' into a vertical slip -> 'Today' widens up to 600px max
     await page.click(`.kanban-col[data-col-id="${selectedColId}"] .kanban-icon-collapse`);
     await waitFor(
       () =>
         page.evaluate(`(() => {
           const col = document.querySelector('.kanban-col[data-col-id="${selectedColId}"]');
-          if (!col || !col.classList.contains('collapsed')) return false;
+          const today = [...document.querySelectorAll('.kanban-col:not(.collapsed)')][0];
+          if (!col || !col.classList.contains('collapsed') || !today) return false;
           const title = col.querySelector('.kanban-col-title');
           const style = title ? getComputedStyle(title) : null;
+          const todayW = today.getBoundingClientRect().width;
           return (
             col.getBoundingClientRect().width <= 48 &&
             !col.querySelector('.kanban-col-cards') &&
             style?.writingMode === 'vertical-rl' &&
-            col.querySelector('.kanban-col-count')?.textContent === '0'
+            col.querySelector('.kanban-col-count')?.textContent === '0' &&
+            todayW >= Math.min(599, ${kanbanFitInfo.containerWidth} - 200) &&
+            todayW <= 601
           );
         })()`),
-      "Selected column collapsed into a vertical slip"
+      "Selected column collapsed into a vertical slip and Today widened up to 600px max"
     );
 
     // Drag a card from 'Today' onto the collapsed 'Selected' vertical slip
@@ -2449,22 +2463,110 @@ async function run() {
       "Collapsed Kanban column id persisted to localStorage"
     );
 
-    // Click collapsed vertical slip to expand it back and see the dropped card
+    // Click collapsed vertical slip to expand it back and see the dropped card without overflow
     await page.click(`.kanban-col[data-col-id="${selectedColId}"] .kanban-col-slip`);
     await waitFor(
       () =>
         page.evaluate(`(() => {
+          const container = document.querySelector('.kanban-columns');
           const col = document.querySelector('.kanban-col[data-col-id="${selectedColId}"]');
           return Boolean(
+            container &&
+            container.scrollWidth <= container.clientWidth + 1 &&
             col &&
             !col.classList.contains('collapsed') &&
-            col.getBoundingClientRect().width >= 599 &&
+            col.getBoundingClientRect().width >= 239 &&
+            col.getBoundingClientRect().width <= 601 &&
             [...col.querySelectorAll('.kanban-card-title')].some((el) => el.textContent === 'Daily standup')
           );
         })()`),
-      "Clicking vertical slip expanded Selected column with dropped card visible"
+      "Clicking vertical slip expanded Selected column with dropped card visible and no overflow"
     );
-    step("7. Priority queue, Buffer dirty badge, Kanban board, wide columns, vertical slips, linked cards, make-done & tree scroll-into-view");
+
+    // Adding enough columns to fall below min width auto-collapses trailing column(s) into vertical slips
+    const extraColNames = ["Review", "Waiting", "Later"];
+    for (const name of extraColNames) {
+      await page.click(".kanban-add-col button");
+      await waitFor(() => page.evaluate(`Boolean(document.querySelector('.kanban-add-col-form input'))`), `add column input for ${name}`);
+      await page.type(name);
+      await page.press("Enter");
+      await waitFor(
+        () => page.evaluate(`[...document.querySelectorAll('.kanban-col-title')].some((el) => el.textContent === ${JSON.stringify(name)})`),
+        `Kanban column '${name}' created`
+      );
+    }
+
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const container = document.querySelector('.kanban-columns');
+          const cols = [...document.querySelectorAll('.kanban-col')];
+          const lastCol = cols[cols.length - 1];
+          const expanded = cols.filter((c) => !c.classList.contains('collapsed'));
+          return Boolean(
+            container &&
+            container.scrollWidth <= container.clientWidth + 1 &&
+            lastCol?.classList.contains('collapsed') &&
+            lastCol?.getAttribute('data-auto-collapsed') === 'true' &&
+            expanded.length >= 1 &&
+            expanded.every((c) => c.getBoundingClientRect().width >= 239)
+          );
+        })()`),
+      "Trailing Kanban column(s) auto-collapsed into vertical slips without horizontal overflow"
+    );
+
+    // Clicking the auto-collapsed trailing slip expands it while keeping zero overflow
+    const trailingSlipId = await page.evaluate(`(() => {
+      const cols = [...document.querySelectorAll('.kanban-col')];
+      const last = cols[cols.length - 1];
+      return last?.getAttribute('data-col-id') || '';
+    })()`);
+    assert.ok(trailingSlipId, "Auto-collapsed trailing column id found");
+    await page.click(`.kanban-col[data-col-id="${trailingSlipId}"] .kanban-col-slip`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const container = document.querySelector('.kanban-columns');
+          const expandedCol = document.querySelector('.kanban-col[data-col-id="${trailingSlipId}"]');
+          const autoSlips = document.querySelectorAll('.kanban-col[data-auto-collapsed="true"]');
+          return Boolean(
+            container &&
+            container.scrollWidth <= container.clientWidth + 1 &&
+            expandedCol &&
+            !expandedCol.classList.contains('collapsed') &&
+            autoSlips.length >= 1
+          );
+        })()`),
+      "Clicking auto-collapsed trailing slip expanded it and auto-collapsed another column to stay overflow-free"
+    );
+
+    // Clean up temporary extra columns so downstream checks start with Today + Selected
+    for (const name of [...extraColNames].reverse()) {
+      const colId = await page.evaluate(`(() => {
+        const col = [...document.querySelectorAll('.kanban-col')].find(
+          (c) => c.querySelector('.kanban-col-title')?.textContent === ${JSON.stringify(name)}
+        );
+        return col?.getAttribute('data-col-id') || '';
+      })()`);
+      if (!colId) continue;
+      // Expand if auto-collapsed so its delete button is visible
+      const isSlip = await page.evaluate(
+        `Boolean(document.querySelector('.kanban-col[data-col-id="${colId}"].collapsed'))`
+      );
+      if (isSlip) {
+        await page.click(`.kanban-col[data-col-id="${colId}"] .kanban-col-slip`);
+        await waitFor(
+          () => page.evaluate(`!document.querySelector('.kanban-col[data-col-id="${colId}"]')?.classList.contains('collapsed')`),
+          `expanded ${name} before cleanup`
+        );
+      }
+      await page.click(`.kanban-col[data-col-id="${colId}"] .kanban-icon-del`);
+      await waitFor(
+        () => page.evaluate(`!document.querySelector('.kanban-col[data-col-id="${colId}"]')`),
+        `deleted temporary column ${name}`
+      );
+    }
+    step("7. Priority queue, Buffer dirty badge, Kanban board, squeezing & auto-collapsed vertical slips, linked cards, make-done & tree scroll-into-view");
 
     // 8. MCP Suggestions + Inline Buffer Promotion + Cross-Pane LinkOverlay + Edit/Accept/Decline
     // Switch side pane back to Buffer

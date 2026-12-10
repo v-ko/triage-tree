@@ -22,9 +22,9 @@
 }
 
 .kanban-col {
-  flex: 1 0 600px;
-  min-width: 600px;
-  max-width: 900px;
+  flex: 1 1 600px;
+  min-width: 180px;
+  max-width: 600px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;

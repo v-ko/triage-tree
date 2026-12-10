@@ -1,8 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
 import { treeActions } from "../actions/tree";
+import { computeAutoCollapsedKanbanColumns } from "../model/kanbanLayout";
 import { isSaveShortcut } from "../model/shortcuts";
 import { CollapseColumnIcon, DoneIcon, ExpandColumnIcon } from "./Icons";
 import { DragPayload } from "./TreePane";
@@ -18,6 +19,9 @@ interface KanbanBoardProps {
 
 export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRef: externalDragRef }) => {
   const dragRef = useRef<KanbanDrag | null>(null);
+  const columnsRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [recentExpandedIds, setRecentExpandedIds] = useState<string[]>([]);
   const [colDrop, setColDrop] = useState<{
     colId: string;
     position: "before" | "after";
@@ -37,10 +41,43 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [editingCardTitle, setEditingCardTitle] = useState("");
 
+  useLayoutEffect(() => {
+    if (state.kanbanCollapsed) return;
+    const el = columnsRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.clientWidth);
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [state.kanbanCollapsed]);
+
   if (state.kanbanCollapsed) return null;
 
   const columns = state.kanbanColumns;
   const cardsByCol = state.kanbanCardsByColumnId;
+  const autoCollapsedIds = computeAutoCollapsedKanbanColumns(
+    columns.map((c) => c.id),
+    state.collapsedKanbanColumnIds,
+    containerWidth,
+    recentExpandedIds
+  );
+
+  const handleCollapseColumn = (colId: string) => {
+    if (editingColId === colId) setEditingColId(null);
+    setRecentExpandedIds((prev) => prev.filter((id) => id !== colId));
+    kanbanActions.toggleColumnCollapsed(state, colId, true);
+  };
+
+  const handleExpandColumn = (colId: string) => {
+    setRecentExpandedIds((prev) => [colId, ...prev.filter((id) => id !== colId)]);
+    if (state.collapsedKanbanColumnIds.has(colId)) {
+      kanbanActions.toggleColumnCollapsed(state, colId, false);
+    }
+  };
 
   const getExternalTaskIds = (): string[] => {
     const ext = externalDragRef.current;
@@ -82,10 +119,12 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
       style={{ height: `${state.kanbanHeight}px` }}
       aria-label="Kanban board"
     >
-      <div className="kanban-columns">
+      <div className="kanban-columns" ref={columnsRef}>
         {columns.map((col) => {
           const cards = cardsByCol.get(col.id) || [];
-          const isCollapsed = state.collapsedKanbanColumnIds.has(col.id);
+          const isManuallyCollapsed = state.collapsedKanbanColumnIds.has(col.id);
+          const isAutoCollapsed = !isManuallyCollapsed && autoCollapsedIds.has(col.id);
+          const isCollapsed = isManuallyCollapsed || isAutoCollapsed;
           const isEditingCol = !isCollapsed && editingColId === col.id;
           const colDropCls =
             colDrop && colDrop.colId === col.id ? `col-drop-${colDrop.position}` : "";
@@ -96,6 +135,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
             <div
               key={col.id}
               data-col-id={col.id}
+              data-auto-collapsed={isAutoCollapsed ? "true" : undefined}
               className={`kanban-col ${isCollapsed ? "collapsed" : ""} ${colDropCls} ${isCardDropCol ? "card-drop-col" : ""}`}
               onDragOver={(e) => {
                 const drag = dragRef.current;
@@ -153,8 +193,12 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                 <div
                   className="kanban-col-slip"
                   draggable
-                  title={`${col.title} (${cards.length}) — Click to expand, drag to reorder`}
-                  onClick={() => kanbanActions.toggleColumnCollapsed(state, col.id, false)}
+                  title={
+                    isAutoCollapsed
+                      ? `${col.title} (${cards.length}) — Auto-collapsed to fit; click to expand, drag to reorder`
+                      : `${col.title} (${cards.length}) — Click to expand, drag to reorder`
+                  }
+                  onClick={() => handleExpandColumn(col.id)}
                   onDragStart={(e) => {
                     dragRef.current = { kind: "column", colId: col.id };
                     e.dataTransfer.effectAllowed = "move";
@@ -171,7 +215,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      kanbanActions.toggleColumnCollapsed(state, col.id, false);
+                      handleExpandColumn(col.id);
                     }}
                   >
                     <ExpandColumnIcon />
@@ -204,8 +248,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (editingColId === col.id) setEditingColId(null);
-                        kanbanActions.toggleColumnCollapsed(state, col.id, true);
+                        handleCollapseColumn(col.id);
                       }}
                     >
                       <CollapseColumnIcon />
