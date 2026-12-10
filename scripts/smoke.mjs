@@ -1487,9 +1487,13 @@ async function run() {
       "live 75% context pie and active T3 highlight"
     );
 
-    // Right-click taskB -> AssignNewAgentMenu -> spawn new agent via one-click
+    // Right-click taskB -> AssignNewAgentMenu -> verify "New child item" is first, then spawn new agent via one-click
     await page.rightClick(`#treePane .row[data-id="${taskB}"] .row-main`);
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('.item-ctx-menu'))`), "item context menu");
+    const firstCtxItemTitle = await page.evaluate(
+      `document.querySelector('.item-ctx-menu > :first-child .item-ctx-title')?.textContent?.trim() ?? ''`
+    );
+    assert.equal(firstCtxItemTitle, "New child item", "New child item is first in context menu");
     await page.click(".item-ctx-menu .item-ctx-split .item-ctx-primary");
     await waitFor(
       () =>

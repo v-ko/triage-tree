@@ -275,6 +275,25 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
         onClick={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.preventDefault()}
       >
+        <button
+          type="button"
+          className="item-ctx-primary"
+          disabled={busy}
+          title="Create a new child item inside (N)"
+          onClick={() => {
+            treeActions.addTreeItem(state, "", menu.itemId, true, true);
+            onClose();
+          }}
+        >
+          <span className="item-ctx-icon create">+</span>
+          <span className="item-ctx-text">
+            <span className="item-ctx-title">New child item</span>
+          </span>
+          <span className="item-ctx-kbd">N</span>
+        </button>
+
+        <div className="item-ctx-sep" />
+
         {/* Single split-action entry: 1-click T3 default on left, chooser toggle on right */}
         <div className="item-ctx-split">
           <button
@@ -495,25 +514,6 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
             <span className="item-ctx-title">Paste child items</span>
           </span>
           <span className="item-ctx-kbd">Ctrl+V</span>
-        </button>
-
-        <div className="item-ctx-sep" />
-
-        <button
-          type="button"
-          className="item-ctx-primary"
-          disabled={busy}
-          title="Create a new child item inside (N)"
-          onClick={() => {
-            treeActions.addTreeItem(state, "", menu.itemId, true, true);
-            onClose();
-          }}
-        >
-          <span className="item-ctx-icon create">+</span>
-          <span className="item-ctx-text">
-            <span className="item-ctx-title">New child item</span>
-          </span>
-          <span className="item-ctx-kbd">N</span>
         </button>
 
         {error && <div className="item-ctx-error">{error}</div>}
