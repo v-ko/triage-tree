@@ -1247,6 +1247,68 @@ async function run() {
       return project && !project.children?.some((child) => child.title === "Fix captured issue");
     }, "Undo removed the routed issue");
 
+    // Nested folder Buffer capture with [ready] state tag (collapsing both project & UI folder)
+    const nestedUiFolder = await apiJson("/api/folders", {
+      method: "POST",
+      body: JSON.stringify({ title: "UI", parent_id: projectId }),
+    });
+    const nestedModalsFolder = await apiJson("/api/folders", {
+      method: "POST",
+      body: JSON.stringify({ title: "Modals", parent_id: nestedUiFolder.id }),
+    });
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${nestedModalsFolder.id}"]'))`),
+      "UI › Modals subfolders rendered under Smoke Project"
+    );
+    await page.click(`#treePane .row[data-id="${nestedUiFolder.id}"] .chevron`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${nestedModalsFolder.id}"]')`),
+      "UI subfolder collapsed before nested Buffer capture"
+    );
+    await page.click(`#treePane .row[data-id="${projectId}"] .chevron`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${nestedUiFolder.id}"]')`),
+      "project collapsed before nested Buffer capture"
+    );
+    await page.click(".buffer-add input");
+    await page.type("smoke project:UI:Modals: Polish button [ready]; Keep contrast");
+    await page.press("Enter");
+    const nestedCaptured = await waitFor(async () => {
+      const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+      const project = snap.nodes.find((node) => node.id === projectId);
+      const uiFolder = project?.children?.find((child) => child.id === nestedUiFolder.id);
+      const modalsFolder = uiFolder?.children?.find((child) => child.id === nestedModalsFolder.id);
+      return modalsFolder?.children?.find(
+        (child) =>
+          child.title === "Polish button" &&
+          child.description === "Keep contrast" &&
+          child.status === "ready"
+      );
+    }, "Nested Buffer capture routed into Smoke Project › UI › Modals with ready status");
+    await waitFor(
+      () => page.evaluate(
+        `document.querySelector('.buffer-add input').value === '' &&
+         document.activeElement?.id === 'treePane' &&
+         document.querySelector('#treePane .row[data-id="${nestedCaptured.id}"] .row-select-col')?.textContent === '✓' &&
+         Boolean(document.querySelector('#treePane .row[data-id="${nestedCaptured.id}"] .status-menu-btn.state-ready'))`
+      ),
+      "Nested Buffer capture revealed ancestors, selected issue, and rendered ready status"
+    );
+    await page.press("z", { ctrl: true });
+    await waitFor(async () => {
+      const snap = await fetch(`${baseUrl}/api/tree`).then((r) => r.json());
+      const project = snap.nodes.find((node) => node.id === projectId);
+      const uiFolder = project?.children?.find((child) => child.id === nestedUiFolder.id);
+      const modalsFolder = uiFolder?.children?.find((child) => child.id === nestedModalsFolder.id);
+      return modalsFolder && !(modalsFolder.children || []).some((child) => child.id === nestedCaptured.id);
+    }, "Undo removed the nested routed issue");
+    await page.click(`#treePane .row[data-id="${nestedUiFolder.id}"] .row-main`);
+    await page.press("Delete");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${nestedUiFolder.id}"]')`),
+      "temporary UI subfolder cleaned up"
+    );
+
     await page.click(".buffer-add input");
     await page.type("Investigate flaky reconnect");
     await page.press("Enter");

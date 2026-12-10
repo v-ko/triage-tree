@@ -269,6 +269,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
           value={input}
           readOnly={submitting}
           placeholder="Add note to buffer…"
+          title="Add a buffer note, or route into the tree: Project:Folder: title [ready]; description"
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {

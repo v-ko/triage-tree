@@ -12,6 +12,7 @@ import { SERVER_BASE_URL } from "../config";
 import { triage } from "../facade";
 import { T3Thread } from "../model/Agent";
 import { isLocalT3Ref, type T3ThreadRef } from "../model/Note";
+import { BUFFER_ROOT_ID, TREE_ROOT_ID } from "../model/TreeNode";
 import type { T3StateAction } from "../services/T3Service";
 
 export async function openT3Chat(state: AppViewState, threadId: string): Promise<void> {
@@ -85,9 +86,21 @@ export async function addBufferNote(state: AppViewState, text: string): Promise<
   triage.recordBufferCapture(created);
   if (created.type_name === "TaskItem") {
     treeActions.revealAndSelect(state, created.id, { focusTree: true });
+    const pathChain: string[] = [];
+    let cur = state.getTreeNode(created.parent_id);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.title) pathChain.unshift(cur.title);
+      if (!cur.parentId || cur.parentId === TREE_ROOT_ID || cur.parentId === BUFFER_ROOT_ID) {
+        break;
+      }
+      cur = state.getTreeNode(cur.parentId);
+    }
+    const dest = pathChain.length > 0 ? pathChain.join(" › ") : "tree";
     noteActions.setStatusBanner(
       state,
-      { kind: "info", message: `Added to tree: ${created.title}` },
+      { kind: "info", message: `Added to ${dest}: ${created.title}` },
       2500
     );
   }

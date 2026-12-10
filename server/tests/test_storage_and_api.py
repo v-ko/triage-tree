@@ -56,6 +56,170 @@ def test_buffer_capture_routes_only_to_a_unique_project(tmp_path: Path) -> None:
             assert note["content"]["text"] == text
 
 
+def test_buffer_capture_nested_folders_and_state_tags(tmp_path: Path) -> None:
+    # Seed TriageTree project + an archived OldUI child folder so SQLite loads it into the app.
+    seed_storage = StorageService(tmp_path)
+    seed_storage.start()
+    try:
+        tt_seed = seed_storage.add_folder("TriageTree", is_project=True)
+        seed_storage.add_folder(
+            "OldUI", parent_id=tt_seed.id, archived_at="2026-12-01T00:00:00+00:00"
+        )
+    finally:
+        seed_storage.stop()
+
+    app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app) as client:
+        tt = {"id": tt_seed.id}
+        ui = client.post("/api/folders", json={"title": "UI", "parent_id": tt["id"]}).json()
+        modals = client.post("/api/folders", json={"title": "Modals", "parent_id": ui["id"]}).json()
+
+        # Nested project under a plain root folder + a standalone plain root folder.
+        secondary = client.post("/api/folders", json={"title": "Secondary"}).json()
+        recorder = client.post(
+            "/api/folders",
+            json={"title": "DesktopRecorder", "is_project": True, "parent_id": secondary["id"]},
+        ).json()
+        audio = client.post(
+            "/api/folders", json={"title": "Audio", "parent_id": recorder["id"]}
+        ).json()
+        vii = client.post("/api/folders", json={"title": "Vii"}).json()
+        research = client.post("/api/folders", json={"title": "Research", "parent_id": vii["id"]}).json()
+
+        # 1. Example from issue: TriageTree:UI: item [ready]
+        r1 = client.post("/api/buffer", json={"text": "TriageTree:UI: item [ready]"}).json()
+        assert r1["type_name"] == "TaskItem"
+        assert r1["parent_id"] == ui["id"]
+        assert r1["title"] == "item"
+        assert r1["description"] == ""
+        assert r1["status"] == "ready"
+        assert r1["frozen"] is False
+
+        # 2. Deeper nesting + case-insensitivity + spaces around colons + description + state tag
+        r2 = client.post(
+            "/api/buffer",
+            json={"text": "triagetree : ui : modals : Close on Escape [in progress]; Respect dirty form"},
+        ).json()
+        assert r2["type_name"] == "TaskItem"
+        assert r2["parent_id"] == modals["id"]
+        assert r2["title"] == "Close on Escape"
+        assert r2["description"] == "Respect dirty form"
+        assert r2["status"] == "in-progress"
+
+        # 3. Leading state tag, trailing description state tag, aliases, and combined [ready] [hot]
+        r3 = client.post("/api/buffer", json={"text": "TriageTree:UI: [qa] Check contrast [hot]"}).json()
+        assert r3["parent_id"] == ui["id"]
+        assert r3["title"] == "Check contrast"
+        assert r3["status"] == "qa-needed"
+        assert r3["metadata"].get("hot") == "true"
+        assert r3["frozen"] is False
+
+        r4 = client.post(
+            "/api/buffer",
+            json={"text": "TriageTree:UI: Keyboard focus; Verify tab order [review]"},
+        ).json()
+        assert r4["parent_id"] == ui["id"]
+        assert r4["title"] == "Keyboard focus"
+        assert r4["description"] == "Verify tab order"
+        assert r4["status"] == "review-needed"
+
+        r5 = client.post(
+            "/api/buffer",
+            json={"text": "TriageTree:UI: Defer animation [frozen]"},
+        ).json()
+        assert r5["parent_id"] == ui["id"]
+        assert r5["title"] == "Defer animation"
+        assert r5["status"] == ""
+        assert r5["frozen"] is True
+        assert "hot" not in r5["metadata"]
+
+        r6 = client.post(
+            "/api/buffer",
+            json={"text": "TriageTree:UI: Clean draft [draft]; [done]"},
+        ).json()
+        assert r6["parent_id"] == ui["id"]
+        assert r6["title"] == "Clean draft"
+        assert r6["description"] == ""
+        assert r6["status"] == "done"
+
+        # 4. Nested project reachable both directly and through its root folder; plain root folder works
+        r7 = client.post(
+            "/api/buffer", json={"text": "DesktopRecorder:Audio: Fix clipping [wip]"}
+        ).json()
+        assert r7["parent_id"] == audio["id"]
+        assert r7["title"] == "Fix clipping"
+        assert r7["status"] == "in-progress"
+
+        r8 = client.post(
+            "/api/buffer", json={"text": "Secondary:DesktopRecorder:Audio: Add mic gain [rejected]"}
+        ).json()
+        assert r8["parent_id"] == audio["id"]
+        assert r8["title"] == "Add mic gain"
+        assert r8["status"] == "rejected"
+
+        r9 = client.post(
+            "/api/buffer", json={"text": "Vii:Research: Read paper [ready]"}
+        ).json()
+        assert r9["parent_id"] == research["id"]
+        assert r9["title"] == "Read paper"
+        assert r9["status"] == "ready"
+
+        # 5. Colons inside title/description, semicolon guards, and non-tag brackets are preserved
+        r10 = client.post(
+            "/api/buffer",
+            json={"text": "TriageTree:UI: Fix error: timeout [v2] [ready]; url: https://example.com"},
+        ).json()
+        assert r10["parent_id"] == ui["id"]
+        assert r10["title"] == "Fix error: timeout [v2]"
+        assert r10["description"] == "url: https://example.com"
+        assert r10["status"] == "ready"
+
+        r11 = client.post(
+            "/api/buffer",
+            json={"text": "TriageTree: Allow [ready] badge in buffer; [ready] stays in description"},
+        ).json()
+        assert r11["parent_id"] == tt["id"]
+        assert r11["title"] == "Allow [ready] badge in buffer"
+        assert r11["description"] == "[ready] stays in description"
+        assert r11["status"] == ""
+
+        r12 = client.post(
+            "/api/buffer",
+            json={"text": "TriageTree:UI: array[done]; UI: keep colon after semicolon"},
+        ).json()
+        assert r12["parent_id"] == ui["id"]
+        assert r12["title"] == "array[done]"
+        assert r12["description"] == "UI: keep colon after semicolon"
+        assert r12["status"] == ""
+
+        # Archived subfolder is not descended into (stays as literal title under parent)
+        r13 = client.post(
+            "/api/buffer", json={"text": "TriageTree:OldUI: Legacy tweak"}
+        ).json()
+        assert r13["type_name"] == "TaskItem"
+        assert r13["parent_id"] == tt["id"]
+        assert r13["title"] == "OldUI: Legacy tweak"
+
+        # 6. Non-root plain folder, tag-only titles, plain notes, and ambiguous child folders stay in Buffer
+        for text in (
+            "UI: stray capture",
+            "TriageTree: [ready]",
+            "TriageTree:UI: [ready]",
+            "Vii:Research: [ready]",
+            "Plain buffer note [ready]",
+        ):
+            note = client.post("/api/buffer", json={"text": text}).json()
+            assert note["type_name"] == "Note" and note["parent_id"] == BUFFER_ROOT_ID
+            assert note["content"]["text"] == text
+
+        client.post("/api/folders", json={"title": "ui", "parent_id": tt["id"]}).raise_for_status()
+        ambig = client.post(
+            "/api/buffer", json={"text": "TriageTree:UI: Ambiguous child [ready]"}
+        ).json()
+        assert ambig["type_name"] == "Note" and ambig["parent_id"] == BUFFER_ROOT_ID
+        assert ambig["content"]["text"] == "TriageTree:UI: Ambiguous child [ready]"
+
+
 def test_import_buffer_notes_migration_and_sqlite_roundtrip(tmp_path: Path) -> None:
     # 1. Start app with fresh SQLite DB and import a nested tree + buffer notes
     app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
