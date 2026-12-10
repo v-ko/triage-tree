@@ -902,6 +902,12 @@ export class AppViewState {
     );
   }
 
+  isKanbanCardHiddenPrivate(card: KanbanCardViewState): boolean {
+    if (!this.hidePrivate) return false;
+    const taskId = card.linkedTaskItemId;
+    return Boolean(taskId && this.isEffectivelyPrivate(taskId));
+  }
+
   get kanbanColumns(): KanbanColumnViewState[] {
     return TreeNode.sortByRank(Array.from(this.kanbanColumnsById.values()));
   }
@@ -909,6 +915,7 @@ export class AppViewState {
   get kanbanCardsByColumnId(): Map<string, KanbanCardViewState[]> {
     const map = new Map<string, KanbanCardViewState[]>();
     for (const card of this.kanbanCardsById.values()) {
+      if (this.isKanbanCardHiddenPrivate(card)) continue;
       let bucket = map.get(card.columnId);
       if (!bucket) {
         bucket = [];
@@ -1166,6 +1173,7 @@ export class AppViewState {
   get kanbanLinkedTaskIds(): Set<string> {
     const ids = new Set<string>();
     for (const card of this.kanbanCardsById.values()) {
+      if (this.isKanbanCardHiddenPrivate(card)) continue;
       const taskId = card.linkedTaskItemId;
       if (taskId) ids.add(taskId);
     }

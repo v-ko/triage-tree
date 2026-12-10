@@ -307,6 +307,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                       const canMarkDone = Boolean(linkedTask && !linkedTask.isPeriodicSelf);
                       const displayTitle = linkedTask?.title || card.title;
                       const isSelected = Boolean(linkedTaskId && state.selectedId === linkedTaskId);
+                      const isPrivate = Boolean(
+                        linkedTaskId && state.isEffectivelyPrivate(linkedTaskId)
+                      );
                       const cDropCls =
                         cardDrop && cardDrop.cardId === card.id
                           ? `card-drop-${cardDrop.position}`
@@ -316,7 +319,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                         <div
                           key={card.id}
                           data-linked-id={linkedTaskId ?? undefined}
-                          className={`kanban-card ${cDropCls} ${linkedTaskId ? "linked" : ""} ${isSelected ? "selected" : ""}`}
+                          className={`kanban-card ${cDropCls} ${linkedTaskId ? "linked" : ""} ${isSelected ? "selected" : ""} ${isPrivate ? "is-private" : ""}`}
                           draggable={!isEditingCard}
                           onDragStart={(e) => {
                             if (isEditingCard) {

@@ -2359,6 +2359,134 @@ async function run() {
     })()`);
     assert.equal(kanbanScrollWorked, true, "Clicking linked Kanban card must scroll its TreeRow into view");
 
+    // Private flag (direct or inherited from an ancestor) hides linked Kanban cards, updates column counts, and excludes them from Priority's Kanban count
+    // taskA is already selected from clicking its linked Kanban card above
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`
+        ),
+      "taskA selected before marking private"
+    );
+    await page.press("p");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.kanban-card.linked.is-private[data-linked-id="${taskA}"]'))`
+        ),
+      "taskA Kanban card marked private while visible"
+    );
+    await page.click(".priority-info-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.priority-policy-hint')?.textContent?.includes('2 on Kanban'))`
+        ),
+      "Priority policy hint counts both visible Kanban cards"
+    );
+    await page.click('.tree-header button[aria-label*="private trees" i]');
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const todayCol = [...document.querySelectorAll('.kanban-col')].find(
+            (c) => c.querySelector('.kanban-col-title')?.textContent === 'Today'
+          );
+          return Boolean(
+            todayCol &&
+            !document.querySelector('.kanban-card.linked[data-linked-id="${taskA}"]') &&
+            todayCol.querySelector('.kanban-col-count')?.textContent === '1' &&
+            [...todayCol.querySelectorAll('.kanban-card-title')].some((el) => el.textContent === 'Daily standup') &&
+            document.querySelector('.priority-policy-hint')?.textContent?.includes('1 on Kanban')
+          );
+        })()`),
+      "hiding private items hides private Kanban card, updates column count, and excludes it from Priority Kanban count"
+    );
+    await page.click('.tree-header button[aria-label*="private trees" i]');
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const todayCol = [...document.querySelectorAll('.kanban-col')].find(
+            (c) => c.querySelector('.kanban-col-title')?.textContent === 'Today'
+          );
+          return Boolean(
+            todayCol &&
+            document.querySelector('.kanban-card.linked[data-linked-id="${taskA}"]') &&
+            todayCol.querySelector('.kanban-col-count')?.textContent === '2'
+          );
+        })()`),
+      "showing private items restores private Kanban card and column count"
+    );
+    // Clear private on taskA, then verify ancestor privacy hides linked child cards on Kanban too
+    await page.click(`#treePane .row[data-id="${taskA}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`
+        ),
+      "taskA selected before clearing private"
+    );
+    await page.press("p");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.kanban-card.linked.is-private[data-linked-id="${taskA}"]')`
+        ),
+      "taskA private flag cleared"
+    );
+    await page.click(`#treePane .row[data-id="${projectId}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${projectId}"]')?.classList.contains('selected') &&
+           !document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`
+        ),
+      "projectId single-selected before marking private"
+    );
+    await page.press("p");
+    await page.click('.tree-header button[aria-label*="private trees" i]');
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const todayCol = [...document.querySelectorAll('.kanban-col')].find(
+            (c) => c.querySelector('.kanban-col-title')?.textContent === 'Today'
+          );
+          return Boolean(
+            todayCol &&
+            !document.querySelector('.kanban-card.linked[data-linked-id="${taskA}"]') &&
+            !document.querySelector('.kanban-card.linked[data-linked-id="${taskB}"]') &&
+            todayCol.querySelector('.kanban-col-count')?.textContent === '1'
+          );
+        })()`),
+      "hiding private parent folder hides descendant linked Kanban cards"
+    );
+    await page.click('.tree-header button[aria-label*="private trees" i]');
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.kanban-card.linked[data-linked-id="${taskA}"]')) &&
+           Boolean(document.querySelector('.kanban-card.linked[data-linked-id="${taskB}"]'))`
+        ),
+      "unhiding private parent folder restores descendant Kanban cards"
+    );
+    await page.click(`#treePane .row[data-id="${projectId}"] .row-title`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${projectId}"]')?.classList.contains('selected')`
+        ),
+      "projectId selected before clearing private"
+    );
+    await page.press("p");
+    await page.click(".priority-info-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.priority-policy-box') &&
+           !document.querySelector('#treePane .row[data-id="${projectId}"]')?.classList.contains('is-private')`
+        ),
+      "cleared parent private flag and closed Priority policy box"
+    );
+
     // Kanban make-done button appears on linked cards (not standalone cards), marks item done & removes card atomically
     const kanbanButtonsOk = await page.evaluate(`(() => {
       const standalone = [...document.querySelectorAll('.kanban-card:not(.linked)')].find(
