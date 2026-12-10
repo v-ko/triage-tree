@@ -720,3 +720,165 @@ def test_project_workspace_sivkit_delta_triggers_worktree_refresh(tmp_path: Path
             time.sleep(0.05)
             slot = _read_primary()
         assert slot is None
+
+
+def test_dispatch_prompt_mentions_child_issues_succinctly(tmp_path: Path) -> None:
+    """Assigning or dispatching an issue mentions open child issues succinctly as work to address/consider."""
+    bridge = _FakeT3Bridge()
+    app = create_app(data_dir=tmp_path, t3_bridge=bridge)
+
+    with TestClient(app) as client:
+        parent = client.post(
+            "/api/items",
+            json={"title": "Parent Epic", "status": "ready", "description": "Top-level goal."},
+        ).json()
+
+        # 1. No children -> no Child issues section
+        client.post(
+            f"/api/items/{parent['id']}/assign",
+            json={
+                "assignee": "t3-thread://v2/env-test/ag-child-1",
+                "assignee_title": "Ivan",
+                "notify": True,
+            },
+        )
+        assert bridge.sent_prompts[-1][0] == "ag-child-1"
+        assert "Child issues" not in bridge.sent_prompts[-1][1]
+
+        # 2. Add mix of active, nested, done, rejected, archived, frozen, and Note children
+        c_ready = client.post(
+            "/api/items",
+            json={
+                "parent_id": parent["id"],
+                "title": "Add keyboard shortcut",
+                "status": "ready",
+                "description": "Bind Ctrl+K in the tree view.\nSupport Escape to close.",
+            },
+        ).json()
+        c_draft = client.post(
+            "/api/items",
+            json={
+                "parent_id": parent["id"],
+                "title": "Handle empty query edge case",
+                "status": "",
+            },
+        ).json()
+        c_grand = client.post(
+            "/api/items",
+            json={
+                "parent_id": c_draft["id"],
+                "title": "Show friendly placeholder",
+                "status": "in-progress",
+                "description": "x" * 200,
+            },
+        ).json()
+        c_frozen = client.post(
+            "/api/items",
+            json={
+                "parent_id": parent["id"],
+                "title": "Optional fuzzy matching",
+                "status": "",
+                "frozen": True,
+            },
+        ).json()
+        c_done = client.post(
+            "/api/items",
+            json={
+                "parent_id": parent["id"],
+                "title": "Already finished step",
+                "status": "done",
+            },
+        ).json()
+        c_rejected = client.post(
+            "/api/items",
+            json={
+                "parent_id": parent["id"],
+                "title": "Discarded approach",
+                "status": "rejected",
+            },
+        ).json()
+        c_archived = client.post(
+            "/api/items",
+            json={
+                "parent_id": parent["id"],
+                "title": "Archived subtask",
+                "status": "ready",
+                "archived_at": "2026-12-01T00:00:00Z",
+            },
+        ).json()
+        # Non-issue Note child should not appear under Child issues
+        client.post(
+            "/api/notes",
+            json={"parent_id": parent["id"], "text": "Plain scratch note"},
+        )
+
+        # Dispatch prompt
+        d = client.post(f"/api/items/{parent['id']}/dispatch", json={"kind": "implement"})
+        assert d.status_code == 200
+        prompt = d.json()["prompt"]
+
+        assert "Child issues (to address/consider):" in prompt
+        assert (
+            f"- `{c_ready['id']}` [ready] Add keyboard shortcut — Bind Ctrl+K in the tree view. Support Escape to close."
+            in prompt
+        )
+        assert f"- `{c_draft['id']}` Handle empty query edge case" in prompt
+        assert f"  - `{c_grand['id']}` [in-progress] Show friendly placeholder — {'x' * 119}…" in prompt
+        assert f"- `{c_frozen['id']}` [frozen] Optional fuzzy matching" in prompt
+
+        # Excluded: done, rejected, archived, plain notes
+        assert c_done["id"] not in prompt
+        assert "Already finished step" not in prompt
+        assert c_rejected["id"] not in prompt
+        assert "Discarded approach" not in prompt
+        assert c_archived["id"] not in prompt
+        assert "Archived subtask" not in prompt
+        assert "Plain scratch note" not in prompt
+
+        # Order: Description -> Child issues -> directive
+        assert prompt.index("Description:") < prompt.index("Child issues (to address/consider):")
+        assert prompt.index("Child issues (to address/consider):") < prompt.index(
+            "Please start implementing this issue."
+        )
+        # Sibling rank order preserved
+        assert prompt.index(c_ready["id"]) < prompt.index(c_draft["id"]) < prompt.index(c_grand["id"]) < prompt.index(c_frozen["id"])
+
+        # 3. assign-new-agent with notify=True includes the exact same child issues section
+        spawn = client.post(
+            f"/api/items/{parent['id']}/assign-new-agent",
+            json={"title": "Maria", "notify": True},
+        )
+        assert spawn.status_code == 200
+        new_tid = spawn.json()["thread_id"]
+        assert bridge.sent_prompts[-1] == (new_tid, prompt)
+
+
+def test_dispatch_prompt_caps_large_child_issue_lists(tmp_path: Path) -> None:
+    """Very large child issue lists are capped succinctly with a remaining count line."""
+    bridge = _FakeT3Bridge()
+    app = create_app(data_dir=tmp_path, t3_bridge=bridge)
+
+    with TestClient(app) as client:
+        parent = client.post(
+            "/api/items",
+            json={"title": "Mega Epic", "status": "ready"},
+        ).json()
+        for idx in range(27):
+            client.post(
+                "/api/items",
+                json={"parent_id": parent["id"], "title": f"Subtask {idx + 1}", "status": "ready"},
+            )
+        client.post(
+            f"/api/items/{parent['id']}/assign",
+            json={
+                "assignee": "t3-thread://v2/env-test/ag-cap-1",
+                "assignee_title": "Petar",
+                "notify": True,
+            },
+        )
+        prompt = bridge.sent_prompts[-1][1]
+        assert "Subtask 1" in prompt
+        assert "Subtask 25" in prompt
+        assert "Subtask 26" not in prompt
+        assert "- …and 2 more child issues" in prompt
+

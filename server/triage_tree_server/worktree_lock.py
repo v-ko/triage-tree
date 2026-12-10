@@ -155,6 +155,69 @@ def _attached_doc_paths(storage: StorageService, item_id: str) -> list[str]:
     return paths
 
 
+_MAX_CHILD_ISSUES_IN_PROMPT = 25
+_MAX_CHILD_DESC_CHARS = 120
+
+
+def _child_issue_lines(storage: StorageService, item_id: str) -> list[str]:
+    """Return succinct bullet lines for open descendant TaskItems under `item_id`."""
+    entries: list[tuple[int, TaskItem]] = []
+    seen: set[str] = {item_id}
+
+    def _walk(parent_id: str, depth: int) -> None:
+        children = [
+            e
+            for e in storage.store.find(type=TreeNode, parent_id=parent_id)
+            if isinstance(e, (TaskItem, Folder))
+        ]
+        children.sort(key=lambda n: (n.rank, n.id))
+        for child in children:
+            if child.id in seen:
+                continue
+            seen.add(child.id)
+            if child.archived_at:
+                continue
+            if isinstance(child, TaskItem):
+                if child.status == "rejected":
+                    continue
+                if child.status == "done":
+                    _walk(child.id, depth)
+                    continue
+                entries.append((depth, child))
+                _walk(child.id, depth + 1)
+            elif isinstance(child, Folder):
+                if child.done:
+                    continue
+                _walk(child.id, depth)
+
+    _walk(item_id, 0)
+    if not entries:
+        return []
+
+    lines: list[str] = []
+    shown = entries[:_MAX_CHILD_ISSUES_IN_PROMPT]
+    for depth, child in shown:
+        indent = "  " * depth
+        tags: list[str] = []
+        if child.status:
+            tags.append(child.status)
+        if child.frozen:
+            tags.append("frozen")
+        tag_part = f"[{', '.join(tags)}] " if tags else ""
+        title = " ".join(child.title.split()) or "(untitled)"
+        desc = " ".join(child.description.split())
+        if len(desc) > _MAX_CHILD_DESC_CHARS:
+            desc = desc[: _MAX_CHILD_DESC_CHARS - 1].rstrip() + "…"
+        desc_part = f" — {desc}" if desc else ""
+        lines.append(f"{indent}- `{child.id}` {tag_part}{title}{desc_part}")
+
+    remaining = len(entries) - len(shown)
+    if remaining > 0:
+        noun = "issue" if remaining == 1 else "issues"
+        lines.append(f"- …and {remaining} more child {noun}")
+    return lines
+
+
 def format_dispatch_prompt(
     storage: StorageService,
     item: TaskItem,
@@ -162,12 +225,13 @@ def format_dispatch_prompt(
     *,
     locked_by_other_title: str | None = None,
 ) -> str:
-    """Build the standardized next-action prompt, including attached docs and lock notices."""
+    """Build the standardized next-action prompt, including child issues, attached docs, and lock notices."""
     resolved_kind = kind if kind in VALID_DISPATCH_KINDS else "next-step"
     chain = [*storage.get_ancestor_chain(item.parent_id), item.title]
     chain = [c for c in chain if c]
     open_blockers = _open_blocker_titles(storage, item)
     attached_docs = _attached_doc_paths(storage, item.id)
+    child_issue_lines = _child_issue_lines(storage, item.id)
 
     lines = [_INTRO_BY_KIND[resolved_kind].format(id=item.id, title=item.title)]
     if len(chain) > 1:
@@ -178,6 +242,8 @@ def format_dispatch_prompt(
         lines.append(f"Attached docs: {', '.join(attached_docs)}")
     if item.description.strip():
         lines.extend(["", "Description:", item.description.strip()])
+    if child_issue_lines:
+        lines.extend(["", "Child issues (to address/consider):", *child_issue_lines])
 
     if resolved_kind == "review":
         review_docs = [p for p in attached_docs if p.lower().endswith(".review.md")]
