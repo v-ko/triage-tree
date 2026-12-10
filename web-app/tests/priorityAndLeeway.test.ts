@@ -11,6 +11,7 @@ import {
   computeNudgedImportance,
   computeValidNudgedLocal,
   effectiveQueueImportance,
+  parseLeewaySortMode,
   partitionPriorityQueue,
   type PriorityQueueSortable,
 } from "../src/model/priorityQueue.ts";
@@ -143,8 +144,9 @@ test("priority queue uses Horizon to split Actionable vs Leeway without hiding i
   const raw: Array<[string, number, string]> = [
     ["a-mid", 5.5, ""],
     ["a-within-1w", 8.0, "2026-04-15"], // within 1w horizon -> actionable by importance
-    ["l-far", 9.5, "2026-05-01"], // beyond 1w -> Leeway group (later)
-    ["l-sooner", 4.5, "2026-04-20"], // beyond 1w -> Leeway group (earlier, ranks first!)
+    ["l-far", 9.5, "2026-05-01"], // beyond 1w -> Leeway group (later, higher importance)
+    ["l-sooner", 4.5, "2026-04-20"], // beyond 1w -> Leeway group (earlier, lower importance)
+    ["l-tie-later", 4.5, "2026-04-28"], // beyond 1w -> same importance as l-sooner, later leeway
     ["low-rated", 2.5, ""],
     ["low-unrated", 0, ""], // stored 0, positioned at 1.00
     ["low-far", 3.0, "2026-05-10"], // below threshold -> stays in single below-threshold list (never hidden)
@@ -153,6 +155,7 @@ test("priority queue uses Horizon to split Actionable vs Leeway without hiding i
     makeQueueEntry(id, imp, leeway, today, weekCutoff, idx)
   );
 
+  // Default Leeway sort ("leeway"): earliest leeway first
   const zones = partitionPriorityQueue(entries, 4.0);
   assert.deepEqual(
     zones.actionable.map((e) => e.id),
@@ -160,13 +163,33 @@ test("priority queue uses Horizon to split Actionable vs Leeway without hiding i
   );
   assert.deepEqual(
     zones.upcoming.map((e) => e.id),
-    ["l-sooner", "l-far"]
+    ["l-sooner", "l-tie-later", "l-far"]
   );
   assert.deepEqual(
     zones.belowThreshold.map((e) => e.id),
     ["low-far", "low-rated", "low-unrated"]
   );
   assert.equal(zones.belowThreshold[2].queueImportance, 1.0);
+
+  // Priority sort ("priority"): Leeway items ordered by importance desc, tie-breaking by earliest leeway
+  const byPriority = partitionPriorityQueue(entries, 4.0, "priority");
+  assert.deepEqual(
+    byPriority.actionable.map((e) => e.id),
+    ["a-within-1w", "a-mid"]
+  );
+  assert.deepEqual(
+    byPriority.upcoming.map((e) => e.id),
+    ["l-far", "l-sooner", "l-tie-later"]
+  );
+  assert.deepEqual(
+    byPriority.belowThreshold.map((e) => e.id),
+    ["low-far", "low-rated", "low-unrated"]
+  );
+
+  // Persisted sort mode parser accepts only valid modes
+  assert.equal(parseLeewaySortMode("leeway"), "leeway");
+  assert.equal(parseLeewaySortMode("priority"), "priority");
+  assert.equal(parseLeewaySortMode("invalid"), undefined);
 });
 
 test("review eligibility includes bare periodic hosts and unrated periodic template children", () => {

@@ -5,6 +5,10 @@ import {
   PriorityHorizon,
 } from "../model/TaskItem";
 import {
+  parseLeewaySortMode,
+  type LeewaySortMode,
+} from "../model/priorityQueue";
+import {
   parsePriorityFormula,
   type PriorityFormulaId,
 } from "../model/priorityScore";
@@ -29,6 +33,7 @@ export interface PersistedUiState {
   priorityHorizon: PriorityHorizon;
   priorityFormula: PriorityFormulaId;
   priorityMinScore: number;
+  priorityLeewaySort: LeewaySortMode;
   combinePriorityColumn: boolean;
 }
 
@@ -94,6 +99,8 @@ export function loadUiState(): LoadedUiState {
       if (typeof parsed.priorityMinScore === "number" && Number.isFinite(parsed.priorityMinScore)) {
         values.priorityMinScore = Math.round(Math.max(0, Math.min(10, parsed.priorityMinScore)) * 10) / 10;
       }
+      const leewaySort = parseLeewaySortMode(parsed.priorityLeewaySort);
+      if (leewaySort) values.priorityLeewaySort = leewaySort;
       if (typeof parsed.combinePriorityColumn === "boolean") {
         values.combinePriorityColumn = parsed.combinePriorityColumn;
       }
@@ -131,6 +138,7 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     priorityHorizon: state.priorityHorizon,
     priorityFormula: state.priorityFormula,
     priorityMinScore: state.priorityMinScore,
+    priorityLeewaySort: state.priorityLeewaySort,
     combinePriorityColumn: state.combinePriorityColumn,
   };
 }

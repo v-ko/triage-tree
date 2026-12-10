@@ -6,7 +6,7 @@ import { action } from "sivkit/registries/Action";
 import type { AppViewState, ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
 import { Folder } from "../model/Folder";
-import { computeValidNudgedLocal } from "../model/priorityQueue";
+import { computeValidNudgedLocal, type LeewaySortMode } from "../model/priorityQueue";
 import type { PriorityFormulaId } from "../model/priorityScore";
 import {
   BUFFER_ROOT_ID,
@@ -100,7 +100,13 @@ class PriorityActions {
     id: string,
     direction: "up" | "down"
   ): number | null {
-    const ladder = state.priorityQueueZones.importanceLadder.map((e) => ({
+    const zones = state.priorityQueueZones;
+    const isUpcoming = zones.upcoming.some((e) => e.id === id);
+    const ladderEntries =
+      isUpcoming && state.priorityLeewaySort === "priority"
+        ? [...zones.upcoming, ...zones.belowThreshold]
+        : zones.importanceLadder;
+    const ladder = ladderEntries.map((e) => ({
       id: e.id,
       score: e.queueImportance,
       belowThreshold: e.zone === "belowThreshold",
@@ -150,6 +156,11 @@ class PriorityActions {
   @action
   setPriorityMinScore(state: AppViewState, minScore: number): void {
     state.priorityMinScore = Math.round(Math.max(0, Math.min(10, minScore)) * 10) / 10;
+  }
+
+  @action
+  setPriorityLeewaySort(state: AppViewState, sort: LeewaySortMode): void {
+    state.priorityLeewaySort = sort;
   }
 }
 

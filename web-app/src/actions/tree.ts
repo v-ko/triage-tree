@@ -10,6 +10,7 @@ import {
   Note,
   splitNoteTitleAndBody,
 } from "../model/Note";
+import type { LeewaySortMode } from "../model/priorityQueue";
 import type { PriorityFormulaId } from "../model/priorityScore";
 import {
   clearSelectionState,
@@ -1210,6 +1211,11 @@ class TreeActions {
   @action
   setPriorityMinScore(state: AppViewState, minScore: number): void {
     priorityActions.setPriorityMinScore(state, minScore);
+  }
+
+  @action
+  setPriorityLeewaySort(state: AppViewState, sort: LeewaySortMode): void {
+    priorityActions.setPriorityLeewaySort(state, sort);
   }
 
   @action

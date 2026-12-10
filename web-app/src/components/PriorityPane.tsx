@@ -68,6 +68,14 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     score: e.queueImportance,
     belowThreshold: e.zone === "belowThreshold",
   }));
+  const upcomingLadderItems =
+    state.priorityLeewaySort === "priority"
+      ? [...upcoming, ...belowThreshold].map((e) => ({
+          id: e.id,
+          score: e.queueImportance,
+          belowThreshold: e.zone === "belowThreshold",
+        }))
+      : null;
 
   const orderSignature = all
     .map((e) => `${e.id}:${e.zone}:${e.queueImportance}`)
@@ -392,7 +400,10 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
       : parentMultiplier !== 1 && localImportance !== null
         ? `Effective ${impLabel} (local ×${formatImportance(localImportance)} × parent ${formatImportance(parentMultiplier)})`
         : `Importance ${impLabel}`;
-    const showNudgeControls = isSelected && zone !== "upcoming";
+    const showNudgeControls =
+      isSelected && (zone !== "upcoming" || state.priorityLeewaySort === "priority");
+    const cardLadder =
+      zone === "upcoming" && upcomingLadderItems ? upcomingLadderItems : ladderItems;
     const nudgeOpts = showNudgeControls
       ? {
           parentMultiplier,
@@ -403,11 +414,11 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     const canNudgeUp =
       showNudgeControls &&
       nudgeOpts !== null &&
-      computeValidNudgedLocal(ladderItems, item.id, "up", state.priorityMinScore, nudgeOpts) !== null;
+      computeValidNudgedLocal(cardLadder, item.id, "up", state.priorityMinScore, nudgeOpts) !== null;
     const canNudgeDown =
       showNudgeControls &&
       nudgeOpts !== null &&
-      computeValidNudgedLocal(ladderItems, item.id, "down", state.priorityMinScore, nudgeOpts) !== null;
+      computeValidNudgedLocal(cardLadder, item.id, "down", state.priorityMinScore, nudgeOpts) !== null;
     const canSendToKanban = !isNoteCandidate && !isFolderEntry;
 
     return (
@@ -804,8 +815,8 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               </li>
               <li>
                 <strong>Leeway (≥ threshold):</strong> items with leeway beyond{" "}
-                <strong>{activeHorizonLabel}</strong>, ordered by earliest leeway first (never
-                hidden — freeze long-horizon items you don&apos;t want shown).
+                <strong>{activeHorizonLabel}</strong>, sorted by earliest leeway or priority
+                (never hidden — freeze long-horizon items you don&apos;t want shown).
               </li>
               <li>
                 <strong>Below threshold:</strong> dimmed items under the cutoff line, ranked by{" "}
@@ -865,10 +876,44 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               {(upcoming.length > 0 || (showInsertLine && previewZone === "upcoming")) && (
                 <>
                   <div className="priority-section-divider is-upcoming">
-                    <span className="priority-section-label">
-                      Leeway · beyond {activeHorizonLabel}
+                    <span className="priority-section-title">
+                      <span className="priority-section-label">
+                        Leeway · beyond {activeHorizonLabel}
+                      </span>
+                      <span className="priority-section-count">{upcoming.length}</span>
                     </span>
-                    <span className="priority-section-count">{upcoming.length}</span>
+                    <div
+                      className="priority-leeway-sort"
+                      role="group"
+                      aria-label="Sort leeway items"
+                    >
+                      <button
+                        type="button"
+                        className={`priority-leeway-sort-btn ${state.priorityLeewaySort === "leeway" ? "active" : ""}`}
+                        aria-pressed={state.priorityLeewaySort === "leeway"}
+                        data-leeway-sort="leeway"
+                        title="Sort Leeway items by earliest leeway date"
+                        onClick={() => {
+                          clearPin(false);
+                          treeActions.setPriorityLeewaySort(state, "leeway");
+                        }}
+                      >
+                        Leeway
+                      </button>
+                      <button
+                        type="button"
+                        className={`priority-leeway-sort-btn ${state.priorityLeewaySort === "priority" ? "active" : ""}`}
+                        aria-pressed={state.priorityLeewaySort === "priority"}
+                        data-leeway-sort="priority"
+                        title="Sort Leeway items by priority (importance)"
+                        onClick={() => {
+                          clearPin(false);
+                          treeActions.setPriorityLeewaySort(state, "priority");
+                        }}
+                      >
+                        Priority
+                      </button>
+                    </div>
                   </div>
                   {renderZone(upcoming, "upcoming")}
                 </>

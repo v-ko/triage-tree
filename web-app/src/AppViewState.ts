@@ -55,6 +55,7 @@ import {
 import {
   classifyLeewayForHorizon,
   partitionPriorityQueue,
+  type LeewaySortMode,
   type PriorityQueueSortable,
   type PriorityQueueZone,
 } from "./model/priorityQueue";
@@ -271,6 +272,7 @@ export class AppViewState {
   priorityHorizon: PriorityHorizon = "2w";
   priorityFormula: PriorityFormulaId = "z";
   priorityMinScore: number = 0;
+  priorityLeewaySort: LeewaySortMode = "leeway";
   combinePriorityColumn: boolean = false;
 
   detailOpen: boolean = false;
@@ -307,6 +309,7 @@ export class AppViewState {
     if (v.priorityHorizon !== undefined) this.priorityHorizon = v.priorityHorizon;
     if (v.priorityFormula !== undefined) this.priorityFormula = v.priorityFormula;
     if (v.priorityMinScore !== undefined) this.priorityMinScore = v.priorityMinScore;
+    if (v.priorityLeewaySort !== undefined) this.priorityLeewaySort = v.priorityLeewaySort;
     if (v.combinePriorityColumn !== undefined) {
       this.combinePriorityColumn = v.combinePriorityColumn;
     }
@@ -359,6 +362,7 @@ export class AppViewState {
       priorityHorizon: observable,
       priorityFormula: observable,
       priorityMinScore: observable,
+      priorityLeewaySort: observable,
       combinePriorityColumn: observable,
       detailOpen: observable,
       linkingDep: observable,
@@ -1194,7 +1198,7 @@ export class AppViewState {
   /**
    * Partitioned Priority Queue zones (Horizon pushes beyond-cutoff leeway items into the Leeway group; never hides):
    * 1. `actionable` (importance >= threshold, no leeway or leeway <= horizon) — sorted by importance
-   * 2. `upcoming` (importance >= threshold, leeway > horizon) — sorted by earliest leeway asc
+   * 2. `upcoming` (importance >= threshold, leeway > horizon) — sorted by earliest leeway asc or importance desc (`priorityLeewaySort`)
    * 3. `belowThreshold` (importance < threshold) — sorted by importance
    *
    * Also includes the currently focused plain tree Note (if active & unfrozen) as a temporary
@@ -1442,7 +1446,11 @@ export class AppViewState {
       }
     }
 
-    const partitioned = partitionPriorityQueue(candidates, this.priorityMinScore);
+    const partitioned = partitionPriorityQueue(
+      candidates,
+      this.priorityMinScore,
+      this.priorityLeewaySort
+    );
     const actionable = partitioned.actionable.map((e) => ({ ...e, zone: "actionable" as const }));
     const upcoming = partitioned.upcoming.map((e) => ({ ...e, zone: "upcoming" as const }));
     const belowThreshold = partitioned.belowThreshold.map((e) => ({

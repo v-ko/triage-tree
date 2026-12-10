@@ -3,7 +3,7 @@
  *
  * Queue zones (Horizon never hides items; it splits Actionable vs. Leeway):
  * 1. `actionable`: queueImportance >= threshold, no leeway or leeway <= horizonCutoff (ordered by importance desc)
- * 2. `upcoming`: queueImportance >= threshold, leeway > horizonCutoff (ordered by earliest leeway asc)
+ * 2. `upcoming`: queueImportance >= threshold, leeway > horizonCutoff (ordered by earliest leeway asc or importance desc)
  * 3. `belowThreshold`: queueImportance < threshold (ordered by importance desc)
  *
  * Unrated items (stored importance === 0) are positioned at `UNRATED_QUEUE_IMPORTANCE` (1.00)
@@ -22,6 +22,11 @@ import {
 
 export type PriorityQueueZone = "actionable" | "upcoming" | "belowThreshold";
 export type LeewayHorizonBucket = "actionable" | "upcoming";
+export type LeewaySortMode = "leeway" | "priority";
+
+export function parseLeewaySortMode(val: unknown): LeewaySortMode | undefined {
+  return val === "leeway" || val === "priority" ? val : undefined;
+}
 
 export interface PriorityQueueSortable {
   id: string;
@@ -113,7 +118,8 @@ export function compareUpcomingEntries(
 /** Partition Horizon-eligible entries into the 3 queue zones. */
 export function partitionPriorityQueue<T extends PriorityQueueSortable>(
   entries: readonly T[],
-  threshold: number
+  threshold: number,
+  leewaySort: LeewaySortMode = "leeway"
 ): PriorityQueuePartition<T> {
   const thresh = Math.max(0, threshold);
   const actionable: T[] = [];
@@ -131,7 +137,9 @@ export function partitionPriorityQueue<T extends PriorityQueueSortable>(
   }
 
   actionable.sort(compareImportanceEntries);
-  upcoming.sort(compareUpcomingEntries);
+  upcoming.sort(
+    leewaySort === "priority" ? compareImportanceEntries : compareUpcomingEntries
+  );
   belowThreshold.sort(compareImportanceEntries);
 
   return { actionable, upcoming, belowThreshold };
