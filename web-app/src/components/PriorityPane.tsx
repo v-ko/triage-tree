@@ -619,7 +619,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
               <StatusMenuButton
                 state={state}
                 item={item}
-                reviewable={state.reviewableItemIds.has(item.id)}
+                effFrozen={item.isFrozenSelf}
               />
             </div>
           )}

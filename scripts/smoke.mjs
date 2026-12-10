@@ -920,6 +920,13 @@ async function run() {
       "dependency arrow SVG rendered"
     );
 
+    // Draft issue (taskC) keeps its visible yellow draft dot even when rated
+    const taskCDraftVisible = await page.evaluate(`(() => {
+      const btn = document.querySelector('#treePane .row[data-id="${taskC}"] .status-menu-btn.state-draft');
+      return Boolean(btn && !btn.classList.contains('is-subtle') && btn.querySelector('.draft-dot'));
+    })()`);
+    assert.equal(taskCDraftVisible, true, "Active Draft issue must visibly render its yellow draft dot");
+
     // Tree collapse/expand via chevron click + collapsed project child status indicators
     const expandedProjHeight = await page.evaluate(
       `Math.round(document.querySelector('#treePane .row[data-id="${projectId}"]')?.getBoundingClientRect().height || 0)`
@@ -947,15 +954,16 @@ async function run() {
       return {
         hasQa: qaIdx >= 0,
         hasReady: readyIdx >= 0,
-        ordered: qaIdx >= 0 && readyIdx > qaIdx && (draftIdx < 0 || draftIdx > readyIdx),
+        hasDraft: draftIdx >= 0,
+        ordered: qaIdx >= 0 && readyIdx > qaIdx && draftIdx > readyIdx,
         sameHeight: Math.abs(rowHeight - ${expandedProjHeight}) <= 1,
         fitsWidth,
       };
     })()`);
     assert.deepEqual(
       rollupCheck,
-      { hasQa: true, hasReady: true, ordered: true, sameHeight: true, fitsWidth: true },
-      "Collapsed project row must show ordered child status indicators within row height & width"
+      { hasQa: true, hasReady: true, hasDraft: true, ordered: true, sameHeight: true, fitsWidth: true },
+      "Collapsed project row must show ordered child status indicators (including Draft yellow dots) within row height & width"
     );
 
     // Clicking a child status indicator on the collapsed project expands the project and selects that item

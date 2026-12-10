@@ -113,6 +113,9 @@ export function mainProjection(
     for (const id of Array.from(appState.collapsedIds)) {
       if (!appState.getTreeNode(id)) appState.collapsedIds.delete(id);
     }
+    for (const id of Array.from(appState.collapsedKanbanColumnIds)) {
+      if (!appState.kanbanColumnsById.has(id)) appState.collapsedKanbanColumnIds.delete(id);
+    }
   }
 
   const shouldReconcileReview = appState.reviewMode && !delta.isEmpty();
@@ -148,6 +151,7 @@ export function mainProjection(
       }
       if (appState.kanbanColumnsById.has(id)) {
         appState.kanbanColumnsById.delete(id);
+        appState.collapsedKanbanColumnIds.delete(id);
       }
       if (appState.kanbanCardsById.has(id)) {
         appState.kanbanCardsById.delete(id);

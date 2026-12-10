@@ -24,6 +24,14 @@ class KanbanActions {
   }
 
   @action
+  toggleColumnCollapsed(state: AppViewState, colId: string, force?: boolean): void {
+    const isCollapsed = state.collapsedKanbanColumnIds.has(colId);
+    const next = force !== undefined ? force : !isCollapsed;
+    if (next) state.collapsedKanbanColumnIds.add(colId);
+    else state.collapsedKanbanColumnIds.delete(colId);
+  }
+
+  @action
   seedStarterColumns(_state: AppViewState): void {
     const store = triage.storage.store;
     if (store.kanbanColumns().length > 0) return;

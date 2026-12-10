@@ -1083,6 +1083,28 @@ export function isReviewableNode(
   );
 }
 
+/**
+ * True when a non-folder Draft (`status === ""`) should visibly display its
+ * yellow Draft dot on tree rows, priority cards, and collapsed folder rollups.
+ * Independent of importance rating / prism inheritance — rating a Draft or its
+ * enclosing folder does not move its status out of Draft.
+ */
+export function isActiveDraftNode(
+  node: {
+    nodeKind: ItemKind;
+    status: IssueStatus;
+    metadata: Record<string, unknown>;
+  },
+  effFrozen: boolean
+): boolean {
+  return (
+    node.nodeKind !== "folder" &&
+    node.status === "" &&
+    !effFrozen &&
+    String(node.metadata["skip-review"]) !== "true"
+  );
+}
+
 export interface DepRowNode {
   id: string;
   parentId: string;

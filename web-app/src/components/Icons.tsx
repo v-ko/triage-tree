@@ -505,6 +505,38 @@ export const KanbanAddIcon: React.FC = () => (
   </svg>
 );
 
+export const CollapseColumnIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <line x1="5" y1="5" x2="5" y2="19" />
+    <polyline points="14.5 7 9.5 12 14.5 17" />
+    <line x1="9.5" y1="12" x2="20" y2="12" />
+  </svg>
+);
+
+export const ExpandColumnIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <line x1="5" y1="5" x2="5" y2="19" />
+    <polyline points="14.5 7 19.5 12 14.5 17" />
+    <line x1="9" y1="12" x2="19.5" y2="12" />
+  </svg>
+);
+
 export const TomatoIcon: React.FC<{ className?: string; style?: React.CSSProperties }> = ({
   className,
   style,

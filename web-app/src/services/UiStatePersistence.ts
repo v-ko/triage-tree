@@ -20,6 +20,7 @@ export interface PersistedUiState {
   showArchive: boolean;
   kanbanCollapsed: boolean;
   kanbanHeight: number;
+  collapsedKanbanColumnIds: string[];
   sidePane: RightPaneMode;
   bufferCollapsed: boolean;
   bufferWidth: number;
@@ -65,6 +66,11 @@ export function loadUiState(): LoadedUiState {
       if (typeof parsed.kanbanCollapsed === "boolean") values.kanbanCollapsed = parsed.kanbanCollapsed;
       const kh = clampNumber(parsed.kanbanHeight, 120, 900);
       if (kh !== undefined) values.kanbanHeight = kh;
+      if (Array.isArray(parsed.collapsedKanbanColumnIds)) {
+        values.collapsedKanbanColumnIds = parsed.collapsedKanbanColumnIds.filter(
+          (x): x is string => typeof x === "string"
+        );
+      }
       if (parsed.sidePane === "buffer" || parsed.sidePane === "priority" || parsed.sidePane === null) {
         values.sidePane = parsed.sidePane;
       } else if (typeof parsed.bufferCollapsed === "boolean") {
@@ -116,6 +122,7 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     showArchive: state.showArchive,
     kanbanCollapsed: state.kanbanCollapsed,
     kanbanHeight: state.kanbanHeight,
+    collapsedKanbanColumnIds: Array.from(state.collapsedKanbanColumnIds).sort(),
     sidePane: state.sidePane,
     bufferCollapsed: state.bufferCollapsed,
     bufferWidth: state.bufferWidth,

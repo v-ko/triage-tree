@@ -22,6 +22,7 @@ import {
   horizonCutoffIso,
   horizonLabel,
   horizonSpanDays,
+  isActiveDraftNode,
   IssueStatus,
   type ItemKind,
   NodePrismState,
@@ -261,6 +262,7 @@ export class AppViewState {
   showArchive: boolean = false;
   kanbanCollapsed: boolean = false;
   kanbanHeight: number = 230;
+  collapsedKanbanColumnIds: ObservableSet<string> = observable.set();
   sidePane: RightPaneMode = "buffer";
   bufferWidth: number = 340;
   selfName: string = "Me";
@@ -292,6 +294,9 @@ export class AppViewState {
     if (v.showArchive !== undefined) this.showArchive = v.showArchive;
     if (v.kanbanCollapsed !== undefined) this.kanbanCollapsed = v.kanbanCollapsed;
     if (v.kanbanHeight !== undefined) this.kanbanHeight = v.kanbanHeight;
+    if (v.collapsedKanbanColumnIds) {
+      for (const id of v.collapsedKanbanColumnIds) this.collapsedKanbanColumnIds.add(id);
+    }
     if (v.sidePane !== undefined) this.sidePane = v.sidePane;
     else if (v.bufferCollapsed !== undefined) this.sidePane = v.bufferCollapsed ? null : "buffer";
     if (v.bufferWidth !== undefined) this.bufferWidth = v.bufferWidth;
@@ -343,6 +348,7 @@ export class AppViewState {
       showArchive: observable,
       kanbanCollapsed: observable,
       kanbanHeight: observable,
+      collapsedKanbanColumnIds: observable,
       sidePane: observable,
       bufferWidth: observable,
       bufferCollapsed: computed,
@@ -1032,7 +1038,6 @@ export class AppViewState {
   getProjectStatusIndicators(projectId: string): CollapsedChildStatusEntry[] {
     const byParent = this.childrenByParentId;
     const derivedMap = this.derivedNodeStates;
-    const reviewableIds = this.reviewableItemIds;
     const entries: CollapsedChildStatusEntry[] = [];
     const visited = new Set<string>([projectId]);
 
@@ -1062,7 +1067,7 @@ export class AppViewState {
           }
         } else {
           const status: IssueStatus = node.status;
-          if (status !== "" || reviewableIds.has(node.id)) {
+          if (status !== "" || isActiveDraftNode(node, effFrozen)) {
             entries.push({
               id: node.id,
               title: node.title,

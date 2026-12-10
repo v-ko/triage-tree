@@ -680,7 +680,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
 
             <div className="row-status-controls">
               {!isPeriodicFolder && (
-                <StatusMenuButton state={state} item={row.item} reviewable={row.reviewable} />
+                <StatusMenuButton state={state} item={row.item} effFrozen={effFrozen} />
               )}
 
               <button

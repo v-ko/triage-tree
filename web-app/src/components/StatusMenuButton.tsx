@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState, TreeNodeViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
-import type { IssueStatus } from "../model/TaskItem";
+import { isActiveDraftNode, type IssueStatus } from "../model/TaskItem";
 import {
   DoneIcon,
   InProgressIcon,
@@ -67,8 +67,8 @@ export function statusCssKey(status: IssueStatus): string {
 export const StatusMenuButton: React.FC<{
   state: AppViewState;
   item: TreeNodeViewState;
-  reviewable?: boolean;
-}> = observer(({ state, item, reviewable = false }) => {
+  effFrozen?: boolean;
+}> = observer(({ state, item, effFrozen = false }) => {
   const isFolder = item.nodeKind === "folder";
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -119,7 +119,7 @@ export const StatusMenuButton: React.FC<{
   const currentStatus: IssueStatus = isFolder ? (item.isDone ? "done" : "") : item.status;
   const isSubtle = isFolder
     ? !item.isDone
-    : currentStatus === "" && !reviewable;
+    : currentStatus === "" && !isActiveDraftNode(item, effFrozen);
 
   const currentLabel = isFolder
     ? item.isDone
