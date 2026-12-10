@@ -55,7 +55,6 @@ const ACTION_LABELS: Record<string, string> = {
   assignSelfToItem: "Assign to self",
   unassignItem: "Unassign item",
   unparkAgent: "Unpark agent",
-  pullUnplacedAgents: "Pull agents",
   dismissAgentPending: "Hide next action",
   restoreAgentPending: "Show next action",
   acceptSuggestion: "Accept suggestion",

@@ -542,11 +542,11 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 agents = {a["id"]: a for a in client.get("/api/agents").json()}
             assert snap["connected"] is True
             assert "threads" not in snap
-            # Completed but lastVisitedAt < latestRunCompletedAt -> "done" (unread), unplaced in store
-            assert agents["th-live-1"]["parent_id"] == "__unplaced_agents__"
+            # Completed but lastVisitedAt < latestRunCompletedAt -> "done" (unread), auto-added to Buffer
+            assert agents["th-live-1"]["parent_id"] == "__buffer_root__"
             assert agents["th-live-1"]["display_state"] == "done"
             assert agents["th-live-1"]["t3_project_id"] == "proj-1"
-            # Unplaced subagent thread is filtered out of store
+            # Subagent thread is filtered out of store / Buffer
             assert "thread:delegated-task:sub-1" not in agents
 
             # 1.5 Verify untrusted origins & hosts are rejected on T3 REST endpoints and /ws/t3/state is removed
@@ -565,12 +565,9 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 with client.websocket_connect("/ws/t3/state"):
                     pass
 
-            # Place th-live-1 into Buffer so T3 state transitions (including settle) keep it in store
-            placed = client.post(
-                "/api/agents/th-live-1/move", json={"parent_id": "__buffer_root__"}
-            )
-            assert placed.status_code == 200
-            assert placed.json()["parent_id"] == "__buffer_root__"
+            # th-live-1 is already auto-placed in Buffer
+            buf_ids = {a["id"] for a in client.get("/api/tree").json()["buffer_agents"]}
+            assert "th-live-1" in buf_ids
 
             def _wait_store_delta(ws: Any, entity_id: str) -> dict[str, Any]:
                 for _ in range(12):
@@ -1308,5 +1305,166 @@ def test_sqlite_schema_drift_never_clobbers_t3_thread_placement(tmp_path: Path) 
         ).fetchone()[0]
     assert corrupt_json_after == corrupt_json_before
     assert json.loads(corrupt_json_after)["parent_id"] == task_b["id"]
+
+
+def test_auto_add_new_t3_threads_to_buffer_dismiss_and_legacy_migration(tmp_path: Path) -> None:
+    """New active T3 threads auto-land in Buffer, dismissed threads stay hidden across
+    updates/restarts until settled/archived, and legacy unplaced rows migrate to Buffer."""
+    t3_home = tmp_path / "t3home"
+    (t3_home / "userdata").mkdir(parents=True)
+    (t3_home / "userdata" / "environment-id").write_text("env-auto-1\n", encoding="utf-8")
+    db_dir = tmp_path / "db"
+
+    bridge1 = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app1 = create_app(data_dir=db_dir, t3_bridge=bridge1)
+    with TestClient(app1) as client:
+        assert client.portal is not None
+
+        # 1. Initial snapshot auto-adds active threads to Buffer (newest first) and ignores
+        #    subagents, settled, and archived threads.
+        client.portal.call(
+            bridge1._apply_shell_snapshot,
+            {
+                "threads": [
+                    {
+                        "id": "th-old",
+                        "projectId": "proj-1",
+                        "title": "Older Thread",
+                        "status": "idle",
+                        "updatedAt": "2026-12-09T10:00:00.000Z",
+                    },
+                    {
+                        "id": "th-new",
+                        "projectId": "proj-1",
+                        "title": "Newer Thread",
+                        "status": "running",
+                        "updatedAt": "2026-12-09T11:00:00.000Z",
+                    },
+                    {
+                        "id": "th-settled",
+                        "projectId": "proj-1",
+                        "title": "Already Settled",
+                        "status": "completed",
+                        "settledAt": "2026-12-09T09:00:00.000Z",
+                        "updatedAt": "2026-12-09T09:00:00.000Z",
+                    },
+                    {
+                        "id": "thread:delegated-task:sub-99",
+                        "projectId": "proj-1",
+                        "title": "Subagent",
+                        "status": "running",
+                        "updatedAt": "2026-12-09T11:30:00.000Z",
+                    },
+                ],
+                "archivedThreads": [
+                    {
+                        "id": "th-arch",
+                        "projectId": "proj-1",
+                        "title": "Archived Thread",
+                        "status": "completed",
+                        "archivedAt": "2026-12-09T08:00:00.000Z",
+                        "updatedAt": "2026-12-09T08:00:00.000Z",
+                    }
+                ],
+            },
+        )
+        buf_agents = client.get("/api/tree").json()["buffer_agents"]
+        assert [a["id"] for a in buf_agents] == ["th-new", "th-old"]
+        all_agent_ids = {a["id"] for a in client.get("/api/agents").json()}
+        assert all_agent_ids == {"th-new", "th-old"}
+
+        # 2. Live thread.updated for a brand-new thread prepends it to the top of Buffer
+        client.portal.call(
+            bridge1._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-live-fresh",
+                    "projectId": "proj-1",
+                    "title": "Fresh Live Chat",
+                    "status": "running",
+                    "updatedAt": "2026-12-09T12:00:00.000Z",
+                },
+            },
+        )
+        buf_agents = client.get("/api/tree").json()["buffer_agents"]
+        assert [a["id"] for a in buf_agents] == ["th-live-fresh", "th-new", "th-old"]
+
+        # 3. Dismissing th-old moves it to __unplaced_agents__ with dismissed_from_buffer=True
+        #    and subsequent updates keep it dismissed (not re-added to Buffer)
+        dismiss_res = client.post(
+            "/api/agents/th-old/move", json={"parent_id": "__unplaced_agents__"}
+        )
+        assert dismiss_res.status_code == 200
+        assert dismiss_res.json()["parent_id"] == "__unplaced_agents__"
+        assert dismiss_res.json()["metadata"].get("dismissed_from_buffer") is True
+
+        client.portal.call(
+            bridge1._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-old",
+                    "projectId": "proj-1",
+                    "title": "Older Thread Updated",
+                    "status": "completed",
+                    "updatedAt": "2026-12-09T12:05:00.000Z",
+                },
+            },
+        )
+        buf_ids = [a["id"] for a in client.get("/api/tree").json()["buffer_agents"]]
+        assert buf_ids == ["th-live-fresh", "th-new"]
+        agents_map = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents_map["th-old"]["parent_id"] == "__unplaced_agents__"
+        assert agents_map["th-old"]["name"] == "Older Thread Updated"
+
+    # 4. Inject a legacy pre-auto-add unplaced row (no dismissed_from_buffer flag) into SQLite
+    db_path = db_dir / "triage_tree.db"
+    with sqlite3.connect(db_path) as conn:
+        raw_existing = json.loads(
+            conn.execute("SELECT data_json FROM entities WHERE id = ?", ("th-new",)).fetchone()[0]
+        )
+        legacy_row = {
+            **raw_existing,
+            "id": "th-legacy-unplaced",
+            "parent_id": "__unplaced_agents__",
+            "name": "Legacy Unpulled",
+            "metadata": {},
+            "updated_at": "2026-12-09T10:30:00.000Z",
+        }
+        conn.execute(
+            "INSERT INTO entities (id, type_name, data_json) VALUES (?, ?, ?)",
+            ("th-legacy-unplaced", "T3Thread", json.dumps(legacy_row)),
+        )
+        conn.commit()
+
+    # 5. Restart: legacy unplaced row is promoted to Buffer, while dismissed th-old stays hidden
+    bridge2 = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
+    app2 = create_app(data_dir=db_dir, t3_bridge=bridge2)
+    with TestClient(app2) as client:
+        assert client.portal is not None
+        buf_ids = {a["id"] for a in client.get("/api/tree").json()["buffer_agents"]}
+        assert "th-legacy-unplaced" in buf_ids
+        assert "th-old" not in buf_ids
+        agents_map = {a["id"]: a for a in client.get("/api/agents").json()}
+        assert agents_map["th-old"]["parent_id"] == "__unplaced_agents__"
+
+        # Settling a dismissed thread cleans it out of the store
+        client.portal.call(
+            bridge2._apply_shell_event,
+            {
+                "kind": "thread.updated",
+                "thread": {
+                    "id": "th-old",
+                    "projectId": "proj-1",
+                    "title": "Older Thread Updated",
+                    "status": "completed",
+                    "settledAt": "2026-12-09T12:10:00.000Z",
+                    "updatedAt": "2026-12-09T12:10:00.000Z",
+                },
+            },
+        )
+        assert "th-old" not in {a["id"] for a in client.get("/api/agents").json()}
+
 
 

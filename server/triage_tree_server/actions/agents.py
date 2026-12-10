@@ -25,7 +25,7 @@ from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
 
-from triage_tree_server.model import UNPLACED_AGENTS_ROOT_ID, Agent, T3Thread
+from triage_tree_server.model import BUFFER_ROOT_ID, UNPLACED_AGENTS_ROOT_ID, Agent, T3Thread
 
 log = logging.getLogger(__name__)
 
@@ -88,18 +88,34 @@ def _resolve_read_state(
     return is_unread, display_state
 
 
-def _should_ignore_unplaced(state: dict[str, Any]) -> bool:
-    """Return True if a T3 thread should not clutter the unplaced pool."""
+def _should_ignore_new_thread(state: dict[str, Any]) -> bool:
+    """Return True if a T3 thread should not be auto-added to Buffer or kept in the dismissed pool."""
     return bool(state.get("is_subagent") or state.get("archived") or state.get("settled"))
 
 
-def _next_unplaced_rank(store: InMemoryStore) -> float:
-    ranks = [
+def _next_buffer_prepend_ranks(store: InMemoryStore, count: int) -> list[float]:
+    """Allocate `count` strictly positive ascending ranks at the top of Buffer."""
+    if count <= 0:
+        return []
+    ranks = sorted(
         e.rank
-        for e in store.find(type=Agent, parent_id=UNPLACED_AGENTS_ROOT_ID)
+        for e in store.find(type=Agent, parent_id=BUFFER_ROOT_ID)
         if isinstance(e, Agent)
-    ]
-    return (max(ranks) + 1.0) if ranks else 1.0
+    )
+    if not ranks:
+        return [float(i + 1) for i in range(count)]
+    min_rank = ranks[0]
+    if min_rank > 0:
+        step = min_rank / float(count + 1)
+        candidates = [step * float(i + 1) for i in range(count)]
+        if (
+            candidates[0] > 0
+            and candidates[-1] < min_rank
+            and all(candidates[i] < candidates[i + 1] for i in range(count - 1))
+        ):
+            return candidates
+    base = max(ranks[-1], 0.0)
+    return [base + float(i + 1) for i in range(count)]
 
 
 def _parse_optional_nonneg_int(value: Any) -> int | None:
@@ -177,7 +193,6 @@ def sync_t3_threads(
     Returns the number of SivKit changes applied.
     """
     changes: list[Change] = []
-    next_rank = _next_unplaced_rank(store)
     explicitly_deleted = deleted_ids or set()
     protected = protected_ids or set()
 
@@ -186,6 +201,7 @@ def sync_t3_threads(
     }
 
     # 1. Upsert threads present in the T3 snapshot
+    new_threads: list[tuple[str, dict[str, Any]]] = []
     for tid, state in thread_states.items():
         if not tid:
             continue
@@ -196,7 +212,7 @@ def sync_t3_threads(
         )
         existing = existing_threads.get(tid)
         if existing is not None:
-            if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_unplaced(effective_state):
+            if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_new_thread(effective_state):
                 changes.append(Change.delete(existing))
                 continue
             updated = _evolve_t3_thread(existing, effective_state, environment_id=environment_id)
@@ -212,7 +228,7 @@ def sync_t3_threads(
             )
             continue
 
-        if _should_ignore_unplaced(effective_state):
+        if _should_ignore_new_thread(effective_state):
             continue
         other = store.find_one(id=tid)
         if other is not None:
@@ -223,15 +239,23 @@ def sync_t3_threads(
             )
             continue
 
-        fields = _t3_owned_fields(effective_state, environment_id=environment_id)
-        created = T3Thread(
-            id=tid,
-            parent_id=UNPLACED_AGENTS_ROOT_ID,
-            rank=next_rank,
-            **fields,
+        new_threads.append((tid, effective_state))
+
+    if new_threads:
+        new_threads.sort(
+            key=lambda pair: (str(pair[1].get("updated_at") or ""), pair[0]),
+            reverse=True,
         )
-        next_rank += 1.0
-        changes.append(Change.create(created))
+        new_ranks = _next_buffer_prepend_ranks(store, len(new_threads))
+        for (tid, effective_state), rank in zip(new_threads, new_ranks, strict=True):
+            fields = _t3_owned_fields(effective_state, environment_id=environment_id)
+            created = T3Thread(
+                id=tid,
+                parent_id=BUFFER_ROOT_ID,
+                rank=rank,
+                **fields,
+            )
+            changes.append(Change.create(created))
 
     # 2. Prune deleted or vanished threads for the same environment
     for tid, existing in existing_threads.items():
@@ -339,7 +363,7 @@ def upsert_t3_thread(
         return None
 
     if isinstance(existing, T3Thread):
-        if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_unplaced(state):
+        if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_new_thread(state):
             store.remove_one(existing)
             return None
         updated = _evolve_t3_thread(existing, state, environment_id=environment_id)
@@ -355,14 +379,14 @@ def upsert_t3_thread(
         )
         return None
 
-    if _should_ignore_unplaced(state):
+    if _should_ignore_new_thread(state):
         return None
 
     fields = _t3_owned_fields(state, environment_id=environment_id)
     created = T3Thread(
         id=tid,
-        parent_id=UNPLACED_AGENTS_ROOT_ID,
-        rank=_next_unplaced_rank(store),
+        parent_id=BUFFER_ROOT_ID,
+        rank=_next_buffer_prepend_ranks(store, 1)[0],
         **fields,
     )
     store.insert_one(created)

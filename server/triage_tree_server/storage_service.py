@@ -921,6 +921,11 @@ class StorageService:
         )
 
         if existing is None:
+            meta: dict[str, Any] = (
+                {"dismissed_from_buffer": True}
+                if target_parent_id == UNPLACED_AGENTS_ROOT_ID
+                else {}
+            )
             agent: Agent = T3Thread(
                 id=agent_id,
                 parent_id=target_parent_id,
@@ -931,6 +936,7 @@ class StorageService:
                 branch=branch,
                 pending_dispatch=bool(pending_dispatch) if pending_dispatch is not None else False,
                 rank=next_rank,
+                metadata=meta,
             )
             changes.append(Change.create(agent))
         else:
@@ -938,6 +944,14 @@ class StorageService:
             if existing.parent_id != target_parent_id:
                 updates["parent_id"] = target_parent_id
                 updates["rank"] = next_rank
+            existing_meta = dict(existing.metadata or {})
+            if target_parent_id == UNPLACED_AGENTS_ROOT_ID:
+                if not existing_meta.get("dismissed_from_buffer"):
+                    existing_meta["dismissed_from_buffer"] = True
+                    updates["metadata"] = existing_meta
+            elif "dismissed_from_buffer" in existing_meta:
+                existing_meta.pop("dismissed_from_buffer", None)
+                updates["metadata"] = existing_meta
             if name is not None and name.strip() and name.strip() != existing.name:
                 updates["name"] = name.strip()
             if pending_dispatch is not None and pending_dispatch != existing.pending_dispatch:
@@ -1147,12 +1161,17 @@ class StorageService:
                 destination
                 or (BUFFER_ROOT_ID if return_to_buffer else None)
                 or self.find_enclosing_folder_id(target.parent_id)
-                or UNPLACED_AGENTS_ROOT_ID
+                or BUFFER_ROOT_ID
             )
             dest_rank = self.next_agent_rank(dest_parent, prepend=True)
             for agent in list(self.store.find(type=Agent, parent_id=target.id)):
                 if not isinstance(agent, Agent):
                     continue
+                next_meta = dict(agent.metadata or {})
+                if dest_parent == UNPLACED_AGENTS_ROOT_ID:
+                    next_meta["dismissed_from_buffer"] = True
+                else:
+                    next_meta.pop("dismissed_from_buffer", None)
                 changes.append(
                     Change.update(
                         agent,
@@ -1161,6 +1180,7 @@ class StorageService:
                             parent_id=dest_parent,
                             pending_dispatch=False,
                             rank=dest_rank,
+                            metadata=next_meta,
                         ),
                     )
                 )

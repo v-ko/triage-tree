@@ -889,19 +889,6 @@
   word-break: break-word;
 }
 .buf-card-meta { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
-.buf-t3-pull-btn svg {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-}
-.buf-t3-pull-btn.has-items {
-  background: var(--blue-bg);
-  border-color: var(--blue-border);
-  color: var(--blue-text);
-}
-.buf-t3-pull-btn.has-items:hover:not(:disabled) {
-  background: var(--blue-bg-hover);
-}
 .buf-note-card {
   padding: 7px 9px;
   background: var(--bg-chrome);

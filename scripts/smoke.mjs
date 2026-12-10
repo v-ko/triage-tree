@@ -438,8 +438,12 @@ async function run() {
     await waitFor(async () => {
       const st = await fetch(`${baseUrl}/api/t3/status`).then((r) => r.json());
       const agents = await fetch(`${baseUrl}/api/agents`).then((r) => r.json());
-      return st.connected && agents.some((a) => a.id === "th-smoke-1") && agents.some((a) => a.id === "th-smoke-2");
-    }, "T3Bridge connected and synced unplaced agents");
+      return (
+        st.connected &&
+        agents.some((a) => a.id === "th-smoke-1" && a.parent_id === "__buffer_root__") &&
+        agents.some((a) => a.id === "th-smoke-2" && a.parent_id === "__buffer_root__")
+      );
+    }, "T3Bridge connected and auto-added active agents to Buffer");
 
     chromeProc = spawnManaged(
       chromiumBin,
@@ -465,16 +469,19 @@ async function run() {
 
     page = await connectCdp(target.webSocketDebuggerUrl);
 
-    // 1. App boot & live WS + T3 unplaced badge (+2, excluding hidden subagent)
+    // 1. App boot & live WS + T3 auto-added Buffer agents (2 active, excluding hidden subagent; no pull button)
     await waitFor(
       () =>
         page.evaluate(
           `Boolean(document.querySelector('.conn-dot.online')) &&
            Boolean(document.querySelector('.tree-header-icon')) &&
            Boolean(document.querySelector('link[rel="icon"][href="/favicon.svg"]')) &&
-           document.querySelector('.buf-t3-pull-btn')?.textContent?.includes('+2')`
+           !document.querySelector('.buf-t3-pull-btn') &&
+           Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]')) &&
+           Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-2"]')) &&
+           !document.querySelector('.buffer-list [data-buffer-entity-id="thread:delegated-task:sub-smoke"]')`
         ),
-      "app connected with tree icon and +2 unplaced T3 agents"
+      "app connected with tree icon, no import button, and 2 auto-added Buffer T3 agents"
     );
     for (const [iconPath, mimePrefix] of [
       ["/favicon.svg", "image/svg+xml"],
@@ -487,7 +494,7 @@ async function run() {
         `Expected ${iconPath} (${mimePrefix}), got ${iconRes.status} ${iconRes.headers.get("content-type")}`
       );
     }
-    step("1. Boot, SivKit WS sync, app icon assets, and T3 unplaced count (+2; subagent filtered)");
+    step("1. Boot, SivKit WS sync, app icon assets, and auto-added Buffer chats (no import button; subagent filtered)");
 
     // 2. Tree creation, DetailPane Project binding (T3 workspace), child creation via N, inline rename, Esc cancel, Undo/Redo
     await page.click(".tree-add-input");
@@ -591,44 +598,75 @@ async function run() {
       "Unbound Project must not display any worktree badge"
     );
 
-    // 3. Bug fciit8e0 regression test: pulling unplaced chats while a Project bound to the same
-    //    t3_project_id is BOTH present and selected MUST import them into Buffer, NOT the folder lobby!
+    // 3. Auto-add live new T3 chat to Buffer (even when a Project bound to the same t3_project_id
+    //    is present and selected — Bug fciit8e0 regression), plus dismiss + undo/redo!
     await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
     await waitFor(
       () => page.evaluate(`document.querySelector('#treePane .row[data-id="${projectId}"]')?.classList.contains('selected')`),
       "Smoke Project selected"
     );
-    await page.click(".buf-t3-pull-btn");
+    const liveNewRes = await fetch(`${fakeT3Url}/__fake_t3__/thread-update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "th-smoke-live",
+        projectId: "proj-smoke-1",
+        title: "Gamma Live Agent",
+        status: "running",
+      }),
+    });
+    assert(liveNewRes.ok, "Fake T3 thread-update succeeded for th-smoke-live");
     await waitFor(
       () =>
         page.evaluate(
-          `Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]')) &&
+          `Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-live"]')) &&
+           Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]')) &&
            Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-2"]'))`
         ),
-      "both pulled agents in Buffer"
+      "live new chat auto-added to Buffer"
     );
-    const folderLobbyAfterPull = await page.evaluate(
+    const folderLobbyAfterAutoAdd = await page.evaluate(
       `document.querySelectorAll('#treePane .row[data-id="${projectId}"] .project-lobby-agents .agent-pill').length`
     );
-    assert.equal(folderLobbyAfterPull, 0, "Pulled chats must NOT land in bound/selected folder lobby (fciit8e0)");
-    assert.equal(
-      await page.evaluate(`document.querySelector('.buf-t3-pull-btn').disabled`),
-      true,
-      "Pull button disables once all unplaced agents are pulled"
-    );
+    assert.equal(folderLobbyAfterAutoAdd, 0, "Auto-added chats must NOT land in bound/selected folder lobby (fciit8e0)");
 
-    // Undo pull -> back to +2 unplaced; Redo -> back into Buffer!
+    // Dismiss th-smoke-live from Buffer -> stays dismissed even on subsequent T3 updates; Undo/Redo restores & re-dismisses
+    await page.evaluate(`(() => {
+      const btn = document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-live"] button[title*="Dismiss from buffer"]');
+      if (!btn) throw new Error('Dismiss button missing on th-smoke-live');
+      btn.click();
+    })()`);
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-live"]')`),
+      "th-smoke-live dismissed from Buffer"
+    );
+    await fetch(`${fakeT3Url}/__fake_t3__/thread-update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "th-smoke-live",
+        projectId: "proj-smoke-1",
+        title: "Gamma Live Agent Updated",
+        status: "completed",
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-live"]'))`),
+      false,
+      "Dismissed chat must stay out of Buffer on subsequent T3 updates"
+    );
     await page.press("z", { ctrl: true });
     await waitFor(
-      () => page.evaluate(`document.querySelector('.buf-t3-pull-btn')?.textContent?.includes('+2') && !document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]')`),
-      "undo pull restored unplaced agents"
+      () => page.evaluate(`Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-live"]'))`),
+      "undo dismiss restored th-smoke-live to Buffer"
     );
     await page.press("z", { ctrl: true, shift: true });
     await waitFor(
-      () => page.evaluate(`Boolean(document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-1"]'))`),
-      "redo pull returned agents to Buffer"
+      () => page.evaluate(`!document.querySelector('.buffer-list [data-buffer-entity-id="th-smoke-live"]')`),
+      "redo dismiss removed th-smoke-live from Buffer again"
     );
-    step("2-3. Project creation, DetailPane Ctrl+S save, fciit8e0 Buffer chat import & undo/redo");
+    step("2-3. Project creation, DetailPane Ctrl+S save, live auto-add to Buffer (fciit8e0) & dismiss undo/redo");
 
     // 4. Child creation via N, empty Escape cancellation, inline rename + undo/redo
     const createChildUnderProject = async (title) => {

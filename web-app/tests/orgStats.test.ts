@@ -24,6 +24,17 @@ test("classifies organization & review actions accurately and ignores non-org mu
     }),
     { buffer_placed: 1, tree_moved: 2 }
   );
+  // Dismissing a Buffer agent to __unplaced_agents__ must NOT count as placing from Buffer
+  assert.deepEqual(
+    classifyOrgAction("[user]unparkAgent", {
+      ag1: [
+        "ag1",
+        { parent_id: "__buffer_root__", metadata: {} },
+        { parent_id: "__unplaced_agents__", metadata: { dismissed_from_buffer: true } },
+      ],
+    }),
+    { tree_moved: 1 }
+  );
 
   // Importance rating: Spread rescales N items in one click -> counts as 1 action
   assert.deepEqual(

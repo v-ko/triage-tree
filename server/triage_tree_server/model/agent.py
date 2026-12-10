@@ -18,8 +18,8 @@ class Agent(Entity):
     """Base entity for an agent placed in Buffer, a Project lobby, an Issue, or unplaced.
 
     `parent_id` is the single source of truth for live placement:
-      - UNPLACED_AGENTS_ROOT_ID: known from backend, not yet pulled into TriageTree
-      - BUFFER_ROOT_ID: sitting in the global Buffer
+      - UNPLACED_AGENTS_ROOT_ID: dismissed from Buffer (kept hidden while still active in T3)
+      - BUFFER_ROOT_ID: sitting in the global Buffer (new T3 threads land here automatically)
       - <Project.id>: parked in a Project lobby (0..N agents per Project)
       - <TaskItem.id>: actively assigned to an Issue (0..1 agent per Issue)
     """

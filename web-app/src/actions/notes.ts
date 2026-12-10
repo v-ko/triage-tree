@@ -288,10 +288,22 @@ class NoteActions {
     const nextPending = isTaskTarget && isLocalT3;
 
     const updatedAgent = agent.copy();
+    const nextMeta: Record<string, unknown> = { ...(agent.metadata || {}) };
+    let metaChanged = false;
+    if (targetParentId === UNPLACED_AGENTS_ROOT_ID) {
+      if (!nextMeta.dismissed_from_buffer) {
+        nextMeta.dismissed_from_buffer = true;
+        metaChanged = true;
+      }
+    } else if ("dismissed_from_buffer" in nextMeta) {
+      delete nextMeta.dismissed_from_buffer;
+      metaChanged = true;
+    }
     updatedAgent.replace({
       parent_id: targetParentId,
       rank: nextRank,
       pending_dispatch: nextPending,
+      ...(metaChanged ? { metadata: nextMeta } : {}),
     });
     changes.push(agent.changeFrom(updatedAgent));
 
@@ -444,38 +456,6 @@ class NoteActions {
     const clean = name.trim();
     if (!clean) return;
     state.selfName = clean;
-  }
-
-  /**
-   * Pull all unplaced active T3 Agents into the Buffer.
-   */
-  @action
-  pullUnplacedAgents(state: AppViewState): number {
-    const unplaced = state.unplacedAgents;
-    if (unplaced.length === 0) return 0;
-
-    const store = triage.storage.store;
-    const existing = store.agentsOf(BUFFER_ROOT_ID);
-    let nextRank = existing.length > 0 ? existing[existing.length - 1].rank + 1 : 1;
-
-    const changes: Change[] = [];
-    for (const agView of unplaced) {
-      const ag = store.getAgent(agView.id);
-      if (!ag) continue;
-      const updated = ag.copy();
-      updated.replace({
-        parent_id: BUFFER_ROOT_ID,
-        pending_dispatch: false,
-        rank: nextRank,
-      });
-      nextRank += 1;
-      changes.push(ag.changeFrom(updated));
-    }
-
-    if (changes.length > 0) {
-      store.applyDelta(Delta.fromChanges(changes));
-    }
-    return changes.length;
   }
 
   @action

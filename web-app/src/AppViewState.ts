@@ -395,7 +395,6 @@ export class AppViewState {
       bufferNotes: computed,
       bufferAgents: computed,
       bufferTotalCount: computed,
-      unplacedAgents: computed,
       reviewableRows: computed,
       reviewSessionItemIds: computed,
       reviewSessionRows: computed,
@@ -860,14 +859,6 @@ export class AppViewState {
       this.bufferNotes.length +
       this.bufferItems.length
     );
-  }
-
-  /** Active unsettled, non-archived, non-subagent Agents waiting in the unplaced pool. */
-  get unplacedAgents(): AgentViewState[] {
-    const raw = (this.agentsByParentId.get(UNPLACED_AGENTS_ROOT_ID) || []).filter(
-      (a) => !a.settled && !a.archived && !a.isSubagent
-    );
-    return [...raw].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
   }
 
   get suggestions(): SuggestionViewState[] {

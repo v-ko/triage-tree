@@ -26,6 +26,7 @@ from triage_tree_server.model import (
     BUFFER_ROOT_ID,
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
+    UNPLACED_AGENTS_ROOT_ID,
 )
 from triage_tree_server.model.periodic import normalize_period_spec
 from triage_tree_server.t3_uri import parse_t3_thread_uri
@@ -976,6 +977,51 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         log.info(
             "Stripped retired period_leeway from %d pending Suggestion deltas in %s",
             stripped_sugg_period_leeway,
+            db_path,
+        )
+
+    # Promote legacy unplaced active T3Threads into Buffer (auto-add migration).
+    # Explicitly dismissed agents carry `metadata.dismissed_from_buffer = True` and stay hidden.
+    buf_agent_ranks: list[float] = []
+    legacy_unplaced: list[tuple[str, dict[str, Any]]] = []
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'T3Thread'"
+    ).fetchall():
+        try:
+            data = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        pid = data.get("parent_id")
+        if pid == BUFFER_ROOT_ID:
+            buf_agent_ranks.append(_parse_float(data.get("rank"), 1.0))
+        elif pid == UNPLACED_AGENTS_ROOT_ID:
+            meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+            if (
+                not meta.get("dismissed_from_buffer")
+                and not data.get("settled")
+                and not data.get("archived")
+                and not data.get("is_subagent")
+            ):
+                legacy_unplaced.append((ent_id, data))
+    if legacy_unplaced:
+        legacy_unplaced.sort(
+            key=lambda pair: (str(pair[1].get("updated_at") or ""), pair[0]),
+            reverse=True,
+        )
+        next_rank = (max(buf_agent_ranks) + 1.0) if buf_agent_ranks else 1.0
+        for ent_id, data in legacy_unplaced:
+            data["parent_id"] = BUFFER_ROOT_ID
+            data["rank"] = next_rank
+            next_rank += 1.0
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(data, ensure_ascii=False), ent_id),
+            )
+        log.info(
+            "Promoted %d legacy unplaced T3Thread(s) into Buffer in %s",
+            len(legacy_unplaced),
             db_path,
         )
 

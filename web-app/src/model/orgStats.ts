@@ -8,7 +8,7 @@ import type { DeltaData } from "sivkit/model/Delta";
 export const ORG_STATS_ID = "org-activity-stats";
 
 const BUFFER_ROOT_ID = "__buffer_root__";
-const UNPLACED_AGENTS_ROOT_ID = "__unplaced_agents_root__";
+const UNPLACED_AGENTS_ROOT_ID = "__unplaced_agents__";
 
 export type OrgActionCategory =
   | "buffer_placed"

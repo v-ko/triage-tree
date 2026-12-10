@@ -20,7 +20,7 @@ import {
   domRectToSimple,
   observeDomViewport,
 } from "../services/LinkOverlayService";
-import { ChatNoteIcon, ExternalLinkIcon, LinkNoteIcon, SunIcon } from "./Icons";
+import { ExternalLinkIcon, LinkNoteIcon, SunIcon } from "./Icons";
 import { AgentChatPill } from "./AgentChatPill";
 import {
   InlineSuggestionBar,
@@ -62,7 +62,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
   const items = state.bufferItems;
   const bufferNotes = state.bufferNotes;
   const bufferAgents = state.bufferAgents;
-  const unplacedAgents = state.unplacedAgents;
   const suggestions = state.resolvedSuggestions;
   const activeSuggestionId = state.hoveredSuggestionId ?? state.selectedSuggestionId;
 
@@ -238,22 +237,6 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
         <span className="buffer-count">{totalCount}</span>
         <div className="spacer" />
         <button
-          className={`hdr-btn buf-t3-pull-btn ${unplacedAgents.length > 0 ? "has-items" : ""}`}
-          type="button"
-          disabled={!state.t3Connected || unplacedAgents.length === 0}
-          title={
-            !state.t3Connected
-              ? "Not connected to local T3 Code server"
-              : unplacedAgents.length > 0
-                ? `Pull ${unplacedAgents.length} unsettled T3 agent${unplacedAgents.length === 1 ? "" : "s"} into Buffer`
-                : "All unsettled T3 agents are already placed in the tree or buffer"
-          }
-          onClick={() => noteActions.pullUnplacedAgents(state)}
-        >
-          <ChatNoteIcon />
-          <span>+{unplacedAgents.length}</span>
-        </button>
-        <button
           className="panel-close-btn"
           type="button"
           title="Collapse buffer"
@@ -302,7 +285,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
           <div className="buffer-empty">
             Buffer is empty.
             <br />
-            Add notes above, drag from the tree, pull unsettled T3 agents, or have an agent push
+            Add notes above, drag from the tree, start a new T3 chat, or have an agent push
             Suggestions via MCP / REST API.
           </div>
         )}
