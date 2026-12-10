@@ -26,6 +26,7 @@ from triage_tree_server.model import (
     UNPLACED_AGENTS_ROOT_ID,
     USER_SETTINGS_ID,
     Agent,
+    Comment,
     Folder,
     Note,
     OrgActivityStats,
@@ -307,6 +308,70 @@ class StorageService:
         raw = dump_to_dict(note)
         raw["chain"] = self.get_ancestor_chain(note.parent_id)
         return raw
+
+    def serialize_comment(self, comment: Comment) -> dict[str, Any]:
+        raw = dump_to_dict(comment)
+        raw["chain"] = self.get_ancestor_chain(comment.parent_id)
+        return raw
+
+    def list_comments(self, *, parent_id: str | None = None) -> list[Comment]:
+        if parent_id is not None:
+            comments = [
+                e for e in self.store.find(type=Comment, parent_id=parent_id) if isinstance(e, Comment)
+            ]
+        else:
+            comments = [e for e in self.store.find(type=Comment) if isinstance(e, Comment)]
+        comments.sort(key=lambda c: (c.created_at, c.id))
+        return comments
+
+    @action("triage.add_comment", issuer="service")
+    def add_comment(
+        self,
+        parent_id: str,
+        body: str,
+        *,
+        author: str = "",
+        comment_id: str | None = None,
+    ) -> Comment:
+        target = self.store.find_one(id=parent_id)
+        if target is None:
+            raise KeyError(f"Parent {parent_id!r} not found")
+        if not isinstance(target, TreeNode):
+            raise ValueError(f"Comment parent {parent_id!r} must be a TreeNode (Folder, TaskItem, or Note)")
+        if not body.strip():
+            raise ValueError("Comment body cannot be empty")
+        now = _now_iso()
+        kwargs: dict[str, Any] = {
+            "parent_id": parent_id,
+            "body": body,
+            "author": author.strip(),
+            "created_at": now,
+            "modified_at": now,
+        }
+        if comment_id:
+            kwargs["id"] = comment_id
+        comment = Comment(**kwargs)
+        self.store.insert_one(comment)
+        return comment
+
+    @action("triage.update_comment", issuer="service")
+    def update_comment(self, comment_id: str, body: str) -> Comment:
+        existing = self.store.find_one(id=comment_id)
+        if not isinstance(existing, Comment):
+            raise KeyError(f"Comment {comment_id!r} not found")
+        if not body.strip():
+            raise ValueError("Comment body cannot be empty")
+        updated = attrs.evolve(existing, body=body, modified_at=_now_iso())
+        self.store.update_one(updated)
+        return updated
+
+    @action("triage.remove_comment", issuer="service")
+    def remove_comment(self, comment_id: str) -> bool:
+        existing = self.store.find_one(id=comment_id)
+        if not isinstance(existing, Comment):
+            return False
+        self.store.remove_one(existing)
+        return True
 
     def serialize_agent(self, agent: Agent) -> dict[str, Any]:
         raw = dump_to_dict(agent)
@@ -609,7 +674,13 @@ class StorageService:
         existing = self.store.find_one(id=note_id)
         if not isinstance(existing, Note):
             return False
-        self.store.remove_one(existing)
+        changes: list[Change] = [
+            Change.delete(c)
+            for c in self.store.find(type=Comment, parent_id=note_id)
+            if isinstance(c, Comment)
+        ]
+        changes.append(Change.delete(existing))
+        self.store.apply_delta(Delta.from_changes(changes))
         return True
 
     def get_tree_summary(self) -> dict[str, Any]:
@@ -627,6 +698,25 @@ class StorageService:
                 agents_by_parent.setdefault(agent.parent_id, []).append(agent)
         for lst in agents_by_parent.values():
             lst.sort(key=lambda a: (a.rank, a.id))
+
+        comments_by_parent: dict[str, list[Comment]] = {}
+        for comment in self.store.find(type=Comment):
+            if isinstance(comment, Comment):
+                comments_by_parent.setdefault(comment.parent_id, []).append(comment)
+        for lst in comments_by_parent.values():
+            lst.sort(key=lambda c: (c.created_at, c.id))
+
+        def serialize_comment_summary(comment: Comment) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "id": comment.id,
+                "body": comment.body,
+                "created_at": comment.created_at,
+            }
+            if comment.author:
+                out["author"] = comment.author
+            if comment.modified_at and comment.modified_at != comment.created_at:
+                out["modified_at"] = comment.modified_at
+            return out
 
         def serialize_agent_summary(agent: Agent) -> dict[str, Any]:
             out: dict[str, Any] = {
@@ -685,6 +775,9 @@ class StorageService:
                 lobby_agents = agents_by_parent.get(node.id, [])
                 if lobby_agents:
                     out["agents"] = [serialize_agent_summary(a) for a in lobby_agents]
+                node_comments = comments_by_parent.get(node.id, [])
+                if node_comments:
+                    out["comments"] = [serialize_comment_summary(c) for c in node_comments]
                 kids = nodes_by_parent.get(node.id, [])
                 if kids:
                     out["children"] = [serialize_node(k) for k in kids]
@@ -724,6 +817,9 @@ class StorageService:
                 assigned_agents = agents_by_parent.get(node.id, [])
                 if assigned_agents:
                     out["agent"] = serialize_agent_summary(assigned_agents[0])
+                node_comments = comments_by_parent.get(node.id, [])
+                if node_comments:
+                    out["comments"] = [serialize_comment_summary(c) for c in node_comments]
                 kids = nodes_by_parent.get(node.id, [])
                 if kids:
                     out["children"] = [serialize_node(k) for k in kids]
@@ -745,6 +841,9 @@ class StorageService:
                 out["archived_at"] = node.archived_at
             if node.metadata:
                 out["metadata"] = node.metadata
+            node_comments = comments_by_parent.get(node.id, [])
+            if node_comments:
+                out["comments"] = [serialize_comment_summary(c) for c in node_comments]
             kids = nodes_by_parent.get(node.id, [])
             if kids:
                 out["children"] = [serialize_node(k) for k in kids]

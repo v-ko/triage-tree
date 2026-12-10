@@ -1224,6 +1224,11 @@ class TreeActions {
   }
 
   @action
+  setDetailWidth(state: AppViewState, width: number): void {
+    state.detailWidth = width;
+  }
+
+  @action
   setReviewMode(state: AppViewState, on: boolean): void {
     reviewActions.setReviewMode(state, on);
   }

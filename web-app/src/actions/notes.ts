@@ -205,9 +205,12 @@ class NoteActions {
 
   @action
   deleteNote(_state: AppViewState, noteId: string): void {
-    const note = triage.storage.store.getNote(noteId);
+    const store = triage.storage.store;
+    const note = store.getNote(noteId);
     if (!note) return;
-    triage.storage.store.removeOne(note);
+    const changes: Change[] = store.commentsOf(noteId).map((c) => Change.delete(c));
+    changes.push(Change.delete(note));
+    store.applyDelta(Delta.fromChanges(changes));
   }
 
   // --- Unified Agent placement (Buffer <-> Project lobby <-> Issue <-> Unplaced) ---

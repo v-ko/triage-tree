@@ -201,6 +201,21 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["item_id", "status"],
         },
     },
+    {
+        "name": "triage_add_comment",
+        "description": (
+            "Add a Markdown comment to a TaskItem, Folder, or Note."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "parent_id": {"type": "string", "description": "Target TaskItem, Folder, or Note id."},
+                "body": {"type": "string", "description": "Markdown comment body."},
+                "author": {"type": "string", "description": "Optional author display name."},
+            },
+            "required": ["parent_id", "body"],
+        },
+    },
 ]
 
 
@@ -280,6 +295,18 @@ def call_tool(name: str, args: dict[str, Any], base_url: str | None = None) -> A
             resp = client.patch(
                 f"/api/items/{item_id}/status",
                 json={"status": str(args.get("status") or "")},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+        if name == "triage_add_comment":
+            resp = client.post(
+                "/api/comments",
+                json={
+                    "parent_id": str(args["parent_id"]),
+                    "body": str(args.get("body") or ""),
+                    "author": str(args.get("author") or ""),
+                },
             )
             resp.raise_for_status()
             return resp.json()
@@ -390,6 +417,14 @@ def call_tool_direct(
             str(args.get("status") or ""),
         )
         return dump_to_dict(item)
+
+    if name == "triage_add_comment":
+        comment = storage.add_comment(
+            parent_id=str(args["parent_id"]),
+            body=str(args.get("body") or ""),
+            author=str(args.get("author") or ""),
+        )
+        return storage.serialize_comment(comment)
 
     raise ValueError(f"Unknown tool: {name}")
 

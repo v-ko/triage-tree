@@ -28,6 +28,7 @@ export interface PersistedUiState {
   sidePane: RightPaneMode;
   bufferCollapsed: boolean;
   bufferWidth: number;
+  detailWidth: number;
   selfName: string;
   collapsedIds: string[];
   priorityHorizon: PriorityHorizon;
@@ -84,6 +85,8 @@ export function loadUiState(): LoadedUiState {
       if (typeof parsed.bufferCollapsed === "boolean") values.bufferCollapsed = parsed.bufferCollapsed;
       const bw = clampNumber(parsed.bufferWidth, 240, 1000);
       if (bw !== undefined) values.bufferWidth = bw;
+      const dw = clampNumber(parsed.detailWidth, 440, 1400);
+      if (dw !== undefined) values.detailWidth = dw;
       if (typeof parsed.selfName === "string" && parsed.selfName.trim()) {
         values.selfName = parsed.selfName.trim();
       }
@@ -133,6 +136,7 @@ function serializeUiState(state: AppViewState): PersistedUiState {
     sidePane: state.sidePane,
     bufferCollapsed: state.bufferCollapsed,
     bufferWidth: state.bufferWidth,
+    detailWidth: state.detailWidth,
     selfName: state.selfName,
     collapsedIds: Array.from(state.collapsedIds).sort(),
     priorityHorizon: state.priorityHorizon,

@@ -1207,6 +1207,8 @@ async function run() {
       () => page.evaluate(`Boolean(document.querySelector('#treePane .note-row'))`),
       "GR review doc re-linked"
     );
+    await page.press("Escape");
+    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
     await page.rightClick("#treePane .note-row");
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('.link-ctx-menu'))`),
@@ -1235,8 +1237,6 @@ async function run() {
       existsAfterPermadelete = false;
     }
     assert.equal(existsAfterPermadelete, false, "Permadeleted file must be removed from disk");
-    await page.press("Escape");
-    await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
     step("5. Gutter multi-select, statuses, tomatoes, importance + Σ10, Hot/Private, deps, collapse, phase/periodic, DetailPane discard & attachments");
 
     // 6. Buffer Notes, Drag Agent to Issue, Dispatch Prompt, Agent Rename/State, Live Active T3 & Context Pie, Spawn New Agent
@@ -3795,6 +3795,133 @@ async function run() {
     }, "Spawned periodic children preserved effective importance and started with no leeway");
     await page.press("Escape");
     step("12i. Periodic template effective importance & no automatic leeway on spawn");
+    }
+
+    // 12j. GH-like DetailPane size/layout, Markdown description click-to-edit, and Comments lifecycle
+    {
+      const mdIssue = await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "GH Markdown Issue",
+          description: "# Spec Heading\n\n- **bold** detail\n- [x] checked task",
+        }),
+      });
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${mdIssue.id}"]'))`),
+        "GH Markdown Issue rendered in tree"
+      );
+      await page.dblclick(`#treePane .row[data-id="${mdIssue.id}"] .row-title`);
+      await waitFor(
+        () => page.evaluate(`document.getElementById('detailTitle')?.value === 'GH Markdown Issue'`),
+        "DetailPane opened for GH Markdown Issue"
+      );
+
+      // Verify GH-like wide two-column layout (main column left of properties sidebar)
+      const layoutMetrics = await page.evaluate(`(() => {
+        const pane = document.querySelector('.detail-pane')?.getBoundingClientRect();
+        const main = document.querySelector('.detail-main-col')?.getBoundingClientRect();
+        const side = document.querySelector('.detail-sidebar-col')?.getBoundingClientRect();
+        return pane && main && side
+          ? { paneW: pane.width, mainRight: main.right, sideLeft: side.left, sideW: side.width }
+          : null;
+      })()`);
+      assert(layoutMetrics && layoutMetrics.paneW >= 700, `Expected wide GH-like DetailPane (>=700px), got ${JSON.stringify(layoutMetrics)}`);
+      assert(layoutMetrics.mainRight <= layoutMetrics.sideLeft + 2, `Expected 2-column layout (main left of sidebar), got ${JSON.stringify(layoutMetrics)}`);
+
+      // Description displays rendered Markdown by default (no raw textarea until clicked)
+      const descRendered = await page.evaluate(`(() => {
+        const el = document.querySelector('[data-detail-md-preview="description"]');
+        if (!el) return null;
+        return {
+          hasH1: el.querySelector('h1')?.textContent?.trim() === 'Spec Heading',
+          hasBold: el.querySelector('strong')?.textContent?.trim() === 'bold',
+          hasCheckedTask: Boolean(el.querySelector('input.md-task-check:checked')),
+          hasTextarea: Boolean(document.querySelector('textarea#detailNotes')),
+        };
+      })()`);
+      assert.deepEqual(descRendered, { hasH1: true, hasBold: true, hasCheckedTask: true, hasTextarea: false });
+
+      // Click description preview -> enters raw textarea edit mode; switch to Preview tab and press Esc -> exits edit without closing pane
+      await page.click("#detailNotes");
+      await waitFor(
+        () => page.evaluate(`document.activeElement?.tagName === 'TEXTAREA' && document.activeElement?.id === 'detailNotes'`),
+        "Clicking Markdown description focused textarea"
+      );
+      await page.type("\n\nAdded `inline-code` note");
+      await page.click('.detail-desc-card [role="tab"]:nth-child(2)');
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('.detail-desc-card .detail-md-preview-box code.md-inline-code'))`),
+        "Description Preview tab rendered inline code"
+      );
+      await page.press("Escape");
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('[data-detail-md-preview="description"] code.md-inline-code')) && Boolean(document.querySelector('.detail-pane'))`),
+        "Escape from Preview tab returned description to Markdown preview while keeping DetailPane open"
+      );
+      await page.press("s", { ctrl: true });
+      await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "Saved updated Markdown description");
+
+      // Reopen and exercise Comment add -> Markdown display -> click-to-edit -> update -> delete
+      await page.dblclick(`#treePane .row[data-id="${mdIssue.id}"] .row-main`);
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('[data-detail-field="new-comment"]'))`),
+        "Comment composer visible in reopened DetailPane"
+      );
+      await page.click('[data-detail-field="new-comment"]');
+      await page.type("Look at *italic* and `snippet`");
+      await page.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('.detail-comment-composer button')].find(b => b.textContent?.trim() === 'Comment');
+        if (!btn) throw new Error('Comment submit button missing');
+        btn.click();
+      })()`);
+
+      const commentId = await waitFor(
+        () => page.evaluate(`(() => {
+          const card = document.querySelector('.detail-comment-card');
+          if (!card) return null;
+          const ok = card.querySelector('em')?.textContent?.trim() === 'italic' &&
+            card.querySelector('code.md-inline-code')?.textContent?.trim() === 'snippet';
+          return ok ? card.getAttribute('data-comment-id') : null;
+        })()`),
+        "New comment rendered as Markdown in timeline"
+      );
+
+      // Click rendered comment body -> inline editor -> edit -> Update comment
+      await page.click(`[data-comment-preview="${commentId}"]`);
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('[data-comment-editor="${commentId}"]'))`),
+        "Clicking comment preview opened inline Markdown editor"
+      );
+      await page.type(" **updated**");
+      await page.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('.detail-comment-card.is-editing button')].find(b => b.textContent?.trim() === 'Update comment');
+        if (!btn) throw new Error('Update comment button missing');
+        btn.click();
+      })()`);
+      await waitFor(
+        () => page.evaluate(`document.querySelector('[data-comment-preview="${commentId}"] strong')?.textContent?.trim() === 'updated'`),
+        "Updated comment rendered with bold Markdown"
+      );
+
+      // Verify comment persisted on server, then delete it
+      const serverComments = await waitFor(async () => {
+        const list = await apiJson(`/api/comments?parent_id=${mdIssue.id}`);
+        return list.some((c) => c.id === commentId && c.body.includes("**updated**")) ? list : null;
+      }, "Edited comment persisted on backend");
+      assert.equal(serverComments.length, 1);
+
+      await page.click(`[data-comment-id="${commentId}"] button[title="Delete comment"]`);
+      await waitFor(
+        () => page.evaluate(`!document.querySelector('[data-comment-id="${commentId}"]')`),
+        "Deleted comment removed from DetailPane"
+      );
+      await waitFor(async () => {
+        const list = await apiJson(`/api/comments?parent_id=${mdIssue.id}`);
+        return list.length === 0 ? true : null;
+      }, "Deleted comment removed from backend");
+      await page.press("Escape");
+      await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed after 12j");
+      step("12j. GH-like DetailPane layout, Markdown description click-to-edit, and Comments lifecycle");
     }
 
     // 13. Zero console errors / uncaught page exceptions gate

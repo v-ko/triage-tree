@@ -37,6 +37,7 @@ from triage_tree_server.routes.schemas import (
     AssignItemRequest,
     AssignNewAgentRequest,
     CreateBufferNoteRequest,
+    CreateCommentRequest,
     CreateFolderRequest,
     CreateItemRequest,
     CreateNoteRequest,
@@ -44,6 +45,7 @@ from triage_tree_server.routes.schemas import (
     ImportPrototypeRequest,
     MoveAgentRequest,
     SetItemStatusRequest,
+    UpdateCommentRequest,
     UpdateNoteRequest,
     UpdateSuggestionRequest,
 )
@@ -414,6 +416,38 @@ def build_tree_router(
         if not removed:
             raise HTTPException(status_code=404, detail=f"Note {note_id} not found")
         return {"ok": True, "id": note_id}
+
+    # --- Issue / node comments -------------------------------------------
+
+    @router.get("/api/comments")
+    async def list_comments(
+        parent_id: str | None = Query(default=None),
+    ) -> list[dict[str, Any]]:
+        comments = storage.list_comments(parent_id=parent_id)
+        return [storage.serialize_comment(c) for c in comments]
+
+    @router.post("/api/comments")
+    async def create_comment(req: CreateCommentRequest) -> dict[str, Any]:
+        with translate_store_errors():
+            comment = storage.add_comment(
+                parent_id=req.parent_id,
+                body=req.body,
+                author=req.author,
+            )
+        return storage.serialize_comment(comment)
+
+    @router.patch("/api/comments/{comment_id}")
+    async def update_comment(comment_id: str, req: UpdateCommentRequest) -> dict[str, Any]:
+        with translate_store_errors():
+            comment = storage.update_comment(comment_id, body=req.body)
+        return storage.serialize_comment(comment)
+
+    @router.delete("/api/comments/{comment_id}")
+    async def delete_comment(comment_id: str) -> dict[str, Any]:
+        removed = storage.remove_comment(comment_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Comment {comment_id} not found")
+        return {"ok": True, "id": comment_id}
 
     # --- Content-addressed image blobs -----------------------------------
 

@@ -1394,6 +1394,102 @@ def test_org_activity_stats_seeded_and_persisted_in_sqlite(tmp_path: Path):
         storage3.stop()
 
 
+def test_issue_comments_api_mcp_prompt_and_sqlite_persistence(tmp_path: Path):
+    """Comments round-trip through REST, MCP, tree summary, dispatch prompts, and SQLite reload."""
+    from triage_tree_server.model import Comment
+    from triage_tree_server.worktree_lock import format_dispatch_prompt
+
+    app = create_app(data_dir=tmp_path, enable_t3_bridge=False)
+    with TestClient(app) as client:
+        # 1. Create an issue and attach a Markdown comment via REST
+        item = client.post(
+            "/api/items",
+            json={"title": "GH layout issue", "description": "Initial **spec**"},
+        ).json()
+        item_id = item["id"]
+
+        created = client.post(
+            "/api/comments",
+            json={"parent_id": item_id, "body": "First **comment** with `code`", "author": "Valko"},
+        )
+        assert created.status_code == 200
+        c1 = created.json()
+        assert c1["parent_id"] == item_id
+        assert c1["author"] == "Valko"
+
+        # 2. Verify GET /api/comments and /api/tree summary include the comment
+        listed = client.get("/api/comments", params={"parent_id": item_id}).json()
+        assert [c["id"] for c in listed] == [c1["id"]]
+
+        tree = client.get("/api/tree").json()
+        node = next(n for n in tree["nodes"] if n["id"] == item_id)
+        assert node["comments"][0]["body"] == "First **comment** with `code`"
+
+        # 3. Edit first comment via PATCH (preserving leading indentation) and add a second via MCP
+        indented_md = "    code_line = 1\n    code_line += 1"
+        patched = client.patch(
+            f"/api/comments/{c1['id']}",
+            json={"body": indented_md},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["body"] == indented_md
+
+        # 3b. Direct DELETE /api/notes/{id} cascades attached comments
+        note_res = client.post("/api/notes", json={"text": "Temp note"}).json()
+        note_comment = client.post(
+            "/api/comments",
+            json={"parent_id": note_res["id"], "body": "Comment on note"},
+        ).json()
+        assert client.delete(f"/api/notes/{note_res['id']}").status_code == 200
+        assert client.get("/api/comments", params={"parent_id": note_res["id"]}).json() == []
+        assert all(c["id"] != note_comment["id"] for c in client.get("/api/comments").json())
+
+        mcp_resp = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "triage_add_comment",
+                    "arguments": {
+                        "parent_id": item_id,
+                        "body": "Second comment from MCP",
+                        "author": "Agent",
+                    },
+                },
+            },
+        ).json()
+        assert mcp_resp["result"]["isError"] is False
+        c2 = json.loads(mcp_resp["result"]["content"][0]["text"])
+        assert c2["parent_id"] == item_id
+
+        # 4. Delete first comment via REST
+        deleted = client.delete(f"/api/comments/{c1['id']}")
+        assert deleted.status_code == 200
+        remaining = client.get("/api/comments", params={"parent_id": item_id}).json()
+        assert [c["id"] for c in remaining] == [c2["id"]]
+
+    # 5. Reload from SQLite and verify the surviving comment persisted and appears in dispatch prompts
+    storage2 = StorageService(tmp_path)
+    storage2.start()
+    try:
+        reloaded = storage2.list_comments(parent_id=item_id)
+        assert len(reloaded) == 1
+        assert isinstance(reloaded[0], Comment)
+        assert reloaded[0].body == "Second comment from MCP"
+        assert reloaded[0].author == "Agent"
+
+        task_ent = storage2.store.find_one(id=item_id)
+        assert isinstance(task_ent, TaskItem)
+        prompt = format_dispatch_prompt(storage2, task_ent, "implement")
+        assert "Comments:" in prompt
+        assert "Second comment from MCP" in prompt
+    finally:
+        storage2.stop()
+
+
+
 
 
 

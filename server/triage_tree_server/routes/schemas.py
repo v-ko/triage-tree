@@ -139,6 +139,16 @@ class UpdateNoteRequest(BaseModel):
     rank: float | None = None
 
 
+class CreateCommentRequest(BaseModel):
+    parent_id: str
+    body: str
+    author: str = ""
+
+
+class UpdateCommentRequest(BaseModel):
+    body: str
+
+
 class T3ThreadStateActionRequest(BaseModel):
     action: str
     snoozed_until: str | None = None

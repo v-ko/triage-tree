@@ -242,6 +242,14 @@ def format_dispatch_prompt(
         lines.append(f"Attached docs: {', '.join(attached_docs)}")
     if item.description.strip():
         lines.extend(["", "Description:", item.description.strip()])
+    item_comments = [c for c in storage.list_comments(parent_id=item.id) if c.body.strip()]
+    if item_comments:
+        lines.extend(["", "Comments:"])
+        for c in item_comments:
+            author = c.author.strip() or "Comment"
+            stamp = c.created_at[:10] if c.created_at else ""
+            header = f"{author} ({stamp})" if stamp else author
+            lines.append(f"- **{header}**:\n  " + c.body.strip().replace("\n", "\n  "))
     if child_issue_lines:
         lines.extend(["", "Child issues (to address/consider):", *child_issue_lines])
 

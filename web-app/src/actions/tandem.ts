@@ -112,6 +112,16 @@ class SuggestionActions {
       }
 
       combined.mergeWithPriority(new Delta(clonedDelta));
+      // Cascade-delete any live Comments attached to nodes deleted by this suggestion
+      for (const cdata of Object.values(clonedDelta)) {
+        const ch = new Change(cdata);
+        if (!ch.isDelete()) continue;
+        for (const comment of store.commentsOf(ch.entityId)) {
+          if (!(comment.id in clonedDelta)) {
+            combined.addChange(Change.delete(comment));
+          }
+        }
+      }
       combined.addChange(Change.delete(sugg));
 
       triage.setNextUndoLabel(sugg.note || "Accept suggestion");

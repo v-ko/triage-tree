@@ -5,6 +5,7 @@ export {
   type TreeNodeViewState,
 } from "./TreeNodeViewStates";
 export { AgentViewState } from "./AgentViewState";
+export { CommentViewState } from "./CommentViewState";
 export { KanbanCardViewState, KanbanColumnViewState } from "./KanbanViewStates";
 export { SuggestionViewState } from "./SuggestionViewState";
 export {

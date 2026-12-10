@@ -3,6 +3,7 @@ from triage_tree_server.model.agent import (
     Agent,
     T3Thread,
 )
+from triage_tree_server.model.comment import Comment
 from triage_tree_server.model.folder import Folder
 from triage_tree_server.model.kanban import (
     KANBAN_ROOT_ID,
@@ -38,6 +39,7 @@ __all__ = [
     "AGENT_ROOT_ID",
     "Agent",
     "BUFFER_ROOT_ID",
+    "Comment",
     "Folder",
     "IssueWorktreeBinding",
     "KANBAN_ROOT_ID",

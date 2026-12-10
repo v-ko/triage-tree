@@ -64,6 +64,7 @@ import { loadUiState, type RightPaneMode } from "./services/UiStatePersistence";
 import type { UndoEntry } from "./model/undoHistory";
 import {
   AgentViewState,
+  CommentViewState,
   FolderViewState,
   IssueWorktreeBindingViewState,
   KanbanCardViewState,
@@ -80,6 +81,7 @@ import {
 export type { PriorityQueueZone, RightPaneMode, TreeNodeViewState, UndoEntry };
 export {
   AgentViewState,
+  CommentViewState,
   FolderViewState,
   IssueWorktreeBindingViewState,
   KanbanCardViewState,
@@ -231,6 +233,7 @@ export class AppViewState {
   foldersById: ObservableMap<string, FolderViewState> = observable.map();
   itemsById: ObservableMap<string, TaskItemViewState> = observable.map();
   notesById: ObservableMap<string, NoteViewState> = observable.map();
+  commentsById: ObservableMap<string, CommentViewState> = observable.map();
   agentsById: ObservableMap<string, AgentViewState> = observable.map();
   suggestionsById: ObservableMap<string, SuggestionViewState> = observable.map();
   kanbanColumnsById: ObservableMap<string, KanbanColumnViewState> = observable.map();
@@ -266,6 +269,7 @@ export class AppViewState {
   collapsedKanbanColumnIds: ObservableSet<string> = observable.set();
   sidePane: RightPaneMode = "buffer";
   bufferWidth: number = 340;
+  detailWidth: number = 940;
   selfName: string = "Me";
   collapsedIds: ObservableSet<string> = observable.set();
   hasHydratedStore: boolean = false;
@@ -302,6 +306,7 @@ export class AppViewState {
     if (v.sidePane !== undefined) this.sidePane = v.sidePane;
     else if (v.bufferCollapsed !== undefined) this.sidePane = v.bufferCollapsed ? null : "buffer";
     if (v.bufferWidth !== undefined) this.bufferWidth = v.bufferWidth;
+    if (v.detailWidth !== undefined) this.detailWidth = v.detailWidth;
     if (v.selfName !== undefined) this.selfName = v.selfName;
     if (v.collapsedIds) {
       for (const id of v.collapsedIds) this.collapsedIds.add(id);
@@ -324,6 +329,7 @@ export class AppViewState {
       foldersById: observable,
       itemsById: observable,
       notesById: observable,
+      commentsById: observable,
       agentsById: observable,
       suggestionsById: observable,
       kanbanColumnsById: observable,
@@ -354,6 +360,7 @@ export class AppViewState {
       collapsedKanbanColumnIds: observable,
       sidePane: observable,
       bufferWidth: observable,
+      detailWidth: observable,
       bufferCollapsed: computed,
       priorityCollapsed: computed,
       sidePaneCollapsed: computed,
@@ -378,6 +385,7 @@ export class AppViewState {
       treeNodesById: computed,
       childrenByParentId: computed,
       attachmentNotesByParentId: computed,
+      commentsByParentId: computed,
       agentsByParentId: computed,
       derivedNodeStates: computed,
       nodePrismById: computed,
@@ -504,6 +512,29 @@ export class AppViewState {
       map.set(k, TreeNode.sortByRank(list));
     }
     return map;
+  }
+
+  get commentsByParentId(): Map<string, CommentViewState[]> {
+    const map = new Map<string, CommentViewState[]>();
+    for (const comment of this.commentsById.values()) {
+      let bucket = map.get(comment.parentId);
+      if (!bucket) {
+        bucket = [];
+        map.set(comment.parentId, bucket);
+      }
+      bucket.push(comment);
+    }
+    for (const [k, list] of map.entries()) {
+      list.sort(
+        (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+      );
+      map.set(k, list);
+    }
+    return map;
+  }
+
+  getCommentsForNode(nodeId: string): CommentViewState[] {
+    return this.commentsByParentId.get(nodeId) || [];
   }
 
   getAgentsForNode(nodeId: string): AgentViewState[] {

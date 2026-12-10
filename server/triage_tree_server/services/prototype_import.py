@@ -8,7 +8,16 @@ import attrs
 from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 
-from triage_tree_server.model import BUFFER_ROOT_ID, TREE_ROOT_ID, Agent, Folder, Note, TaskItem, TreeNode
+from triage_tree_server.model import (
+    BUFFER_ROOT_ID,
+    TREE_ROOT_ID,
+    Agent,
+    Comment,
+    Folder,
+    Note,
+    TaskItem,
+    TreeNode,
+)
 from triage_tree_server.model.periodic import normalize_period_spec
 from triage_tree_server.services.helpers import (
     clamp_tomatoes,
@@ -45,6 +54,9 @@ def import_prototype_json(
         for existing in list(store.find(type=TaskItem)):
             changes.append(Change.delete(existing))
             removed_node_ids.add(existing.id)
+        for existing in list(store.find(type=Comment)):
+            if isinstance(existing, Comment) and existing.parent_id in removed_node_ids:
+                changes.append(Change.delete(existing))
 
     imported_nodes: list[TreeNode] = []
     imported_notes: list[Note] = []

@@ -3,6 +3,7 @@ import { Delta } from "sivkit/model/Delta";
 import {
   AgentViewState,
   AppViewState,
+  CommentViewState,
   FolderViewState,
   IssueWorktreeBindingViewState,
   KanbanCardViewState,
@@ -17,6 +18,7 @@ import {
 import type { ConfigStore } from "../ConfigStorage";
 import { TriageStore } from "../TriageStorage";
 import { Agent } from "../model/Agent";
+import { Comment } from "../model/Comment";
 import { Folder } from "../model/Folder";
 import { KanbanCard, KanbanColumn } from "../model/Kanban";
 import { Note } from "../model/Note";
@@ -85,6 +87,8 @@ export function mainProjection(
         appState.itemsById.set(entity.id, new TaskItemViewState(entity));
       } else if (entity instanceof Note) {
         appState.notesById.set(entity.id, new NoteViewState(entity));
+      } else if (entity instanceof Comment) {
+        appState.commentsById.set(entity.id, new CommentViewState(entity));
       } else if (entity instanceof Agent) {
         appState.agentsById.set(entity.id, new AgentViewState(entity));
       } else if (entity instanceof Suggestion) {
@@ -143,6 +147,9 @@ export function mainProjection(
       if (appState.agentsById.has(id)) {
         appState.agentsById.delete(id);
       }
+      if (appState.commentsById.has(id)) {
+        appState.commentsById.delete(id);
+      }
       if (appState.suggestionsById.has(id)) {
         appState.suggestionsById.delete(id);
         appState.suggestionErrors.delete(id);
@@ -197,6 +204,10 @@ export function mainProjection(
       const existing = appState.notesById.get(id);
       if (existing) existing.update(entity);
       else appState.notesById.set(id, new NoteViewState(entity));
+    } else if (entity instanceof Comment) {
+      const existing = appState.commentsById.get(id);
+      if (existing) existing.update(entity);
+      else appState.commentsById.set(id, new CommentViewState(entity));
     } else if (entity instanceof Agent) {
       const existing = appState.agentsById.get(id);
       if (existing) existing.update(entity);

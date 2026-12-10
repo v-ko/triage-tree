@@ -6,6 +6,7 @@ import { action, registerRootActionChangesHandler } from "sivkit/registries/Acti
 import { Projector, registerProjection } from "sivkit/registries/Projection";
 import { getLogger } from "sivkit/logging";
 import { Agent, T3Thread } from "./model/Agent";
+import { Comment } from "./model/Comment";
 import { Folder } from "./model/Folder";
 import { KANBAN_ROOT_ID, KanbanCard, KanbanColumn } from "./model/Kanban";
 import { Note } from "./model/Note";
@@ -27,6 +28,7 @@ void [
   Folder,
   TaskItem,
   Note,
+  Comment,
   OrgActivityStats,
   Agent,
   T3Thread,
@@ -65,6 +67,20 @@ export class TriageStore extends InMemoryStore {
   getNote(id: string): Note | undefined {
     const found = this.findOne({ id });
     return found instanceof Note ? found : undefined;
+  }
+
+  getComment(id: string): Comment | undefined {
+    const found = this.findOne({ id });
+    return found instanceof Comment ? found : undefined;
+  }
+
+  commentsOf(parentId: string): Comment[] {
+    const raw = Array.from(this.find({ parentId })).filter(
+      (e): e is Comment => e instanceof Comment
+    );
+    return raw.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+    );
   }
 
   getAgent(id: string): Agent | undefined {
@@ -273,6 +289,9 @@ export class TriageStore extends InMemoryStore {
     }
 
     for (const node of toRemove) {
+      for (const comment of this.commentsOf(node.id)) {
+        this.removeOne(comment);
+      }
       this.removeOne(node);
     }
 
