@@ -2389,7 +2389,82 @@ async function run() {
         ),
       "Re-completing taskB from Kanban succeeded"
     );
-    step("7. Priority queue, Buffer dirty badge, Kanban board, linked cards, make-done & tree scroll-into-view");
+
+    // Wide Kanban columns (>= 600px) & collapsing a column into a droppable vertical slip
+    const kanbanWideOk = await page.evaluate(`(() => {
+      const cols = [...document.querySelectorAll('.kanban-col:not(.collapsed)')];
+      return cols.length >= 2 && cols.every((c) => c.getBoundingClientRect().width >= 599);
+    })()`);
+    assert.equal(kanbanWideOk, true, "Expanded Kanban columns must be at least 600px wide");
+
+    const selectedColId = await page.evaluate(`(() => {
+      const col = [...document.querySelectorAll('.kanban-col')].find(
+        (c) => c.querySelector('.kanban-col-title')?.textContent === 'Selected'
+      );
+      return col?.getAttribute('data-col-id') || '';
+    })()`);
+    assert.ok(selectedColId, "Selected column has data-col-id");
+
+    // Collapse 'Selected' into a vertical slip
+    await page.click(`.kanban-col[data-col-id="${selectedColId}"] .kanban-icon-collapse`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const col = document.querySelector('.kanban-col[data-col-id="${selectedColId}"]');
+          if (!col || !col.classList.contains('collapsed')) return false;
+          const title = col.querySelector('.kanban-col-title');
+          const style = title ? getComputedStyle(title) : null;
+          return (
+            col.getBoundingClientRect().width <= 48 &&
+            !col.querySelector('.kanban-col-cards') &&
+            style?.writingMode === 'vertical-rl' &&
+            col.querySelector('.kanban-col-count')?.textContent === '0'
+          );
+        })()`),
+      "Selected column collapsed into a vertical slip"
+    );
+
+    // Drag a card from 'Today' onto the collapsed 'Selected' vertical slip
+    await page.dragAndDrop(
+      '.kanban-card:not(.linked)',
+      `.kanban-col[data-col-id="${selectedColId}"]`,
+      { yFraction: 0.5 }
+    );
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('.kanban-col[data-col-id="${selectedColId}"] .kanban-col-count')?.textContent === '1'`
+        ),
+      "Card dropped onto collapsed vertical slip incremented its count"
+    );
+
+    // Collapsed column id persists in local UI state
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const raw = localStorage.getItem('triage-tree:ui-state:v1');
+          const parsed = raw ? JSON.parse(raw) : null;
+          return Array.isArray(parsed?.collapsedKanbanColumnIds) && parsed.collapsedKanbanColumnIds.includes(${JSON.stringify(selectedColId)});
+        })()`),
+      "Collapsed Kanban column id persisted to localStorage"
+    );
+
+    // Click collapsed vertical slip to expand it back and see the dropped card
+    await page.click(`.kanban-col[data-col-id="${selectedColId}"] .kanban-col-slip`);
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const col = document.querySelector('.kanban-col[data-col-id="${selectedColId}"]');
+          return Boolean(
+            col &&
+            !col.classList.contains('collapsed') &&
+            col.getBoundingClientRect().width >= 599 &&
+            [...col.querySelectorAll('.kanban-card-title')].some((el) => el.textContent === 'Daily standup')
+          );
+        })()`),
+      "Clicking vertical slip expanded Selected column with dropped card visible"
+    );
+    step("7. Priority queue, Buffer dirty badge, Kanban board, wide columns, vertical slips, linked cards, make-done & tree scroll-into-view");
 
     // 8. MCP Suggestions + Inline Buffer Promotion + Cross-Pane LinkOverlay + Edit/Accept/Decline
     // Switch side pane back to Buffer

@@ -4,7 +4,7 @@ import { AppViewState } from "../AppViewState";
 import { kanbanActions } from "../actions/kanban";
 import { treeActions } from "../actions/tree";
 import { isSaveShortcut } from "../model/shortcuts";
-import { DoneIcon } from "./Icons";
+import { CollapseColumnIcon, DoneIcon, ExpandColumnIcon } from "./Icons";
 import { DragPayload } from "./TreePane";
 
 type KanbanDrag =
@@ -85,7 +85,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
       <div className="kanban-columns">
         {columns.map((col) => {
           const cards = cardsByCol.get(col.id) || [];
-          const isEditingCol = editingColId === col.id;
+          const isCollapsed = state.collapsedKanbanColumnIds.has(col.id);
+          const isEditingCol = !isCollapsed && editingColId === col.id;
           const colDropCls =
             colDrop && colDrop.colId === col.id ? `col-drop-${colDrop.position}` : "";
           const isCardDropCol =
@@ -94,7 +95,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
           return (
             <div
               key={col.id}
-              className={`kanban-col ${colDropCls} ${isCardDropCol ? "card-drop-col" : ""}`}
+              data-col-id={col.id}
+              className={`kanban-col ${isCollapsed ? "collapsed" : ""} ${colDropCls} ${isCardDropCol ? "card-drop-col" : ""}`}
               onDragOver={(e) => {
                 const drag = dragRef.current;
                 const extIds = !drag ? getExternalTaskIds() : [];
@@ -147,255 +149,305 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = observer(({ state, dragRe
                 clearDrag();
               }}
             >
-              <div
-                className="kanban-col-head"
-                draggable={!isEditingCol}
-                onDragStart={(e) => {
-                  if (isEditingCol) {
-                    e.preventDefault();
-                    return;
-                  }
-                  dragRef.current = { kind: "column", colId: col.id };
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", col.id);
-                }}
-                onDragEnd={clearDrag}
-              >
-                {isEditingCol ? (
-                  <input
-                    className="kanban-inline-input"
-                    autoFocus
-                    value={editingColTitle}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setEditingColTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || isSaveShortcut(e)) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        commitColRename(col.id);
-                      } else if (e.key === "Escape") {
-                        e.preventDefault();
-                        setEditingColId(null);
-                      }
-                    }}
-                    onBlur={() => commitColRename(col.id)}
-                  />
-                ) : (
-                  <span
-                    className="kanban-col-title"
-                    title="Click to rename, drag header to reorder"
-                    onClick={() => {
-                      setEditingColId(col.id);
-                      setEditingColTitle(col.title);
+              {isCollapsed ? (
+                <div
+                  className="kanban-col-slip"
+                  draggable
+                  title={`${col.title} (${cards.length}) — Click to expand, drag to reorder`}
+                  onClick={() => kanbanActions.toggleColumnCollapsed(state, col.id, false)}
+                  onDragStart={(e) => {
+                    dragRef.current = { kind: "column", colId: col.id };
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", col.id);
+                  }}
+                  onDragEnd={clearDrag}
+                >
+                  <button
+                    type="button"
+                    className="kanban-icon-collapse"
+                    title={`Expand ${col.title}`}
+                    aria-label={`Expand ${col.title} column`}
+                    aria-expanded={false}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      kanbanActions.toggleColumnCollapsed(state, col.id, false);
                     }}
                   >
-                    {col.title}
-                  </span>
-                )}
-                <span className="kanban-col-count">{cards.length}</span>
-                <button
-                  type="button"
-                  className="kanban-icon-del"
-                  title="Delete column"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    kanbanActions.deleteColumn(state, col.id);
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="kanban-col-cards">
-                {cards.map((card) => {
-                  const isEditingCard = editingCardId === card.id;
-                  const linkedTaskId = card.linkedTaskItemId;
-                  const linkedTask = linkedTaskId ? state.getTreeNode(linkedTaskId) : undefined;
-                  const canMarkDone = Boolean(linkedTask && !linkedTask.isPeriodicSelf);
-                  const displayTitle = linkedTask?.title || card.title;
-                  const isSelected = Boolean(linkedTaskId && state.selectedId === linkedTaskId);
-                  const cDropCls =
-                    cardDrop && cardDrop.cardId === card.id
-                      ? `card-drop-${cardDrop.position}`
-                      : "";
-
-                  return (
-                    <div
-                      key={card.id}
-                      data-linked-id={linkedTaskId ?? undefined}
-                      className={`kanban-card ${cDropCls} ${linkedTaskId ? "linked" : ""} ${isSelected ? "selected" : ""}`}
-                      draggable={!isEditingCard}
-                      onDragStart={(e) => {
-                        if (isEditingCard) {
-                          e.preventDefault();
-                          return;
-                        }
-                        e.stopPropagation();
-                        dragRef.current = {
-                          kind: "card",
-                          cardId: card.id,
-                          fromColId: col.id,
-                        };
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", card.id);
-                      }}
-                      onDragEnd={clearDrag}
-                      onDragOver={(e) => {
-                        const drag = dragRef.current;
-                        const extIds = !drag ? getExternalTaskIds() : [];
-                        const canAcceptCard = Boolean(
-                          drag && drag.kind === "card" && drag.cardId !== card.id
-                        );
-                        if (!canAcceptCard && extIds.length === 0) return;
+                    <ExpandColumnIcon />
+                  </button>
+                  <span className="kanban-col-count">{cards.length}</span>
+                  <span className="kanban-col-title">{col.title}</span>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="kanban-col-head"
+                    draggable={!isEditingCol}
+                    onDragStart={(e) => {
+                      if (isEditingCol) {
                         e.preventDefault();
+                        return;
+                      }
+                      dragRef.current = { kind: "column", colId: col.id };
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", col.id);
+                    }}
+                    onDragEnd={clearDrag}
+                  >
+                    <button
+                      type="button"
+                      className="kanban-icon-collapse"
+                      title="Collapse column into vertical slip"
+                      aria-label={`Collapse ${col.title} column`}
+                      aria-expanded={true}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
                         e.stopPropagation();
-                        e.dataTransfer.dropEffect = "move";
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const pos: "before" | "after" =
-                          e.clientY - rect.top < rect.height / 2 ? "before" : "after";
-                        setColDrop(null);
-                        setCardDrop((prev) =>
-                          prev &&
-                          prev.colId === col.id &&
-                          prev.cardId === card.id &&
-                          prev.position === pos
-                            ? prev
-                            : { colId: col.id, cardId: card.id, position: pos }
-                        );
-                      }}
-                      onDrop={(e) => {
-                        const drag = dragRef.current;
-                        const extIds = !drag ? getExternalTaskIds() : [];
-                        const pos =
-                          cardDrop && cardDrop.cardId === card.id ? cardDrop.position : "after";
-                        if (drag && drag.kind === "card") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          kanbanActions.moveCard(state, drag.cardId, col.id, card.id, pos);
-                          clearDrag();
-                        } else if (extIds.length > 0) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          for (const taskId of extIds) {
-                            kanbanActions.addOrMoveTaskCard(state, taskId, col.id, card.id, pos);
-                          }
-                          externalDragRef.current = null;
-                          clearDrag();
-                        }
+                        if (editingColId === col.id) setEditingColId(null);
+                        kanbanActions.toggleColumnCollapsed(state, col.id, true);
                       }}
                     >
-                      {isEditingCard ? (
-                        <input
-                          className="kanban-inline-input"
-                          autoFocus
-                          value={editingCardTitle}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setEditingCardTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || isSaveShortcut(e)) {
+                      <CollapseColumnIcon />
+                    </button>
+                    {isEditingCol ? (
+                      <input
+                        className="kanban-inline-input"
+                        autoFocus
+                        value={editingColTitle}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingColTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || isSaveShortcut(e)) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            commitColRename(col.id);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setEditingColId(null);
+                          }
+                        }}
+                        onBlur={() => commitColRename(col.id)}
+                      />
+                    ) : (
+                      <span
+                        className="kanban-col-title"
+                        title="Click to rename, drag header to reorder"
+                        onClick={() => {
+                          setEditingColId(col.id);
+                          setEditingColTitle(col.title);
+                        }}
+                      >
+                        {col.title}
+                      </span>
+                    )}
+                    <span className="kanban-col-count">{cards.length}</span>
+                    <button
+                      type="button"
+                      className="kanban-icon-del"
+                      title="Delete column"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        kanbanActions.deleteColumn(state, col.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div className="kanban-col-cards">
+                    {cards.map((card) => {
+                      const isEditingCard = editingCardId === card.id;
+                      const linkedTaskId = card.linkedTaskItemId;
+                      const linkedTask = linkedTaskId ? state.getTreeNode(linkedTaskId) : undefined;
+                      const canMarkDone = Boolean(linkedTask && !linkedTask.isPeriodicSelf);
+                      const displayTitle = linkedTask?.title || card.title;
+                      const isSelected = Boolean(linkedTaskId && state.selectedId === linkedTaskId);
+                      const cDropCls =
+                        cardDrop && cardDrop.cardId === card.id
+                          ? `card-drop-${cardDrop.position}`
+                          : "";
+
+                      return (
+                        <div
+                          key={card.id}
+                          data-linked-id={linkedTaskId ?? undefined}
+                          className={`kanban-card ${cDropCls} ${linkedTaskId ? "linked" : ""} ${isSelected ? "selected" : ""}`}
+                          draggable={!isEditingCard}
+                          onDragStart={(e) => {
+                            if (isEditingCard) {
+                              e.preventDefault();
+                              return;
+                            }
+                            e.stopPropagation();
+                            dragRef.current = {
+                              kind: "card",
+                              cardId: card.id,
+                              fromColId: col.id,
+                            };
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", card.id);
+                          }}
+                          onDragEnd={clearDrag}
+                          onDragOver={(e) => {
+                            const drag = dragRef.current;
+                            const extIds = !drag ? getExternalTaskIds() : [];
+                            const canAcceptCard = Boolean(
+                              drag && drag.kind === "card" && drag.cardId !== card.id
+                            );
+                            if (!canAcceptCard && extIds.length === 0) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = "move";
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pos: "before" | "after" =
+                              e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+                            setColDrop(null);
+                            setCardDrop((prev) =>
+                              prev &&
+                              prev.colId === col.id &&
+                              prev.cardId === card.id &&
+                              prev.position === pos
+                                ? prev
+                                : { colId: col.id, cardId: card.id, position: pos }
+                            );
+                          }}
+                          onDrop={(e) => {
+                            const drag = dragRef.current;
+                            const extIds = !drag ? getExternalTaskIds() : [];
+                            const pos =
+                              cardDrop && cardDrop.cardId === card.id ? cardDrop.position : "after";
+                            if (drag && drag.kind === "card") {
                               e.preventDefault();
                               e.stopPropagation();
-                              commitCardRename(card.id);
-                            } else if (e.key === "Escape") {
+                              kanbanActions.moveCard(state, drag.cardId, col.id, card.id, pos);
+                              clearDrag();
+                            } else if (extIds.length > 0) {
                               e.preventDefault();
-                              setEditingCardId(null);
+                              e.stopPropagation();
+                              for (const taskId of extIds) {
+                                kanbanActions.addOrMoveTaskCard(state, taskId, col.id, card.id, pos);
+                              }
+                              externalDragRef.current = null;
+                              clearDrag();
                             }
                           }}
-                          onBlur={() => commitCardRename(card.id)}
-                        />
-                      ) : (
-                        <>
-                          <span
-                            className={`kanban-card-title ${linkedTaskId ? "is-linked" : ""}`}
-                            title={
-                              linkedTaskId
-                                ? "Click to select in tree, double-click to inspect details"
-                                : "Click to rename"
-                            }
-                            onClick={() => {
-                              if (linkedTaskId && linkedTask) {
-                                treeActions.revealAndSelect(state, linkedTaskId);
-                                requestAnimationFrame(() => {
-                                  const el = document.querySelector<HTMLElement>(
-                                    `#treePane .row[data-id="${CSS.escape(linkedTaskId)}"]`
-                                  );
-                                  el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                                });
-                              } else {
-                                setEditingCardId(card.id);
-                                setEditingCardTitle(card.title);
-                              }
-                            }}
-                            onDoubleClick={() => {
-                              if (linkedTaskId && linkedTask) {
-                                treeActions.revealAndSelect(state, linkedTaskId, { openDetail: true });
-                              }
-                            }}
-                          >
-                            {displayTitle}
-                          </span>
-                          <div className="kanban-card-actions">
-                            {canMarkDone && (
-                              <button
-                                type="button"
-                                className="kanban-icon-done"
-                                title="Mark done and remove from Kanban"
-                                aria-label="Mark done and remove from Kanban"
-                                onMouseDown={(e) => e.stopPropagation()}
-                                onDoubleClick={(e) => e.stopPropagation()}
-                                onClick={(e) => {
+                        >
+                          {isEditingCard ? (
+                            <input
+                              className="kanban-inline-input"
+                              autoFocus
+                              value={editingCardTitle}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setEditingCardTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || isSaveShortcut(e)) {
+                                  e.preventDefault();
                                   e.stopPropagation();
-                                  kanbanActions.completeCard(state, card.id);
+                                  commitCardRename(card.id);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  setEditingCardId(null);
+                                }
+                              }}
+                              onBlur={() => commitCardRename(card.id)}
+                            />
+                          ) : (
+                            <>
+                              <span
+                                className={`kanban-card-title ${linkedTaskId ? "is-linked" : ""}`}
+                                title={
+                                  linkedTaskId
+                                    ? "Click to select in tree, double-click to inspect details"
+                                    : "Click to rename"
+                                }
+                                onClick={() => {
+                                  if (linkedTaskId && linkedTask) {
+                                    treeActions.revealAndSelect(state, linkedTaskId);
+                                    requestAnimationFrame(() => {
+                                      const el = document.querySelector<HTMLElement>(
+                                        `#treePane .row[data-id="${CSS.escape(linkedTaskId)}"]`
+                                      );
+                                      el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                                    });
+                                  } else {
+                                    setEditingCardId(card.id);
+                                    setEditingCardTitle(card.title);
+                                  }
+                                }}
+                                onDoubleClick={() => {
+                                  if (linkedTaskId && linkedTask) {
+                                    treeActions.revealAndSelect(state, linkedTaskId, { openDetail: true });
+                                  }
                                 }}
                               >
-                                <DoneIcon />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="kanban-icon-del"
-                              title={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
-                              aria-label={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                kanbanActions.deleteCard(state, card.id);
-                              }}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                                {displayTitle}
+                              </span>
+                              <div className="kanban-card-actions">
+                                {canMarkDone && (
+                                  <button
+                                    type="button"
+                                    className="kanban-icon-done"
+                                    title="Mark done and remove from Kanban"
+                                    aria-label="Mark done and remove from Kanban"
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                    onDoubleClick={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      kanbanActions.completeCard(state, card.id);
+                                    }}
+                                  >
+                                    <DoneIcon />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="kanban-icon-del"
+                                  title={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
+                                  aria-label={linkedTaskId ? "Remove from Kanban (returns to Priority)" : "Delete item"}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    kanbanActions.deleteCard(state, card.id);
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
 
-              <div className="kanban-col-add">
-                <input
-                  type="text"
-                  value={cardDrafts[col.id] || ""}
-                  placeholder="+ Add item…"
-                  onChange={(e) =>
-                    setCardDrafts((prev) => ({ ...prev, [col.id]: e.target.value }))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      const val = (cardDrafts[col.id] || "").trim();
-                      if (val) {
-                        kanbanActions.addCard(state, col.id, val);
-                        setCardDrafts((prev) => ({ ...prev, [col.id]: "" }));
+                  <div className="kanban-col-add">
+                    <input
+                      type="text"
+                      value={cardDrafts[col.id] || ""}
+                      placeholder="+ Add item…"
+                      onChange={(e) =>
+                        setCardDrafts((prev) => ({ ...prev, [col.id]: e.target.value }))
                       }
-                    } else if (e.key === "Escape") {
-                      setCardDrafts((prev) => ({ ...prev, [col.id]: "" }));
-                      (e.target as HTMLInputElement).blur();
-                    }
-                  }}
-                />
-              </div>
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const val = (cardDrafts[col.id] || "").trim();
+                          if (val) {
+                            kanbanActions.addCard(state, col.id, val);
+                            setCardDrafts((prev) => ({ ...prev, [col.id]: "" }));
+                          }
+                        } else if (e.key === "Escape") {
+                          setCardDrafts((prev) => ({ ...prev, [col.id]: "" }));
+                          (e.target as HTMLInputElement).blur();
+                        }
+                      }}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           );
         })}

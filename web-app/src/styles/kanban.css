@@ -22,17 +22,27 @@
 }
 
 .kanban-col {
-  width: 300px;
-  min-width: 300px;
-  max-width: 300px;
+  flex: 1 0 600px;
+  min-width: 600px;
+  max-width: 900px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  flex-shrink: 0;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background var(--transition-fast);
+}
+.kanban-col.collapsed {
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  cursor: pointer;
+}
+.kanban-col.collapsed:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 .kanban-col.col-drop-before { box-shadow: -3px 0 0 var(--drop); }
 .kanban-col.col-drop-after { box-shadow: 3px 0 0 var(--drop); }
@@ -42,12 +52,60 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 8px 6px 10px;
+  padding: 7px 8px 6px 8px;
   border-bottom: 1px solid var(--border-light);
   cursor: grab;
   flex-shrink: 0;
 }
 .kanban-col-head:active { cursor: grabbing; }
+
+.kanban-col-slip {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 4px 10px 4px;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+}
+.kanban-col-slip:active { cursor: grabbing; }
+
+.kanban-icon-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--text-faded);
+  cursor: pointer;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  flex-shrink: 0;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+.kanban-icon-collapse svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+.kanban-icon-collapse:hover,
+.kanban-icon-collapse:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.kanban-col.collapsed:hover .kanban-icon-collapse {
+  color: var(--text);
+}
+.kanban-col.collapsed .kanban-icon-collapse:hover,
+.kanban-col.collapsed .kanban-icon-collapse:focus-visible {
+  background: var(--bg-active);
+}
+
 .kanban-col-title {
   flex: 1;
   min-width: 0;
@@ -64,6 +122,32 @@
   font-family: var(--mono);
   color: var(--text-faded);
   padding: 0 4px;
+}
+.kanban-col.collapsed .kanban-col-count {
+  padding: 1px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.kanban-col.collapsed .kanban-col-title {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  flex: 1;
+  min-height: 0;
+  min-width: auto;
+  max-height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+.kanban-col.collapsed:hover .kanban-col-title {
+  color: var(--text);
 }
 
 .kanban-col-cards {
