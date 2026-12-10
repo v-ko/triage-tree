@@ -28,7 +28,6 @@ import {
   type IssueStatus,
   type ItemMetadata,
   normalizeImportance,
-  normalizeLeewaySpec,
   normalizePeriodSpec,
   type PeriodPhaseInfo,
   type PhaseScale,
@@ -154,9 +153,6 @@ export class FolderViewState extends ProjectedViewState {
   get periodAnchor(): string {
     return this._data.period_anchor || "";
   }
-  get periodLeeway(): string {
-    return normalizeLeewaySpec(this._data.period_leeway, false);
-  }
   get nextDue(): string {
     if (!this.isPeriodicSelf) return "";
     const anchor = this._data.period_anchor || this._data.created_at.slice(0, 10);
@@ -277,9 +273,6 @@ export class TaskItemViewState extends ProjectedViewState {
     return "";
   }
   get periodAnchor(): string {
-    return "";
-  }
-  get periodLeeway(): string {
     return "";
   }
   get nextDue(): string {
@@ -492,9 +485,6 @@ export class NoteViewState extends ProjectedViewState {
     return "";
   }
   get periodAnchor(): string {
-    return "";
-  }
-  get periodLeeway(): string {
     return "";
   }
   get nextDue(): string {

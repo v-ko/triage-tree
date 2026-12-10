@@ -999,34 +999,10 @@ async function run() {
         page.evaluate(
           `document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-periodic-host') &&
            Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .periodic-host-badge')) &&
-           Boolean(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.has-phase.periodic'))`
+           !document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.draggable-freeze') &&
+           !document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')`
         ),
-      "taskC converted to Periodic template host via 'a'"
-    );
-    // Standalone Periodic host (0 template children) shows "cycle" leeway and supports direct drag to set/reset
-    assert.equal(
-      await page.evaluate(
-        `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col.draggable-freeze .phase-label')?.textContent === 'cycle'`
-      ),
-      true,
-      "Standalone Periodic host Leeway cell defaults to 'cycle' and is draggable"
-    );
-    const hostLeewayBox = await page.boxCenter(`#treePane .row[data-id="${taskC}"] .row-phase-col`);
-    await page.mouseClick(hostLeewayBox.left + hostLeewayBox.width * 0.25, hostLeewayBox.y);
-    await waitFor(
-      () =>
-        page.evaluate(
-          `/^\\+\\d+[dwmy]$/.test(document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent || '')`
-        ),
-      "Standalone Periodic host Leeway cell set custom relative leeway"
-    );
-    await page.mouseClick(hostLeewayBox.left + 2, hostLeewayBox.y);
-    await waitFor(
-      () =>
-        page.evaluate(
-          `document.querySelector('#treePane .row[data-id="${taskC}"] .row-phase-col .phase-label')?.textContent === 'cycle'`
-        ),
-      "Standalone Periodic host Leeway cell left-edge click reset leeway to 'cycle'"
+      "taskC converted to Periodic template host via 'a' with no automatic leeway bar"
     );
 
     // Add a template child under taskC -> taskC becomes a Periodic schedule group (badge count, no inline Leeway/Imp bars)
@@ -1099,9 +1075,9 @@ async function run() {
           const flipped = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].some(
             (b) => b.textContent.trim() === 'Respawn current'
           );
-          return Boolean(spawned && spawned.querySelector('.row-phase-col.has-phase.periodic') && flipped);
+          return Boolean(spawned && !spawned.querySelector('.row-phase-col.has-phase') && flipped);
         })()`),
-      "Spawn current dumped occurrence into parent and button flipped to Respawn current"
+      "Spawn current dumped occurrence into parent with no auto leeway and button flipped to Respawn current"
     );
     await page.evaluate(`(() => {
       const btn = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].find((b) => b.textContent.trim() === 'Spawn next');
@@ -3701,7 +3677,7 @@ async function run() {
     step("12h. Remote WS mutation, folder collapse & batch-Delete/Redo during Review Mode");
     }
 
-    // 12i. Periodic template effective importance & explicit no-leeway override on spawn
+    // 12i. Periodic template effective importance & no automatic leeway on spawn
     {
     const ancLeeway = (
       await apiJson("/api/folders", {
@@ -3709,7 +3685,6 @@ async function run() {
         body: JSON.stringify({
           title: "Leeway Prism Ancestor",
           importance: 2.0,
-          leeway_until: "2099-06-01",
         }),
       })
     ).id;
@@ -3728,24 +3703,22 @@ async function run() {
       method: "POST",
       body: JSON.stringify({
         parent_id: perHost,
-        title: "Tpl Relative Leeway",
+        title: "Tpl Spawn Child A",
         importance: 1.5,
-        metadata: { "periodic-leeway": "3d" },
       }),
     });
     await apiJson("/api/items", {
       method: "POST",
       body: JSON.stringify({
         parent_id: perHost,
-        title: "Tpl No Leeway Override",
+        title: "Tpl Spawn Child B",
         importance: 1.0,
-        metadata: { "periodic-leeway": "none" },
       }),
     });
 
     await waitFor(
       () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${perHost}"]'))`),
-      "Periodic host rendered under leeway ancestor"
+      "Periodic host rendered under rated ancestor"
     );
     await page.dblclick(`#treePane .row[data-id="${perHost}"] .row-title`);
     await waitFor(
@@ -3762,24 +3735,24 @@ async function run() {
     })()`);
     await waitFor(async () => {
       const items = await apiJson("/api/items");
-      const spawnedRel = items.find(
-        (it) => it.parent_id === ancLeeway && it.title.startsWith("Tpl Relative Leeway")
+      const spawnedA = items.find(
+        (it) => it.parent_id === ancLeeway && it.title.startsWith("Tpl Spawn Child A")
       );
-      const spawnedNone = items.find(
-        (it) => it.parent_id === ancLeeway && it.title.startsWith("Tpl No Leeway Override")
+      const spawnedB = items.find(
+        (it) => it.parent_id === ancLeeway && it.title.startsWith("Tpl Spawn Child B")
       );
       return Boolean(
-        spawnedRel &&
-          spawnedNone &&
-          Math.abs((spawnedRel.importance ?? 0) - 1.5) < 0.05 &&
-          Boolean(spawnedRel.leeway_until) &&
-          spawnedRel.leeway_until !== "2099-06-01" &&
-          spawnedNone.leeway_until === null &&
-          spawnedNone.metadata?.["leeway-override"] === "none"
+        spawnedA &&
+          spawnedB &&
+          Math.abs((spawnedA.importance ?? 0) - 1.5) < 0.05 &&
+          spawnedA.leeway_until === null &&
+          spawnedA.leeway_since === null &&
+          spawnedB.leeway_until === null &&
+          spawnedB.leeway_since === null
       );
-    }, "Spawned periodic children preserved effective importance & explicit no-leeway override");
+    }, "Spawned periodic children preserved effective importance and started with no leeway");
     await page.press("Escape");
-    step("12i. Periodic template effective importance & explicit no-leeway override on spawn");
+    step("12i. Periodic template effective importance & no automatic leeway on spawn");
     }
 
     // 13. Zero console errors / uncaught page exceptions gate

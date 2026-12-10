@@ -832,9 +832,6 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
                     if "leeway_since" not in side:
                         side["leeway_since"] = legacy_s
                     sugg_changed = True
-                if side.get("type_name") == "Folder" and "period_leeway" not in side:
-                    side["period_leeway"] = None
-                    sugg_changed = True
         if sugg_changed:
             sugg["delta_json"] = json.dumps(delta, ensure_ascii=False)
             conn.execute(
@@ -911,6 +908,74 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
         log.info(
             "Migrated %d pending Suggestion deltas (importance 0 -> null) in %s",
             migrated_sugg_imp,
+            db_path,
+        )
+
+    # 11. Strip retired `period_leeway` from Folder rows & Suggestion deltas, and `periodic-leeway` from metadata
+    stripped_period_leeway = 0
+    for ent_id, type_name, raw_json in conn.execute(
+        "SELECT id, type_name, data_json FROM entities WHERE type_name IN ('Folder', 'TaskItem', 'Note')"
+    ).fetchall():
+        try:
+            old = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(old, dict):
+            continue
+        changed = False
+        if type_name == "Folder" and "period_leeway" in old:
+            old.pop("period_leeway", None)
+            changed = True
+        meta = old.get("metadata")
+        if isinstance(meta, dict) and "periodic-leeway" in meta:
+            meta.pop("periodic-leeway", None)
+            changed = True
+        if changed:
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(old, ensure_ascii=False), ent_id),
+            )
+            stripped_period_leeway += 1
+    if stripped_period_leeway:
+        log.info(
+            "Stripped retired periodic leeway fields from %d rows in %s",
+            stripped_period_leeway,
+            db_path,
+        )
+
+    stripped_sugg_period_leeway = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'Suggestion'"
+    ).fetchall():
+        try:
+            sugg = json.loads(raw_json)
+            delta_raw = sugg.get("delta_json")
+            delta = json.loads(delta_raw) if isinstance(delta_raw, str) else None
+        except Exception:
+            continue
+        if not isinstance(delta, dict):
+            continue
+        sugg_changed = False
+        for change_val in delta.values():
+            if not (isinstance(change_val, list) and len(change_val) == 3):
+                continue
+            for side in (change_val[1], change_val[2]):
+                if not isinstance(side, dict):
+                    continue
+                if "period_leeway" in side:
+                    side.pop("period_leeway", None)
+                    sugg_changed = True
+        if sugg_changed:
+            sugg["delta_json"] = json.dumps(delta, ensure_ascii=False)
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(sugg, ensure_ascii=False), ent_id),
+            )
+            stripped_sugg_period_leeway += 1
+    if stripped_sugg_period_leeway:
+        log.info(
+            "Stripped retired period_leeway from %d pending Suggestion deltas in %s",
+            stripped_sugg_period_leeway,
             db_path,
         )
 

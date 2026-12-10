@@ -12,55 +12,13 @@ import {
   computePeriodicSchedule,
   type IssueStatus,
   normalizeImportance,
-  normalizeLeewaySpec,
   normalizePeriodSpec,
-  resolvePeriodicLeeway,
   TaskItem,
   todayIso,
   TREE_ROOT_ID,
 } from "../model/TaskItem";
 
 class PeriodicActions {
-  @action
-  setHostPeriodLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
-    const store = triage.storage.store;
-    const existing = store.getNode(id);
-    if (!existing || !(existing instanceof Folder) || !existing.isPeriodic) return;
-    const norm = normalizeLeewaySpec(leewaySpec, false);
-    const prev = normalizeLeewaySpec(existing.periodLeeway, false);
-    if (norm === prev) return;
-    existing.replace({ period_leeway: norm || null });
-    store.updateOne(existing);
-  }
-
-  @action
-  setTemplateLeeway(_state: AppViewState, id: string, leewaySpec: string): void {
-    const store = triage.storage.store;
-    const existing = store.getNode(id);
-    if (!existing || existing instanceof Folder) return;
-    const norm = normalizeLeewaySpec(leewaySpec, true);
-    const prev = normalizeLeewaySpec(
-      existing.metadata ? String(existing.metadata["periodic-leeway"] ?? "") : "",
-      true
-    );
-    if (norm === prev && (!norm ? !("periodic-leeway" in (existing.metadata || {})) : true)) {
-      return;
-    }
-    if (existing instanceof TaskItem) {
-      const nextMeta = { ...existing.metadata };
-      if (norm) nextMeta["periodic-leeway"] = norm;
-      else delete nextMeta["periodic-leeway"];
-      existing.replace({ metadata: nextMeta });
-      store.updateOne(existing);
-    } else {
-      const nextMeta: Record<string, unknown> = { ...existing.metadata };
-      if (norm) nextMeta["periodic-leeway"] = norm;
-      else delete nextMeta["periodic-leeway"];
-      existing.replace({ metadata: nextMeta, modified_at: new Date().toISOString() });
-      store.updateOne(existing);
-    }
-  }
-
   @action
   spawnPeriodicOccurrence(
     state: AppViewState,
@@ -79,8 +37,6 @@ class PeriodicActions {
     const sched = computePeriodicSchedule(norm, host.periodDays, anchor, todayIso());
     if (!sched) return;
     const occIso = mode === "current" ? sched.current : sched.next;
-    const nextOccIso = mode === "current" ? sched.next : sched.following;
-    const hostLeeway = resolvePeriodicLeeway(occIso, nextOccIso, host.periodLeeway);
 
     const changes: Change[] = [];
 
@@ -197,16 +153,13 @@ class PeriodicActions {
         "periodic-host": host.id,
         "periodic-occ": occIso,
       };
-      if (normalizeLeewaySpec(host.periodLeeway, false) === "none") {
-        bareMeta["leeway-override"] = "none";
-      }
       const spawned = TaskItem.create(host.parentId, `${baseTitle} (${occIso})`, topRanks[0], {
         description: host.description,
         status: "ready",
         importance: host.importance,
         frozen: false,
-        leeway_until: hostLeeway.leewayUntil,
-        leeway_since: hostLeeway.leewaySince,
+        leeway_until: null,
+        leeway_since: null,
         private: host.isPrivate,
         created_at: nowIso,
         metadata: bareMeta,
@@ -285,18 +238,9 @@ class PeriodicActions {
               ? normalizeImportance((tpl.importance ?? 1) * host.importance)
               : tpl.importance;
           const nextMeta = { ...tpl.metadata };
-          const rawChildLeeway = (nextMeta["periodic-leeway"] || "").trim();
-          const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
           delete nextMeta["periodic-leeway"];
           nextMeta["periodic-host"] = host.id;
           nextMeta["periodic-occ"] = occIso;
-          const effLeewaySpec = normChildLeeway || host.periodLeeway;
-          const itemLeeway = resolvePeriodicLeeway(occIso, nextOccIso, effLeewaySpec);
-          if (effLeewaySpec === "none") {
-            nextMeta["leeway-override"] = "none";
-          } else {
-            delete nextMeta["leeway-override"];
-          }
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
@@ -305,8 +249,8 @@ class PeriodicActions {
             importance: imp,
             tomatoes: 0,
             frozen: false,
-            leeway_until: itemLeeway.leewayUntil,
-            leeway_since: itemLeeway.leewaySince,
+            leeway_until: null,
+            leeway_since: null,
             depends_on: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             human_assignee: tpl.humanAssignee,
             last_assignee_name: null,
@@ -322,18 +266,9 @@ class PeriodicActions {
           for (const [k, v] of Object.entries(tpl.metadata)) {
             if (v !== undefined && v !== null) strMeta[k] = String(v);
           }
-          const rawChildLeeway = (strMeta["periodic-leeway"] || "").trim();
-          const normChildLeeway = normalizeLeewaySpec(rawChildLeeway, true);
           delete strMeta["periodic-leeway"];
           strMeta["periodic-host"] = host.id;
           strMeta["periodic-occ"] = occIso;
-          const effLeewaySpec = normChildLeeway || host.periodLeeway;
-          const noteLeeway = resolvePeriodicLeeway(occIso, nextOccIso, effLeewaySpec);
-          if (effLeewaySpec === "none") {
-            strMeta["leeway-override"] = "none";
-          } else {
-            delete strMeta["leeway-override"];
-          }
           const cloned = TaskItem.create(newParent, title, newRank, {
             id: newId,
             created_at: nowIso,
@@ -342,8 +277,8 @@ class PeriodicActions {
             importance: isRoot ? host.importance : null,
             tomatoes: 0,
             frozen: false,
-            leeway_until: noteLeeway.leewayUntil,
-            leeway_since: noteLeeway.leewaySince,
+            leeway_until: null,
+            leeway_since: null,
             depends_on: [],
             human_assignee: null,
             last_assignee_name: null,

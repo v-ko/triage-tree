@@ -9,7 +9,7 @@ from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 
 from triage_tree_server.model import BUFFER_ROOT_ID, TREE_ROOT_ID, Agent, Folder, Note, TaskItem, TreeNode
-from triage_tree_server.model.periodic import normalize_leeway_spec, normalize_period_spec
+from triage_tree_server.model.periodic import normalize_period_spec
 from triage_tree_server.services.helpers import (
     clamp_tomatoes,
     clean_str_metadata,
@@ -126,11 +126,7 @@ def import_prototype_json(
                 ).strip()
                 done = bool(raw.get("done", False)) or raw_status == "done"
                 norm_period = normalize_period_spec(raw_period) or None
-                raw_period_leeway = (
-                    raw.get("period_leeway")
-                    or str(raw_meta.pop("period-leeway", "") or "").strip()
-                    or None
-                )
+                raw_meta.pop("period-leeway", None)
                 f_kwargs: dict[str, Any] = {
                     "parent_id": parent_id,
                     "title": str(raw.get("title", "")),
@@ -144,9 +140,6 @@ def import_prototype_json(
                     "period": norm_period or ("1w" if wants_periodic else None),
                     "period_days": raw_period_days if wants_periodic else None,
                     "period_anchor": raw_period_anchor if wants_periodic else None,
-                    "period_leeway": (
-                        normalize_leeway_spec(raw_period_leeway) if wants_periodic else None
-                    ),
                     "done": done,
                     "importance": importance,
                     "frozen": frozen,

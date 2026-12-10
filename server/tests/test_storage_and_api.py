@@ -974,16 +974,50 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
                                     "metadata": {},
                                     "type_name": "TaskItem",
                                 },
-                            ]
+                            ],
+                            "sugg-legacy-folder": [
+                                "sugg-legacy-folder",
+                                {},
+                                {
+                                    "id": "sugg-legacy-folder",
+                                    "parent_id": proj.id,
+                                    "rank": 10.0,
+                                    "created_at": "2026-04-01T00:00:00Z",
+                                    "title": "Legacy Periodic Folder",
+                                    "description": "",
+                                    "is_project": False,
+                                    "is_periodic": True,
+                                    "period": "1w",
+                                    "period_days": None,
+                                    "period_anchor": "2026-04-01",
+                                    "period_leeway": "3d",
+                                    "done": False,
+                                    "importance": None,
+                                    "frozen": True,
+                                    "leeway_until": None,
+                                    "leeway_since": None,
+                                    "depends_on": [],
+                                    "t3_project_id": None,
+                                    "background": None,
+                                    "private": False,
+                                    "archived_at": None,
+                                    "metadata": {},
+                                    "type_name": "Folder",
+                                },
+                            ],
                         }
                     ),
-                    "note": "Legacy suggestion with frozen_until",
+                    "note": "Legacy suggestion with frozen_until and period_leeway",
                     "rank": 1.0,
                     "created_at": "2026-04-01T00:00:00Z",
                     "type_name": "Suggestion",
                 }
             ),
         ),
+    )
+    conn.execute(
+        "UPDATE entities SET data_json = json_set(data_json, '$.period_leeway', '3d') WHERE id = ?",
+        (proj.id,),
     )
     conn.commit()
     conn.close()
@@ -1004,6 +1038,9 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert isinstance(applied_item, TaskItem)
         assert applied_item.leeway_until == "2026-04-10"
         assert applied_item.leeway_since == "2026-04-01"
+        applied_folder = storage2.store.find_one(id="sugg-legacy-folder")
+        assert isinstance(applied_folder, Folder)
+        assert applied_folder.is_periodic is True
 
         thread = storage2.store.find_one(id="t3-legacy-row")
         assert isinstance(thread, T3Thread)
@@ -1023,10 +1060,11 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         ]
         assert len(spawned_from_legacy) == 1
         assert spawned_from_legacy[0].importance == 6.5
-        assert spawned_from_legacy[0].metadata.get("periodic-occ") == spawned_from_legacy[0].leeway_since
-        assert spawned_from_legacy[0].leeway_until > spawned_from_legacy[0].leeway_since
+        assert spawned_from_legacy[0].metadata.get("periodic-occ")
+        assert spawned_from_legacy[0].leeway_until is None
+        assert spawned_from_legacy[0].leeway_since is None
 
-        # 4. Purely derived template-children spawn, periodic leeway overrides, archive suppression, delete-to-respawn, and next cycle
+        # 4. Purely derived template-children spawn (no auto leeway), archive suppression, delete-to-respawn, and next cycle
         # Freeze legacy host so synthetic `today` dates below only exercise `host`
         storage2.store.update_one(attrs.evolve(migrated, frozen=True))
         host = storage2.add_folder(
@@ -1035,7 +1073,6 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             is_periodic=True,
             period="1m",
             period_anchor="2026-04-01",
-            period_leeway="3d",
             importance=7.0,
         )
         tpl_folder = storage2.add_folder(title="Monthly run", parent_id=host.id)
@@ -1049,7 +1086,6 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         tpl_c = storage2.add_item(
             title="Optional cleanup",
             parent_id=tpl_folder.id,
-            metadata={"periodic-leeway": "none"},
         )
 
         # Before anchor date -> no auto-spawn
@@ -1058,7 +1094,6 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert storage2.spawn_periodic_items(today="2026-04-01") == 1
         updated_host = storage2.store.find_one(id=host.id)
         assert isinstance(updated_host, Folder) and updated_host.period_anchor == "2026-04-01"
-        assert updated_host.period_leeway == "3d"
 
         spawned_folders = [
             f
@@ -1084,15 +1119,12 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         assert spawned_kids[0].importance == 8.0
         assert spawned_kids[1].importance is None  # inherits host multiplier folded onto spawned folder sf
         assert sf.importance == 7.0
-        # tpl_a inherits host period_leeway="3d"; tpl_b overrides to "1w"; tpl_c overrides to "none"
-        assert spawned_kids[0].leeway_since == "2026-04-01"
-        assert spawned_kids[0].leeway_until == "2026-04-04"
-        assert spawned_kids[1].leeway_since == "2026-04-01"
-        assert spawned_kids[1].leeway_until == "2026-04-08"
-        assert "periodic-leeway" not in spawned_kids[1].metadata
-        assert spawned_kids[2].leeway_since is None
-        assert spawned_kids[2].leeway_until is None
-        assert spawned_kids[2].metadata.get("leeway-override") == "none"
+        # Spawned periodic items never get automatic leeway; only explicit leeway applies
+        for kid in spawned_kids:
+            assert kid.leeway_since is None
+            assert kid.leeway_until is None
+            assert "periodic-leeway" not in kid.metadata
+            assert "leeway-override" not in kid.metadata
         assert spawned_kids[1].depends_on == [spawned_kids[0].id]  # internal dep remapped!
         assert spawned_kids[0].id != tpl_a.id and spawned_kids[1].id != tpl_b.id
 
@@ -1117,8 +1149,8 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
             for t in storage2.store.find(type=TaskItem, parent_id=late_sf.id)
             if isinstance(t, TaskItem) and t.title == "Export invoices"
         )
-        assert late_a.leeway_since == "2026-04-01"
-        assert late_a.leeway_until == "2026-04-04"
+        assert late_a.leeway_since is None
+        assert late_a.leeway_until is None
 
         # Next cycle (May 1) spawns a fresh May occurrence cleanly
         assert storage2.spawn_periodic_items(today="2026-05-01") == 1

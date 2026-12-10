@@ -8,11 +8,7 @@ from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
 
 from triage_tree_server.model import BUFFER_ROOT_ID, TREE_ROOT_ID, Folder, Note, TaskItem, TreeNode
-from triage_tree_server.model.periodic import (
-    compute_periodic_current_due,
-    normalize_leeway_spec,
-    resolve_periodic_leeway,
-)
+from triage_tree_server.model.periodic import compute_periodic_current_due
 from triage_tree_server.services.helpers import clean_str_metadata, normalize_importance, now_iso
 
 
@@ -108,12 +104,9 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
         )
         if not due:
             continue
-        occ_iso, next_occ_iso = due
+        occ_iso, _next_occ_iso = due
         if (host.id, occ_iso) in existing_spawns:
             continue
-        host_leeway_until, host_leeway_since = resolve_periodic_leeway(
-            occ_iso, next_occ_iso, host.period_leeway
-        )
 
         direct_children = collect_sorted_children(store, host.id)
         template_roots = [n for n in direct_children if not (isinstance(n, Note) and n.url)]
@@ -126,8 +119,6 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
             # 0-child Periodic host fallback: spawn 1 TaskItem from the host itself
             base_title = host.title.strip() or "Untitled"
             bare_meta = {"periodic-host": host.id, "periodic-occ": occ_iso}
-            if normalize_leeway_spec(host.period_leeway, allow_cycle=False) == "none":
-                bare_meta["leeway-override"] = "none"
             spawned_task = TaskItem(
                 parent_id=host.parent_id,
                 title=f"{base_title} ({occ_iso})",
@@ -135,8 +126,8 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                 status="ready",
                 importance=host.importance,
                 frozen=False,
-                leeway_until=host_leeway_until,
-                leeway_since=host_leeway_since,
+                leeway_until=None,
+                leeway_since=None,
                 private=host.private,
                 rank=top_ranks[rank_cursor],
                 metadata=bare_meta,
@@ -211,7 +202,6 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                     period=None,
                     period_days=None,
                     period_anchor=None,
-                    period_leeway=None,
                     done=False,
                     importance=folder_imp,
                     frozen=False,
@@ -235,18 +225,9 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                     else tpl.title
                 )
                 meta = dict(tpl.metadata)
-                raw_child_leeway = str(meta.pop("periodic-leeway", "") or "").strip()
-                norm_child_leeway = normalize_leeway_spec(raw_child_leeway, allow_cycle=True)
-                eff_leeway = norm_child_leeway if norm_child_leeway else host.period_leeway
-                item_leeway_until, item_leeway_since = resolve_periodic_leeway(
-                    occ_iso, next_occ_iso, eff_leeway
-                )
+                meta.pop("periodic-leeway", None)
                 meta["periodic-host"] = host.id
                 meta["periodic-occ"] = occ_iso
-                if eff_leeway == "none":
-                    meta["leeway-override"] = "none"
-                else:
-                    meta.pop("leeway-override", None)
                 status = (
                     tpl.status
                     if tpl.status and tpl.status not in ("done", "rejected")
@@ -271,8 +252,8 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                     importance=imp,
                     tomatoes=0,
                     frozen=False,
-                    leeway_until=item_leeway_until,
-                    leeway_since=item_leeway_since,
+                    leeway_until=None,
+                    leeway_since=None,
                     depends_on=[id_map.get(d, d) for d in tpl.depends_on],
                     human_assignee=tpl.human_assignee,
                     last_assignee_name=None,
@@ -290,18 +271,9 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                     body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
                     title = f"{first} ({occ_iso})" if is_root else first
                     meta = clean_str_metadata(tpl.metadata)
-                    raw_child_leeway = str(meta.pop("periodic-leeway", "") or "").strip()
-                    norm_child_leeway = normalize_leeway_spec(raw_child_leeway, allow_cycle=True)
-                    eff_leeway = norm_child_leeway if norm_child_leeway else host.period_leeway
-                    note_leeway_until, note_leeway_since = resolve_periodic_leeway(
-                        occ_iso, next_occ_iso, eff_leeway
-                    )
+                    meta.pop("periodic-leeway", None)
                     meta["periodic-host"] = host.id
                     meta["periodic-occ"] = occ_iso
-                    if eff_leeway == "none":
-                        meta["leeway-override"] = "none"
-                    else:
-                        meta.pop("leeway-override", None)
                     cloned = TaskItem(
                         id=new_id,
                         parent_id=new_parent,
@@ -313,8 +285,8 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                         importance=host.importance if is_root else None,
                         tomatoes=0,
                         frozen=False,
-                        leeway_until=note_leeway_until,
-                        leeway_since=note_leeway_since,
+                        leeway_until=None,
+                        leeway_since=None,
                         depends_on=[],
                         human_assignee=None,
                         last_assignee_name=None,

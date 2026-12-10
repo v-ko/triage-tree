@@ -84,7 +84,6 @@ export interface FolderData extends TreeNodeData {
   period: string | null;
   period_days: string | null;
   period_anchor: string | null;
-  period_leeway: string | null;
   done: boolean;
   importance: number | null;
   frozen: boolean;
@@ -110,7 +109,6 @@ export class Folder extends TreeNode<FolderData> {
     period?: string | null;
     periodDays?: string | null;
     periodAnchor?: string | null;
-    periodLeeway?: string | null;
     done?: boolean;
     importance?: number | null;
     frozen?: boolean;
@@ -139,7 +137,6 @@ export class Folder extends TreeNode<FolderData> {
       period: periodicFlag ? (opts.period ?? "1w") : null,
       period_days: periodicFlag ? (opts.periodDays ?? null) : null,
       period_anchor: periodicFlag ? (opts.periodAnchor ?? null) : null,
-      period_leeway: periodicFlag ? (opts.periodLeeway ?? null) : null,
       done: opts.done ?? false,
       importance: opts.importance ?? null,
       frozen: opts.frozen ?? false,
@@ -174,9 +171,6 @@ export class Folder extends TreeNode<FolderData> {
   }
   get periodAnchor(): string | null {
     return this._data.period_anchor ?? null;
-  }
-  get periodLeeway(): string | null {
-    return this._data.period_leeway ?? null;
   }
   get done(): boolean {
     return Boolean(this._data.done);

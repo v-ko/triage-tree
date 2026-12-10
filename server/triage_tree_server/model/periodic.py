@@ -40,43 +40,6 @@ def normalize_period_spec(raw: str | None) -> str:
     return f"{parsed[0]}{parsed[1]}" if parsed else ""
 
 
-def normalize_leeway_spec(raw: str | None, *, allow_cycle: bool = False) -> str | None:
-    """Normalize a relative periodic leeway spec (`none`, `0d`, `<N><d|w|m|y>`, or optionally `cycle`)."""
-    if not raw:
-        return None
-    clean = str(raw).strip().lower()
-    if not clean:
-        return None
-    if clean == "none":
-        return "none"
-    if clean == "cycle":
-        return "cycle" if allow_cycle else None
-    if clean in ("0", "0d"):
-        return "0d"
-    parsed = parse_period_spec(clean)
-    if parsed and parsed[0] <= 999:
-        return f"{parsed[0]}{parsed[1]}"
-    return None
-
-
-def resolve_periodic_leeway(
-    occ_iso: str,
-    next_occ_iso: str,
-    leeway_spec: str | None = None,
-) -> tuple[str | None, str | None]:
-    """Resolve `(leeway_until, leeway_since)` for a periodic occurrence starting on `occ_iso`."""
-    norm = normalize_leeway_spec(leeway_spec, allow_cycle=True)
-    if norm == "none":
-        return (None, None)
-    if norm == "0d":
-        return (occ_iso, occ_iso)
-    if norm and norm != "cycle":
-        occ_date = _parse_iso_date(occ_iso)
-        if occ_date is not None:
-            return (add_period_date(norm, occ_date, 1).isoformat(), occ_iso)
-    return (next_occ_iso, occ_iso)
-
-
 def parse_period_days(raw: str | None) -> list[int]:
     if not raw:
         return []
@@ -227,12 +190,10 @@ def compute_periodic_current_due(
     archived_at: str | None = None,
     today: str | None = None,
 ) -> tuple[str, str] | None:
-    """Return `(current_occ_iso, leeway_until_iso)` eligible for auto-spawn on `today`, or `None`.
+    """Return `(current_occ_iso, next_occ_iso)` eligible for auto-spawn on `today`, or `None`.
 
-    The spawned occurrence begins on `current_occ_iso` and has leeway until the next
-    occurrence (`leeway_until_iso = sched.next`). Only returns a due occurrence when
-    `current_occ >= anchor_date` so future anchors (or occurrences from before a newly
-    created host existed) are not auto-spawned.
+    Only returns a due occurrence when `current_occ >= anchor_date` so future anchors
+    (or occurrences from before a newly created host existed) are not auto-spawned.
     """
     if not is_periodic or archived_at or done or frozen:
         return None

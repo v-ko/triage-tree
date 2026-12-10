@@ -167,8 +167,7 @@ function classifyFieldDiff(rev: RawRecord, fwd: RawRecord, out: OrgActionCounts)
     ("leeway_until" in fwd && normStr(rev.leeway_until) !== normStr(fwd.leeway_until)) ||
     ("period" in fwd && normStr(rev.period) !== normStr(fwd.period)) ||
     ("period_days" in fwd && normStr(rev.period_days) !== normStr(fwd.period_days)) ||
-    ("period_anchor" in fwd && normStr(rev.period_anchor) !== normStr(fwd.period_anchor)) ||
-    ("period_leeway" in fwd && normStr(rev.period_leeway) !== normStr(fwd.period_leeway));
+    ("period_anchor" in fwd && normStr(rev.period_anchor) !== normStr(fwd.period_anchor));
   if (leewayChanged) {
     addCount(out, "leeway_scheduled", 1);
   }
@@ -309,8 +308,6 @@ export function classifyOrgAction(actionName: string, deltaData: DeltaData): Org
       return out;
     }
 
-    case "setHostPeriodLeeway":
-    case "setTemplateLeeway":
     case "setPeriodicState":
     case "togglePeriodicItem": {
       addCount(out, "leeway_scheduled", 1);

@@ -92,7 +92,6 @@ def build_tree_router(
                 period=req.period,
                 period_days=req.period_days,
                 period_anchor=req.period_anchor or req.next_due,
-                period_leeway=req.period_leeway,
                 done=req.done,
                 importance=req.importance,
                 frozen=req.frozen,

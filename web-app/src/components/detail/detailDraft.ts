@@ -49,7 +49,6 @@ export function draftFromItem(item: TreeNodeViewState, state: AppViewState): Det
     period: item.periodSpec,
     periodDays: item.periodDays,
     periodAnchor: item.periodAnchor,
-    periodLeeway: item.periodLeeway,
     t3ProjectId: item.t3ProjectId,
     repoPath: isProject ? (state.getProjectWorkspace(item.id)?.repoPath ?? "") : "",
     background: item.background ? { ...item.background } : null,
@@ -83,7 +82,6 @@ export function isDraftEqual(a: DetailDraft, b: DetailDraft): boolean {
     a.period === b.period &&
     a.periodDays === b.periodDays &&
     a.periodAnchor === b.periodAnchor &&
-    a.periodLeeway === b.periodLeeway &&
     a.t3ProjectId === b.t3ProjectId &&
     a.repoPath === b.repoPath &&
     areFolderBackgroundsEqual(a.background, b.background) &&

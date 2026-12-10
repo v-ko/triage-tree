@@ -2,16 +2,13 @@ import React from "react";
 import type { TreeNodeViewState } from "../AppViewState";
 import {
   computePeriodicSchedule,
-  formatLeewaySpecHuman,
   formatPeriodDays,
   formatPeriodSummary,
   formatShortHumanDate,
   isoWeekday,
-  normalizeLeewaySpec,
   parsePeriodDays,
   parsePeriodSpec,
   type PeriodSpec,
-  resolvePeriodicLeeway,
   todayIso,
   WEEKDAY_LABELS,
 } from "../model/TaskItem";
@@ -20,7 +17,6 @@ interface PeriodicControlProps {
   period: string;
   periodDays: string;
   periodAnchor: string;
-  periodLeeway: string;
   createdAt: string;
   canSpawn: boolean;
   currentSpawnedNodes: TreeNodeViewState[];
@@ -28,8 +24,7 @@ interface PeriodicControlProps {
   onCommit: (
     period: string,
     periodAnchor: string,
-    periodDays: string,
-    periodLeeway: string
+    periodDays: string
   ) => void;
   onSpawnCurrent: () => void;
   onSpawnNext: () => void;
@@ -45,7 +40,6 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   period,
   periodDays,
   periodAnchor,
-  periodLeeway,
   createdAt,
   canSpawn,
   currentSpawnedNodes,
@@ -75,23 +69,10 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
         })()
       : [];
 
-  const normLeeway = normalizeLeewaySpec(periodLeeway, false);
-  const leewayMode: "cycle" | "none" | "custom" =
-    normLeeway === "none" ? "none" : normLeeway ? "custom" : "cycle";
-  const parsedCustomLeeway =
-    leewayMode === "custom"
-      ? normLeeway === "0d"
-        ? { count: 0, unit: "d" as PeriodSpec["unit"] }
-        : (parsePeriodSpec(normLeeway) ?? { count: 3, unit: "d" as PeriodSpec["unit"] })
-      : { count: 3, unit: "d" as PeriodSpec["unit"] };
-
   const needsAnchor = !(unit === "d" && count === 1) && !(unit === "w" && count === 1);
   const sched = computePeriodicSchedule(effectivePeriod, periodDays, effectiveAnchor, today);
   const currentOcc = sched?.current ?? today;
   const nextOcc = sched?.next ?? today;
-  const followingOcc = sched?.following ?? nextOcc;
-  const currentResolvedLeeway = resolvePeriodicLeeway(currentOcc, nextOcc, normLeeway);
-  const nextResolvedLeeway = resolvePeriodicLeeway(nextOcc, followingOcc, normLeeway);
   const hasCurrent = currentSpawnedNodes.length > 0;
   const hasNext = nextSpawnedNodes.length > 0;
 
@@ -102,7 +83,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
       nextUnit === "w"
         ? formatPeriodDays(selectedDays.length > 0 ? selectedDays : [isoWeekday(effectiveAnchor)])
         : "";
-    onCommit(nextSpec, effectiveAnchor, nextDays, normLeeway);
+    onCommit(nextSpec, effectiveAnchor, nextDays);
   };
 
   const toggleWeekday = (iso: number) => {
@@ -112,20 +93,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
         ? selectedDays.filter((d) => d !== iso)
         : selectedDays
       : [...selectedDays, iso];
-    onCommit(`${count}w`, effectiveAnchor, formatPeriodDays(next), normLeeway);
-  };
-
-  const commitLeeway = (nextLeeway: string) => {
-    onCommit(effectivePeriod, effectiveAnchor, periodDays, normalizeLeewaySpec(nextLeeway, false));
-  };
-
-  const commitCustomLeeway = (nextCount: number, nextUnit: PeriodSpec["unit"]) => {
-    const safeCount = Math.max(0, Math.min(999, Math.round(Number.isFinite(nextCount) ? nextCount : 0)));
-    if (safeCount === 0) {
-      commitLeeway("0d");
-      return;
-    }
-    commitLeeway(`${safeCount}${nextUnit}`);
+    onCommit(`${count}w`, effectiveAnchor, formatPeriodDays(next));
   };
 
   const handleTrigger = (
@@ -193,58 +161,6 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
               </div>
             </div>
           )}
-
-          <div className="gcal-every-row">
-            <span className="gcal-field-label">Leeway</span>
-            <select
-              className="gcal-unit-select"
-              aria-label="Spawned leeway mode"
-              value={leewayMode}
-              onChange={(e) => {
-                const mode = e.target.value as "cycle" | "none" | "custom";
-                if (mode === "cycle") commitLeeway("");
-                else if (mode === "none") commitLeeway("none");
-                else commitCustomLeeway(parsedCustomLeeway.count, parsedCustomLeeway.unit);
-              }}
-            >
-              <option value="cycle">Full cycle</option>
-              <option value="custom">Custom</option>
-              <option value="none">None</option>
-            </select>
-            {leewayMode === "custom" && (
-              <>
-                <input
-                  type="number"
-                  className="gcal-count-input"
-                  aria-label="Spawned leeway count"
-                  min={0}
-                  max={999}
-                  value={parsedCustomLeeway.count}
-                  onChange={(e) =>
-                    commitCustomLeeway(Number(e.target.value), parsedCustomLeeway.unit)
-                  }
-                />
-                <select
-                  className="gcal-unit-select"
-                  aria-label="Spawned leeway unit"
-                  value={parsedCustomLeeway.unit}
-                  onChange={(e) =>
-                    commitCustomLeeway(
-                      parsedCustomLeeway.count === 0 && e.target.value !== "d"
-                        ? 1
-                        : parsedCustomLeeway.count,
-                      e.target.value as PeriodSpec["unit"]
-                    )
-                  }
-                >
-                  <option value="d">{parsedCustomLeeway.count === 1 ? "day" : "days"}</option>
-                  <option value="w">{parsedCustomLeeway.count === 1 ? "week" : "weeks"}</option>
-                  <option value="m">{parsedCustomLeeway.count === 1 ? "month" : "months"}</option>
-                  <option value="y">{parsedCustomLeeway.count === 1 ? "year" : "years"}</option>
-                </select>
-              </>
-            )}
-          </div>
         </div>
 
         <div className="gcal-phase-row">
@@ -266,7 +182,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                       unit === "w" && parsePeriodDays(periodDays).length <= 1
                         ? String(isoWeekday(v))
                         : periodDays;
-                    onCommit(effectivePeriod, v, updatedDays, normLeeway);
+                    onCommit(effectivePeriod, v, updatedDays);
                   }}
                 />
                 <span className="gcal-phase-human">
@@ -286,9 +202,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                   ? "Save changes first to spawn"
                   : hasCurrent
                     ? `Already spawned for ${currentOcc} (${describeExisting(currentSpawnedNodes)}) — click to delete and recreate from template`
-                    : currentResolvedLeeway.leewayUntil
-                      ? `Spawn current occurrence (${currentOcc}, leeway until ${currentResolvedLeeway.leewayUntil}) into parent`
-                      : `Spawn current occurrence (${currentOcc}, no leeway) into parent`
+                    : `Spawn current occurrence (${currentOcc}) into parent`
               }
               onClick={() => handleTrigger(currentOcc, currentSpawnedNodes, onSpawnCurrent)}
             >
@@ -303,9 +217,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                   ? "Save changes first to spawn"
                   : hasNext
                     ? `Already spawned for ${nextOcc} (${describeExisting(nextSpawnedNodes)}) — click to delete and recreate from template`
-                    : nextResolvedLeeway.leewayUntil
-                      ? `Spawn next occurrence (${nextOcc}, leeway until ${nextResolvedLeeway.leewayUntil}) into parent`
-                      : `Spawn next occurrence (${nextOcc}, no leeway) into parent`
+                    : `Spawn next occurrence (${nextOcc}) into parent`
               }
               onClick={() => handleTrigger(nextOcc, nextSpawnedNodes, onSpawnNext)}
             >
@@ -315,10 +227,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
         </div>
 
         <div className="gcal-repeat-summary">
-          <span>
-            {formatPeriodSummary(effectivePeriod, effectiveAnchor, periodDays)}
-            {normLeeway ? ` · Leeway: ${formatLeewaySpecHuman(normLeeway)}` : ""}
-          </span>
+          <span>{formatPeriodSummary(effectivePeriod, effectiveAnchor, periodDays)}</span>
         </div>
       </div>
     </div>

@@ -16,7 +16,6 @@ class CreateFolderRequest(BaseModel):
     period: str | None = None
     period_days: str | None = None
     period_anchor: str | None = None
-    period_leeway: str | None = None
     next_due: str | None = None
     done: bool = False
     importance: float | None = None

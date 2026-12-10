@@ -16,7 +16,6 @@ import { draftFromItem, isDraftEqual } from "./detail/detailDraft";
 import { DetailAssigneeSection } from "./detail/DetailAssigneeSection";
 import { DetailWorktreeSection } from "./detail/DetailWorktreeSection";
 import { DetailImportanceSection } from "./detail/DetailImportanceSection";
-import { DetailTemplateLeewaySection } from "./detail/DetailTemplateLeewaySection";
 import { DetailDependenciesSection } from "./detail/DetailDependenciesSection";
 import { DetailMetadataSection } from "./detail/DetailMetadataSection";
 import { DetailAttachmentsSection } from "./detail/DetailAttachmentsSection";
@@ -234,8 +233,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
   const draftIsFolder = activeDraft.kind === "folder" || draftIsProject || draftIsPeriodic;
   const draftIsNote = activeDraft.kind === "note";
   const isStoredFolder = item.nodeKind === "folder";
-  const enclosingPeriodicHost = state.getEnclosingPeriodicHost(item.id);
-  const inPeriodicTemplate = enclosingPeriodicHost !== null;
+  const inPeriodicTemplate = state.isInsidePeriodicTemplate(item.id);
 
   const addMeta = () => {
     const cleanKey = metaKey.trim();
@@ -403,18 +401,16 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               period={activeDraft.period}
               periodDays={activeDraft.periodDays}
               periodAnchor={activeDraft.periodAnchor}
-              periodLeeway={activeDraft.periodLeeway}
               createdAt={item.createdAt}
               canSpawn={canSpawnHost}
               currentSpawnedNodes={currentSpawnedNodes}
               nextSpawnedNodes={nextSpawnedNodes}
-              onCommit={(period, periodAnchor, periodDays, periodLeeway) =>
+              onCommit={(period, periodAnchor, periodDays) =>
                 updateDraft((cur) => ({
                   ...cur,
                   period,
                   periodAnchor,
                   periodDays,
-                  periodLeeway,
                 }))
               }
               onSpawnCurrent={() => {
@@ -504,21 +500,6 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
           </div>
         </div>
 
-        {!draftIsPeriodic && inPeriodicTemplate && !draftIsFolder && (
-          <DetailTemplateLeewaySection
-            ownLeewaySpec={activeDraft.metadata["periodic-leeway"]}
-            hostPeriodLeeway={enclosingPeriodicHost?.periodLeeway}
-            onChangeSpec={(norm) =>
-              updateDraft((cur) => {
-                const nextMeta = { ...cur.metadata };
-                if (norm) nextMeta["periodic-leeway"] = norm;
-                else delete nextMeta["periodic-leeway"];
-                return { ...cur, metadata: nextMeta };
-              })
-            }
-          />
-        )}
-
         {!draftIsPeriodic && !inPeriodicTemplate && (
           <DurationControl
             kind="due"
@@ -604,7 +585,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                       ...(val ? { frozen: false } : {}),
                       ...(val === "done" || val === "rejected" ? { leewayUntil: "" } : {}),
                       ...(val === "rejected"
-                        ? { period: "", periodDays: "", periodAnchor: "", periodLeeway: "" }
+                        ? { period: "", periodDays: "", periodAnchor: "" }
                         : {}),
                     }))
                   }

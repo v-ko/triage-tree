@@ -35,10 +35,7 @@ from triage_tree_server.model import (
     TreeNode,
     UserSettings,
 )
-from triage_tree_server.model.periodic import (
-    normalize_leeway_spec,
-    normalize_period_spec,
-)
+from triage_tree_server.model.periodic import normalize_period_spec
 from triage_tree_server.services.buffer_routing import (
     parse_buffer_route as _parse_buffer_route_impl,
 )
@@ -401,7 +398,6 @@ class StorageService:
         period: str | None = None,
         period_days: str | None = None,
         period_anchor: str | None = None,
-        period_leeway: str | None = None,
         done: bool = False,
         importance: float | None = None,
         frozen: bool = False,
@@ -434,7 +430,6 @@ class StorageService:
             "period": norm_period or ("1w" if periodic_flag else None),
             "period_days": period_days if periodic_flag else None,
             "period_anchor": period_anchor if periodic_flag else None,
-            "period_leeway": normalize_leeway_spec(period_leeway) if periodic_flag else None,
             "done": done,
             "importance": _normalize_importance(importance),
             "frozen": eff_frozen,
@@ -669,8 +664,6 @@ class StorageService:
                         out["period_days"] = node.period_days
                     if node.period_anchor:
                         out["period_anchor"] = node.period_anchor
-                    if node.period_leeway:
-                        out["period_leeway"] = node.period_leeway
                 if node.done:
                     out["done"] = True
                 if node.importance:

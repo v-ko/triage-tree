@@ -13,7 +13,6 @@ import {
   type IssueStatus,
   type ItemKind,
   normalizeImportance,
-  normalizeLeewaySpec,
   normalizePeriodSpec,
   parsePeriodDays,
   TaskItem,
@@ -43,7 +42,6 @@ export interface DetailDraft {
   period: string;
   periodDays: string;
   periodAnchor: string;
-  periodLeeway: string;
   t3ProjectId: string;
   repoPath: string;
   background: FolderBackground | null;
@@ -80,7 +78,6 @@ class DetailActions {
           period,
           period_days: existing.periodDays,
           period_anchor: periodAnchor,
-          period_leeway: existing.periodLeeway,
           done: false,
         });
       } else {
@@ -90,7 +87,6 @@ class DetailActions {
           period: null,
           period_days: null,
           period_anchor: null,
-          period_leeway: null,
         });
       }
       store.updateOne(existing);
@@ -131,7 +127,6 @@ class DetailActions {
         period: defPeriod,
         periodDays: null,
         periodAnchor: defAnchor,
-        periodLeeway: null,
         done: !wantsPeriodicFlag && existing instanceof TaskItem ? existing.status === "done" : false,
         importance: existing instanceof TaskItem ? existing.importance : null,
         frozen: existing instanceof TaskItem ? existing.frozen : false,
@@ -251,7 +246,6 @@ class DetailActions {
           ? cleanAnchor
           : todayIso()
         : null;
-      const resolvedLeeway = isPeriodicFlag ? normalizeLeewaySpec(draft.periodLeeway, false) || null : null;
       const nextDone = isPeriodicFlag ? false : Boolean(draft.done);
       if (nextDone) delete cleanMeta.hot;
       const nextFolder = Folder.create({
@@ -266,7 +260,6 @@ class DetailActions {
         period: normPeriod,
         periodDays: normDays || null,
         periodAnchor: resolvedAnchor,
-        periodLeeway: resolvedLeeway,
         done: nextDone,
         importance: clampedImp,
         frozen: nextDone ? false : effFrozen,

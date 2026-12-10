@@ -27,7 +27,6 @@ import {
   isFrozenTask,
   type IssueStatus,
   normalizeImportance,
-  normalizeLeewaySpec,
   normalizePeriodSpec,
   parsePeriodDays,
   PriorityHorizon,
@@ -500,23 +499,12 @@ class TreeActions {
   }
 
   @action
-  setHostPeriodLeeway(state: AppViewState, id: string, leewaySpec: string): void {
-    periodicActions.setHostPeriodLeeway(state, id, leewaySpec);
-  }
-
-  @action
-  setTemplateLeeway(state: AppViewState, id: string, leewaySpec: string): void {
-    periodicActions.setTemplateLeeway(state, id, leewaySpec);
-  }
-
-  @action
   setPeriodicState(
     state: AppViewState,
     id: string,
     period: string,
     periodAnchor: string,
-    periodDays?: string,
-    periodLeeway?: string
+    periodDays?: string
   ): void {
     const store = triage.storage.store;
     const existing = store.getNode(id);
@@ -542,15 +530,12 @@ class TreeActions {
       cleanAnchor && /^\d{4}-\d{2}-\d{2}$/.test(cleanAnchor)
         ? cleanAnchor
         : folder.periodAnchor || folder.createdAt.slice(0, 10) || todayIso();
-    const rawLeeway = periodLeeway !== undefined ? periodLeeway : folder.periodLeeway;
-    const normLeeway = normalizeLeewaySpec(rawLeeway, false);
     folder.replace({
       is_project: false,
       is_periodic: true,
       period: norm,
       period_days: normDays || null,
       period_anchor: resolvedAnchor,
-      period_leeway: normLeeway || null,
     });
     store.updateOne(folder);
   }
@@ -884,19 +869,6 @@ class TreeActions {
     }
     if (cleanKey === "period") {
       this.setPeriodicState(state, id, value, node instanceof Folder ? node.periodAnchor || "" : "");
-      return;
-    }
-    if (cleanKey === "period-leeway") {
-      if (node instanceof Folder && node.isPeriodic) {
-        this.setPeriodicState(
-          state,
-          id,
-          node.period || "1w",
-          node.periodAnchor || "",
-          node.periodDays ?? undefined,
-          value
-        );
-      }
       return;
     }
     if (cleanKey === "period-anchor" || cleanKey === "next-due") {

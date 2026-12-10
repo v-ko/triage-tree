@@ -17,7 +17,7 @@ from triage_tree_server.model import (
     TaskItem,
     TreeNode,
 )
-from triage_tree_server.model.periodic import normalize_leeway_spec, normalize_period_spec
+from triage_tree_server.model.periodic import normalize_period_spec
 from triage_tree_server.services.helpers import (
     clamp_tomatoes,
     clean_str_metadata,
@@ -180,11 +180,6 @@ def build_tree_entity_delta(
                     "period_days": spec.get("period_days") if wants_periodic else None,
                     "period_anchor": (
                         (spec.get("period_anchor") or spec.get("next_due"))
-                        if wants_periodic
-                        else None
-                    ),
-                    "period_leeway": (
-                        normalize_leeway_spec(spec.get("period_leeway"))
                         if wants_periodic
                         else None
                     ),
@@ -409,11 +404,6 @@ def build_tree_entity_delta(
                         if wants_periodic
                         else None
                     ),
-                    "period_leeway": (
-                        normalize_leeway_spec(spec.get("period_leeway"))
-                        if wants_periodic
-                        else None
-                    ),
                     "done": (
                         bool(spec.get("done", False))
                         or str(spec.get("status") or "").strip() == "done"
@@ -535,7 +525,6 @@ def build_tree_entity_delta(
                         updates["period"] = None
                         updates["period_days"] = None
                         updates["period_anchor"] = None
-                        updates["period_leeway"] = None
                 if "is_periodic" in spec and spec["is_periodic"] is not None:
                     updates["is_periodic"] = bool(spec["is_periodic"])
                     if updates["is_periodic"]:
@@ -544,7 +533,6 @@ def build_tree_entity_delta(
                         updates["period"] = None
                         updates["period_days"] = None
                         updates["period_anchor"] = None
-                        updates["period_leeway"] = None
                 if "period" in spec:
                     updates["period"] = normalize_period_spec(spec["period"]) or None
                     if updates["period"]:
@@ -558,8 +546,6 @@ def build_tree_entity_delta(
                         if "period_anchor" in spec
                         else spec.get("next_due")
                     )
-                if "period_leeway" in spec:
-                    updates["period_leeway"] = normalize_leeway_spec(spec["period_leeway"])
                 if "done" in spec and spec["done"] is not None:
                     updates["done"] = bool(spec["done"])
                 elif "status" in spec and spec["status"] is not None:

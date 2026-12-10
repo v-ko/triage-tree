@@ -25,8 +25,6 @@ import {
   logSliderPosToImportance,
   type NodePrismInput,
   normalizeImportance,
-  normalizeLeewaySpec,
-  resolvePeriodicLeeway,
   solveLocalImportance,
   spreadImportancesIncremental,
   stepImportanceKeyboard,
@@ -81,31 +79,8 @@ test("passthrough priority formulas i (Importance) and l (Leeway) work directly 
   assert.ok(blendedZeroImp.score < 5.1);
 });
 
-test("periodic leeway specs resolve cleanly and spawned periodic items use their leeway span for P", () => {
-  assert.equal(normalizeLeewaySpec("3D"), "3d");
-  assert.equal(normalizeLeewaySpec("0"), "0d");
-  assert.equal(normalizeLeewaySpec("NONE"), "none");
-  assert.equal(normalizeLeewaySpec("cycle", false), "");
-  assert.equal(normalizeLeewaySpec("cycle", true), "cycle");
-
-  assert.deepEqual(resolvePeriodicLeeway("2026-04-01", "2026-05-01", null), {
-    leewayUntil: "2026-05-01",
-    leewaySince: "2026-04-01",
-  });
-  assert.deepEqual(resolvePeriodicLeeway("2026-04-01", "2026-05-01", "3d"), {
-    leewayUntil: "2026-04-04",
-    leewaySince: "2026-04-01",
-  });
-  assert.deepEqual(resolvePeriodicLeeway("2026-04-01", "2026-05-01", "0d"), {
-    leewayUntil: "2026-04-01",
-    leewaySince: "2026-04-01",
-  });
-  assert.deepEqual(resolvePeriodicLeeway("2026-04-01", "2026-05-01", "none"), {
-    leewayUntil: null,
-    leewaySince: null,
-  });
-
-  // Monthly spawned periodic item with custom 3d leeway uses 3d as P, not 30d
+test("explicit leeway spans on spawned periodic items scale P cleanly", () => {
+  // Spawned periodic item with explicit 3d leeway uses 3d as P, not 30d
   const customRef = computeReferencePeriodDays({
     isPeriodic: true,
     periodSpec: "1m",
