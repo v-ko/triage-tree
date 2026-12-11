@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -238,18 +239,114 @@ def parse_git_worktree_porcelain(output: str, repo_path: str | None = None) -> l
     return entries
 
 
-async def discover_git_worktrees(repo_path: str) -> list[dict[str, Any]]:
+def _stat_sig(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _resolve_git_dirs(repo_path: str) -> tuple[Path, Path] | None:
+    """Resolve `(git_dir, common_dir)` for a checkout without spawning git."""
+    repo = Path(repo_path)
+    dot_git = repo / ".git"
+    try:
+        if dot_git.is_dir():
+            git_dir = dot_git
+        elif dot_git.is_file():
+            lines = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()
+            if not lines:
+                return None
+            first_line = lines[0].strip()
+            if not first_line.startswith("gitdir:"):
+                return None
+            raw_dir = first_line[len("gitdir:") :].strip()
+            if not raw_dir:
+                return None
+            git_dir = Path(raw_dir)
+            if not git_dir.is_absolute():
+                git_dir = (repo / git_dir).resolve()
+        else:
+            return None
+    except OSError:
+        return None
+
+    common_dir = git_dir
+    commondir_file = git_dir / "commondir"
+    try:
+        if commondir_file.is_file():
+            raw_common = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+            if raw_common:
+                cand = Path(raw_common)
+                common_dir = cand if cand.is_absolute() else (git_dir / cand).resolve()
+    except OSError:
+        pass
+    return git_dir, common_dir
+
+
+def compute_git_worktree_fingerprint(repo_path: str) -> tuple[Any, ...] | None:
+    """Build a cheap stat-only fingerprint of `.git` worktree and HEAD metadata."""
+    norm = normalize_fs_path(repo_path)
+    if not norm:
+        return None
+    resolved = _resolve_git_dirs(norm)
+    if resolved is None:
+        return None
+    git_dir, common_dir = resolved
+
+    entries: list[tuple[Any, ...]] = [
+        ("dirs", str(git_dir), str(common_dir)),
+        ("HEAD", _stat_sig(git_dir / "HEAD")),
+    ]
+    if common_dir != git_dir:
+        entries.append(("common_HEAD", _stat_sig(common_dir / "HEAD")))
+
+    wt_dir = common_dir / "worktrees"
+    entries.append(("worktrees", _stat_sig(wt_dir)))
+    try:
+        with os.scandir(wt_dir) as it:
+            wt_names = sorted(e.name for e in it if e.is_dir(follow_symlinks=False))
+    except OSError:
+        wt_names = []
+    for name in wt_names:
+        sub = wt_dir / name
+        entries.append(("wt", name, _stat_sig(sub / "HEAD"), _stat_sig(sub / "gitdir")))
+    return tuple(entries)
+
+
+def _compute_slot_dirs_fingerprint(paths: Iterable[str]) -> tuple[tuple[str, bool], ...]:
+    unique_paths = sorted({p for p in paths if p})
+    return tuple((p, os.path.isdir(p)) for p in unique_paths)
+
+
+def _compute_project_fingerprint(
+    repo_path: str, slot_paths: Iterable[str]
+) -> tuple[str, tuple[Any, ...] | None, tuple[tuple[str, bool], ...]]:
+    return (
+        repo_path,
+        compute_git_worktree_fingerprint(repo_path),
+        _compute_slot_dirs_fingerprint(slot_paths),
+    )
+
+
+async def discover_git_worktrees(repo_path: str) -> list[dict[str, Any]] | None:
+    """Discover worktrees via `git worktree list --porcelain`.
+
+    Returns `None` when git cannot be queried (missing dir, timeout, non-zero exit)
+    so callers can distinguish a failed scan from an authoritative git result.
+    """
     norm = normalize_fs_path(repo_path)
     if not norm or not Path(norm).is_dir():
-        return []
+        return None
     try:
         rc, stdout, stderr = await _run_git(norm, "worktree", "list", "--porcelain")
     except (OSError, RuntimeError) as exc:
         log.debug("git worktree list failed for %s: %s", norm, exc)
-        return []
+        return None
     if rc != 0:
         log.debug("git worktree list exited %d for %s: %s", rc, norm, stderr.strip())
-        return []
+        return None
     return parse_git_worktree_porcelain(stdout, repo_path=norm)
 
 
@@ -258,6 +355,16 @@ class WorktreeService:
 
     def __init__(self, store: InMemoryStore) -> None:
         self._store = store
+        self._repo_fingerprints: dict[
+            str, tuple[str, tuple[Any, ...] | None, tuple[tuple[str, bool], ...]]
+        ] = {}
+
+    def _non_primary_slot_paths(self, project_id: str) -> list[str]:
+        return [
+            s.worktree_path
+            for s in self._store.find(type=WorktreeSlot, parent_id=project_id)
+            if isinstance(s, WorktreeSlot) and not s.is_primary and s.worktree_path
+        ]
 
     def _require_project(self, project_id: str) -> Folder:
         folder = self._store.find_one(id=project_id)
@@ -283,7 +390,7 @@ class WorktreeService:
             norm_repo,
             worktrees_base_dir=worktrees_base_dir,
         )
-        slots = await self.refresh_project(project_id)
+        slots = await self.refresh_project(project_id, prune_missing=True)
         return {
             "workspace": ws,
             "worktrees": slots,
@@ -323,10 +430,12 @@ class WorktreeService:
         repo_path = ws.repo_path if ws else None
 
         if not repo_path:
+            self._repo_fingerprints.pop(project_id, None)
             clear_project_worktrees(self._store, project_id)
             return []
 
-        discovered = await discover_git_worktrees(repo_path)
+        pre_git_fp = await asyncio.to_thread(compute_git_worktree_fingerprint, repo_path)
+        discovered_raw = await discover_git_worktrees(repo_path)
         # Re-verify project and workspace binding did not change during async git call
         cur_folder = self._store.find_one(id=project_id)
         cur_ws = get_project_workspace(self._store, project_id)
@@ -343,6 +452,9 @@ class WorktreeService:
             ]
             existing.sort(key=lambda s: (0 if s.is_primary else 1, s.rank, s.id))
             return existing
+
+        git_authoritative = discovered_raw is not None
+        discovered = list(discovered_raw) if discovered_raw is not None else []
         if not any(d.get("is_primary") for d in discovered):
             discovered.insert(
                 0,
@@ -363,14 +475,25 @@ class WorktreeService:
                 discovered.append(t3_wt)
                 known_paths.add(t3_wt["worktree_path"])
 
-        return reconcile_project_worktrees(
+        slots = reconcile_project_worktrees(
             self._store,
             project_id,
             discovered,
-            prune_missing=prune_missing,
+            prune_missing=prune_missing and git_authoritative,
         )
+        # Cache the pre-git metadata fingerprint (so concurrent edits during the git call
+        # are still caught on the next poll). Skip caching on transient git failures so
+        # valid repos retry automatically, while caching non-git dirs (`pre_git_fp is None`)
+        # to avoid spawning git repeatedly on plain folders.
+        if git_authoritative or pre_git_fp is None:
+            slot_dirs_fp = await asyncio.to_thread(
+                _compute_slot_dirs_fingerprint,
+                [s.worktree_path for s in slots if not s.is_primary and s.worktree_path],
+            )
+            self._repo_fingerprints[project_id] = (repo_path, pre_git_fp, slot_dirs_fp)
+        return slots
 
-    async def refresh_all_projects(self) -> None:
+    async def refresh_all_projects(self, *, prune_missing: bool = True) -> None:
         project_ids = [
             f.id
             for f in self._store.find(type=Folder)
@@ -378,9 +501,54 @@ class WorktreeService:
         ]
         for pid in project_ids:
             try:
-                await self.refresh_project(pid, prune_missing=False)
+                await self.refresh_project(pid, prune_missing=prune_missing)
             except Exception as exc:  # noqa: BLE001
                 log.debug("Failed to refresh worktrees for project %s: %s", pid, exc)
+
+    async def poll_changed_projects(self) -> list[str]:
+        """Stat-check `.git` metadata for all repo-bound projects and refresh only changed ones."""
+        active_projects: list[tuple[str, str, list[str]]] = []
+        active_ids: set[str] = set()
+        for folder in self._store.find(type=Folder):
+            if not isinstance(folder, Folder) or not folder.is_project or folder.archived_at:
+                continue
+            ws = get_project_workspace(self._store, folder.id)
+            repo_path = ws.repo_path if ws else None
+            if not repo_path:
+                self._repo_fingerprints.pop(folder.id, None)
+                continue
+            active_ids.add(folder.id)
+            active_projects.append((folder.id, repo_path, self._non_primary_slot_paths(folder.id)))
+
+        for stale_pid in list(self._repo_fingerprints):
+            if stale_pid not in active_ids:
+                self._repo_fingerprints.pop(stale_pid, None)
+
+        refreshed: list[str] = []
+        for pid, repo_path, slot_paths in active_projects:
+            cur_fp = await asyncio.to_thread(_compute_project_fingerprint, repo_path, slot_paths)
+            if self._repo_fingerprints.get(pid) == cur_fp:
+                continue
+            try:
+                await self.refresh_project(pid, prune_missing=True)
+                refreshed.append(pid)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Auto-refresh worktrees failed for project %s: %s", pid, exc)
+        return refreshed
+
+    async def run_auto_refresh_loop(self, interval_seconds: float = 5.0) -> None:
+        """Initial startup sync followed by low-overhead stat-fingerprint polling."""
+        await self.refresh_all_projects(prune_missing=True)
+        if interval_seconds <= 0:
+            return
+        while True:
+            await asyncio.sleep(interval_seconds)
+            try:
+                await self.poll_changed_projects()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Worktree auto-refresh poll failed: %s", exc)
 
     async def create_worktree(
         self,

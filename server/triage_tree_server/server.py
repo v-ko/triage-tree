@@ -57,6 +57,7 @@ def create_app(
     *,
     enable_t3_bridge: bool = True,
     t3_bridge: T3BridgeService | None = None,
+    worktree_poll_interval: float | None = None,
 ) -> FastAPI:
     resolved_dir = data_dir or Path(
         os.environ.get("TRIAGE_TREE_DATA_DIR", str(Path.home() / "triage_tree_data"))
@@ -74,6 +75,14 @@ def create_app(
     )
     if bridge is not None:
         bridge.attach_storage(storage)
+    if worktree_poll_interval is None:
+        raw_poll = os.environ.get("TRIAGE_TREE_WORKTREE_POLL_SECONDS")
+        try:
+            resolved_poll_interval = float(raw_poll) if raw_poll is not None else 5.0
+        except ValueError:
+            resolved_poll_interval = 5.0
+    else:
+        resolved_poll_interval = float(worktree_poll_interval)
     worktrees = WorktreeService(storage.store)
     worktree_lock = WorktreeLockService(storage, worktrees, t3_bridge=bridge)
     if bridge is not None:
@@ -96,7 +105,9 @@ def create_app(
         worktree_lock.start()
         if bridge is not None:
             bridge.start()
-        refresh_task = asyncio.create_task(worktrees.refresh_all_projects())
+        refresh_task = asyncio.create_task(
+            worktrees.run_auto_refresh_loop(interval_seconds=resolved_poll_interval)
+        )
 
         async def _periodic_spawn_loop() -> None:
             last_checked_day = date.today().isoformat()

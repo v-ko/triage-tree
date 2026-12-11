@@ -882,3 +882,114 @@ def test_dispatch_prompt_caps_large_child_issue_lists(tmp_path: Path) -> None:
         assert "Subtask 26" not in prompt
         assert "- …and 2 more child issues" in prompt
 
+
+def test_worktree_metadata_auto_refresh_and_safe_pruning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stat-fingerprinted auto-refresh skips unchanged repos, tracks external git changes, and prunes safely."""
+    from triage_tree_server import worktree_service as wt_mod
+
+    repo_dir = tmp_path / "auto-repo"
+    _init_temp_git_repo(repo_dir)
+    app = create_app(
+        data_dir=tmp_path / "db",
+        enable_t3_bridge=False,
+        worktree_poll_interval=0,
+    )
+
+    with TestClient(app) as client:
+        assert client.portal is not None
+        proj = client.post(
+            "/api/folders", json={"title": "Pamet", "is_project": True}
+        ).json()
+        issue = client.post(
+            "/api/items", json={"parent_id": proj["id"], "title": "Bound task"}
+        ).json()
+        resp = client.put(
+            f"/api/projects/{proj['id']}/workspace",
+            json={"repo_path": str(repo_dir)},
+        )
+        assert resp.status_code == 200
+
+        wt_service = app.state.worktrees
+        store = app.state.storage.store
+
+        def _slots() -> list[WorktreeSlot]:
+            def _read() -> list[WorktreeSlot]:
+                slots = [
+                    e
+                    for e in store.find(type=WorktreeSlot, parent_id=proj["id"])
+                    if isinstance(e, WorktreeSlot)
+                ]
+                slots.sort(key=lambda s: (0 if s.is_primary else 1, s.rank, s.id))
+                return slots
+
+            return client.portal.call(_read)
+
+        git_calls: list[str] = []
+        real_discover = wt_mod.discover_git_worktrees
+
+        async def _counting_discover(path: str):
+            git_calls.append(path)
+            return await real_discover(path)
+
+        monkeypatch.setattr(wt_mod, "discover_git_worktrees", _counting_discover)
+
+        # 1. Unchanged repo -> poll skips git completely
+        assert client.portal.call(wt_service.poll_changed_projects) == []
+        assert git_calls == []
+
+        # 2. External `git worktree add` -> poll detects change once, then goes idle
+        wt_old = tmp_path / "wt-mobile"
+        subprocess.run(
+            ["git", "-C", str(repo_dir), "worktree", "add", "-b", "prototype/mobile-app", str(wt_old)],
+            check=True,
+            capture_output=True,
+        )
+        assert client.portal.call(wt_service.poll_changed_projects) == [proj["id"]]
+        assert len(git_calls) == 1
+        assert [(s.branch, s.worktree_path) for s in _slots() if not s.is_primary] == [
+            ("prototype/mobile-app", str(wt_old))
+        ]
+        assert client.portal.call(wt_service.poll_changed_projects) == []
+        assert len(git_calls) == 1
+
+        # 3. External branch rename + `git worktree move` -> updates to `prototype` and prunes old path
+        wt_new = tmp_path / "wt-prototype"
+        subprocess.run(
+            ["git", "-C", str(wt_old), "branch", "-m", "prototype/mobile-app", "prototype"],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(repo_dir), "worktree", "move", str(wt_old), str(wt_new)],
+            check=True,
+            capture_output=True,
+        )
+        assert client.portal.call(wt_service.poll_changed_projects) == [proj["id"]]
+        linked = [s for s in _slots() if not s.is_primary]
+        assert [(s.branch, s.worktree_path) for s in linked] == [("prototype", str(wt_new))]
+
+        # 4. Transient git failure (`None`) never prunes existing unlocked slots
+        async def _failing_discover(_path: str):
+            return None
+
+        monkeypatch.setattr(wt_mod, "discover_git_worktrees", _failing_discover)
+        client.portal.call(lambda: wt_service.refresh_project(proj["id"], prune_missing=True))
+        assert [s.worktree_path for s in _slots() if not s.is_primary] == [str(wt_new)]
+
+        # 5. Bound slot is preserved even if its worktree is externally removed
+        monkeypatch.setattr(wt_mod, "discover_git_worktrees", _counting_discover)
+        bind_resp = client.put(
+            f"/api/items/{issue['id']}/worktree",
+            json={"slot_id": linked[0].id},
+        )
+        assert bind_resp.status_code == 200
+        subprocess.run(
+            ["git", "-C", str(repo_dir), "worktree", "remove", "--force", str(wt_new)],
+            check=True,
+            capture_output=True,
+        )
+        assert client.portal.call(wt_service.poll_changed_projects) == [proj["id"]]
+        assert [s.id for s in _slots() if not s.is_primary] == [linked[0].id]
+
