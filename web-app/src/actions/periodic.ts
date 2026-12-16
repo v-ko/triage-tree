@@ -10,6 +10,7 @@ import { Note, splitNoteTitleAndBody } from "../model/Note";
 import {
   BUFFER_ROOT_ID,
   computePeriodicSchedule,
+  formatEuroDate,
   type IssueStatus,
   normalizeImportance,
   normalizePeriodSpec,
@@ -146,6 +147,7 @@ class PeriodicActions {
     }
 
     const nowIso = new Date().toISOString();
+    const occLabel = formatEuroDate(occIso);
 
     if (templateRoots.length === 0) {
       const baseTitle = host.title.trim() || "Untitled";
@@ -153,7 +155,7 @@ class PeriodicActions {
         "periodic-host": host.id,
         "periodic-occ": occIso,
       };
-      const spawned = TaskItem.create(host.parentId, `${baseTitle} (${occIso})`, topRanks[0], {
+      const spawned = TaskItem.create(host.parentId, `${baseTitle} (${occLabel})`, topRanks[0], {
         description: host.description,
         status: "ready",
         importance: host.importance,
@@ -201,7 +203,7 @@ class PeriodicActions {
         const newRank = isRoot ? topRanks[rankIdx++] : tpl.rank;
 
         if (tpl instanceof Folder) {
-          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
+          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occLabel})` : tpl.title;
           const folderImp =
             isRoot && host.importance !== null
               ? normalizeImportance((tpl.importance ?? 1) * host.importance)
@@ -228,7 +230,7 @@ class PeriodicActions {
           });
           changes.push(Change.create(cloned));
         } else if (tpl instanceof TaskItem) {
-          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occIso})` : tpl.title;
+          const title = isRoot ? `${tpl.title.trim() || "Untitled"} (${occLabel})` : tpl.title;
           const status: IssueStatus =
             tpl.status && tpl.status !== "done" && tpl.status !== "rejected"
               ? tpl.status
@@ -261,7 +263,7 @@ class PeriodicActions {
         } else if (!tpl.url) {
           const { title: rawTitle, body } = splitNoteTitleAndBody(tpl.text);
           const baseTitle = rawTitle.trim() || "Untitled";
-          const title = isRoot ? `${baseTitle} (${occIso})` : baseTitle;
+          const title = isRoot ? `${baseTitle} (${occLabel})` : baseTitle;
           const strMeta: Record<string, string> = {};
           for (const [k, v] of Object.entries(tpl.metadata)) {
             if (v !== undefined && v !== null) strMeta[k] = String(v);

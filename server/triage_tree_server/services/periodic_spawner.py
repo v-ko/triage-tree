@@ -12,6 +12,13 @@ from triage_tree_server.model.periodic import compute_periodic_current_due
 from triage_tree_server.services.helpers import clean_str_metadata, normalize_importance, now_iso
 
 
+def _format_euro_date(iso_date: str) -> str:
+    parts = iso_date.strip().split("-")
+    if len(parts) == 3 and len(parts[0]) == 4 and len(parts[1]) == 2 and len(parts[2]) == 2:
+        return f"{parts[2]}.{parts[1]}.{parts[0]}"
+    return iso_date
+
+
 def is_periodic_host_active_in_tree(store: InMemoryStore, folder: Folder) -> bool:
     """True iff `folder` sits under TREE_ROOT_ID with no frozen, archived, or periodic ancestor."""
     cur_id = folder.parent_id
@@ -114,6 +121,7 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
         per_spawn_roots = max(1, len(template_roots))
         top_ranks = sibling_ranks_after(store, host, per_spawn_roots)
         rank_cursor = 0
+        occ_label = _format_euro_date(occ_iso)
 
         if not template_roots:
             # 0-child Periodic host fallback: spawn 1 TaskItem from the host itself
@@ -121,7 +129,7 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
             bare_meta = {"periodic-host": host.id, "periodic-occ": occ_iso}
             spawned_task = TaskItem(
                 parent_id=host.parent_id,
-                title=f"{base_title} ({occ_iso})",
+                title=f"{base_title} ({occ_label})",
                 description=host.description,
                 status="ready",
                 importance=host.importance,
@@ -176,7 +184,7 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
 
             if isinstance(tpl, Folder):
                 title = (
-                    f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
+                    f"{(tpl.title.strip() or 'Untitled')} ({occ_label})"
                     if is_root
                     else tpl.title
                 )
@@ -220,7 +228,7 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                 )
             elif isinstance(tpl, TaskItem):
                 title = (
-                    f"{(tpl.title.strip() or 'Untitled')} ({occ_iso})"
+                    f"{(tpl.title.strip() or 'Untitled')} ({occ_label})"
                     if is_root
                     else tpl.title
                 )
@@ -269,7 +277,7 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                     lines = raw_txt.splitlines()
                     first = (lines[0].strip() if lines else "") or "Untitled"
                     body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
-                    title = f"{first} ({occ_iso})" if is_root else first
+                    title = f"{first} ({occ_label})" if is_root else first
                     meta = clean_str_metadata(tpl.metadata)
                     meta.pop("periodic-leeway", None)
                     meta["periodic-host"] = host.id

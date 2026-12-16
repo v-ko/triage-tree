@@ -2,19 +2,11 @@ import React, { useMemo, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { AppViewState } from "../AppViewState";
 import { treeActions } from "../actions/tree";
+import { formatEuroDateTime, formatEuroShortDate } from "../model/dateFormat";
 import { ArchiveBoxIcon, DoneIcon, RejectIcon, SnowflakeIcon } from "./Icons";
 
 function formatShortDate(iso: string): string {
-  if (!iso) return "";
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso.slice(0, 10);
-  const now = new Date();
-  const sameYear = dt.getFullYear() === now.getFullYear();
-  return dt.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  });
+  return formatEuroShortDate(iso);
 }
 
 export const ArchiveSection: React.FC<{
@@ -145,7 +137,10 @@ export const ArchiveSection: React.FC<{
                   )}
 
                   {isRootArchived && dateStr && (
-                    <span className="archive-row-date" title={item.archivedAt || item.createdAt}>
+                    <span
+                      className="archive-row-date"
+                      title={formatEuroDateTime(item.archivedAt || item.createdAt)}
+                    >
                       {dateStr}
                     </span>
                   )}

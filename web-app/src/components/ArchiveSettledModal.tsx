@@ -4,6 +4,7 @@ import { observer } from "mobx-react-lite";
 import { AppViewState, type ArchivableSettledAgent } from "../AppViewState";
 import { archiveSettled } from "../procedures/archive";
 import { noteActions } from "../actions/notes";
+import { formatEuroDateTime } from "../model/dateFormat";
 import { CheckMarkIcon, DoneIcon, RejectIcon, SparklesIcon } from "./Icons";
 
 interface ArchiveSettledModalProps {
@@ -101,7 +102,7 @@ export const ArchiveSettledModal: React.FC<ArchiveSettledModalProps> = observer(
     const hasListCandidates = itemCandidates.length > 0 || agentCandidates.length > 0;
     const canConfirm = selectedCount > 0 || orgTotal > 0;
     const lastSettledTitle = state.orgStatsLastSettledAt
-      ? `Last settled: ${new Date(state.orgStatsLastSettledAt).toLocaleString()}`
+      ? `Last settled: ${formatEuroDateTime(state.orgStatsLastSettledAt)}`
       : undefined;
 
     const headline =

@@ -1102,7 +1102,7 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
         ]
         assert len(spawned_folders) == 1
         sf = spawned_folders[0]
-        assert sf.title == "Monthly run (2026-04-01)"
+        assert sf.title == "Monthly run (01.04.2026)"
         assert sf.metadata.get("periodic-occ") == "2026-04-01"
         assert sf.is_periodic is False
         assert sf.rank > updated_host.rank

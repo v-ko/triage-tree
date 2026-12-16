@@ -5,7 +5,13 @@
  */
 
 import { normalizeImportance } from "./prism.ts";
+import {
+  formatEuroDate,
+  formatEuroMonthDay,
+  formatEuroWeekdayDate,
+} from "./dateFormat.ts";
 export * from "./prism.ts";
+export * from "./dateFormat.ts";
 
 export type ItemMetadata = Record<string, string>;
 export type IssueStatus =
@@ -144,11 +150,6 @@ export const WEEKDAY_LABELS: readonly { iso: number; short: string; letter: stri
   { iso: 7, short: "Sun", letter: "S", full: "Sunday" },
 ];
 
-const MONTH_SHORT = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
 /** Return ISO weekday 1 (Monday) .. 7 (Sunday) for a YYYY-MM-DD date string. */
 export function isoWeekday(dateIso: string): number {
   const d = new Date(dateIso + "T00:00:00Z");
@@ -175,12 +176,7 @@ export function formatPeriodDays(days: readonly number[]): string {
 }
 
 export function formatShortHumanDate(dateIso: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return dateIso;
-  const d = new Date(dateIso + "T00:00:00Z");
-  if (Number.isNaN(d.getTime())) return dateIso;
-  const wd = WEEKDAY_LABELS[isoWeekday(dateIso) - 1]?.short ?? "";
-  const mo = MONTH_SHORT[d.getUTCMonth()] ?? "";
-  return `${wd}, ${mo} ${d.getUTCDate()}`;
+  return formatEuroWeekdayDate(dateIso);
 }
 
 export function formatPeriodSummary(
@@ -218,7 +214,7 @@ export function formatPeriodSummary(
   const d = new Date(anchor + "T00:00:00Z");
   const base = count === 1 ? "Annually" : `Every ${count} years`;
   if (!Number.isNaN(d.getTime())) {
-    return `${base} on ${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
+    return `${base} on ${formatEuroMonthDay(anchor)}`;
   }
   return base;
 }
@@ -859,14 +855,15 @@ export function computePeriodPhase(
         : "Leeway";
     const endMs = Date.parse(until + "T00:00:00Z");
     const todayMs = Date.parse(today + "T00:00:00Z");
+    const untilLabel = formatEuroDate(until);
     if (Number.isNaN(endMs) || Number.isNaN(todayMs)) {
       return {
         kind,
         fill: ripened ? 1 : 0.5,
         overflow: false,
         ripened,
-        label: until,
-        tooltip: `${kindLabel} ${until}`,
+        label: untilLabel,
+        tooltip: `${kindLabel} ${untilLabel}`,
       };
     }
 
@@ -907,11 +904,11 @@ export function computePeriodPhase(
 
     const baseTooltip = ripened
       ? kind === "periodic"
-        ? `${kindLabel} · next spawn ${until}`
-        : `${kindLabel} ended ${until}`
+        ? `${kindLabel} · next spawn ${untilLabel}`
+        : `${kindLabel} ended ${untilLabel}`
       : kind === "periodic"
-        ? `${kindLabel} · next spawn ${until} (${daysLeft}d left)`
-        : `${kindLabel} until ${until} (${daysLeft}d left, ${pct}% of span)`;
+        ? `${kindLabel} · next spawn ${untilLabel} (${daysLeft}d left)`
+        : `${kindLabel} until ${untilLabel} (${daysLeft}d left, ${pct}% of span)`;
 
     return {
       kind,

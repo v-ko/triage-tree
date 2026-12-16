@@ -1,4 +1,4 @@
-import { parsePeriodDays, parsePeriodSpec } from "./taskLogic.ts";
+import { formatEuroDate, parsePeriodDays, parsePeriodSpec } from "./taskLogic.ts";
 
 export type PriorityFormulaId = "z" | "h" | "w" | "e" | "c" | "i" | "l";
 
@@ -146,7 +146,10 @@ export function computeReferencePeriodDays(opts: {
   if (since && /^\d{4}-\d{2}-\d{2}$/.test(since)) {
     const span = daysBetweenIso(since, start);
     if (span !== null && span >= 1) {
-      return { days: span, source: `leeway ${span}d (${since} → ${start})` };
+      return {
+        days: span,
+        source: `leeway ${span}d (${formatEuroDate(since)} → ${formatEuroDate(start)})`,
+      };
     }
   }
 
@@ -154,7 +157,7 @@ export function computeReferencePeriodDays(opts: {
   if (created && /^\d{4}-\d{2}-\d{2}$/.test(created)) {
     const span = daysBetweenIso(created, start);
     if (span !== null && span >= 1) {
-      return { days: span, source: `wait ${span}d (created → ${start})` };
+      return { days: span, source: `wait ${span}d (created → ${formatEuroDate(start)})` };
     }
   }
 

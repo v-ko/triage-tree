@@ -2,6 +2,7 @@ import React from "react";
 import type { TreeNodeViewState } from "../AppViewState";
 import {
   computePeriodicSchedule,
+  formatEuroDate,
   formatPeriodDays,
   formatPeriodSummary,
   formatShortHumanDate,
@@ -12,6 +13,7 @@ import {
   todayIso,
   WEEKDAY_LABELS,
 } from "../model/TaskItem";
+import { EuropeanDatePicker } from "./EuropeanDatePicker";
 
 interface PeriodicControlProps {
   period: string;
@@ -103,7 +105,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
   ) => {
     if (existing.length > 0) {
       const ok = window.confirm(
-        `Delete existing ${occIso} occurrence (${describeExisting(existing)}) and respawn from template?`
+        `Delete existing ${formatEuroDate(occIso)} occurrence (${describeExisting(existing)}) and respawn from template?`
       );
       if (!ok) return;
     }
@@ -165,18 +167,19 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
 
         <div className="gcal-phase-row">
           {needsAnchor && (
-            <label
+            <div
               className="gcal-phase-label"
               title="Reference date that sets the cycle phase and earliest auto-spawn date"
             >
               <span className="gcal-field-label">Anchor</span>
               <div className="gcal-phase-date-wrap">
-                <input
+                <EuropeanDatePicker
                   className="detail-freeze-date"
-                  type="date"
                   value={effectiveAnchor}
-                  onChange={(e) => {
-                    const v = e.target.value;
+                  allowClear={false}
+                  title="Choose anchor date (DD.MM.YYYY)"
+                  ariaLabel="Anchor date"
+                  onChange={(v) => {
                     if (!v) return;
                     const updatedDays =
                       unit === "w" && parsePeriodDays(periodDays).length <= 1
@@ -189,7 +192,7 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                   {formatShortHumanDate(effectiveAnchor)}
                 </span>
               </div>
-            </label>
+            </div>
           )}
 
           <div className="gcal-spawn-actions">
@@ -201,8 +204,8 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                 !canSpawn
                   ? "Save changes first to spawn"
                   : hasCurrent
-                    ? `Already spawned for ${currentOcc} (${describeExisting(currentSpawnedNodes)}) — click to delete and recreate from template`
-                    : `Spawn current occurrence (${currentOcc}) into parent`
+                    ? `Already spawned for ${formatEuroDate(currentOcc)} (${describeExisting(currentSpawnedNodes)}) — click to delete and recreate from template`
+                    : `Spawn current occurrence (${formatEuroDate(currentOcc)}) into parent`
               }
               onClick={() => handleTrigger(currentOcc, currentSpawnedNodes, onSpawnCurrent)}
             >
@@ -216,8 +219,8 @@ export const PeriodicControl: React.FC<PeriodicControlProps> = ({
                 !canSpawn
                   ? "Save changes first to spawn"
                   : hasNext
-                    ? `Already spawned for ${nextOcc} (${describeExisting(nextSpawnedNodes)}) — click to delete and recreate from template`
-                    : `Spawn next occurrence (${nextOcc}) into parent`
+                    ? `Already spawned for ${formatEuroDate(nextOcc)} (${describeExisting(nextSpawnedNodes)}) — click to delete and recreate from template`
+                    : `Spawn next occurrence (${formatEuroDate(nextOcc)}) into parent`
               }
               onClick={() => handleTrigger(nextOcc, nextSpawnedNodes, onSpawnNext)}
             >

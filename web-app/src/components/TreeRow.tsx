@@ -15,7 +15,7 @@ import { triage } from "../facade";
 import { extractDroppedResourceUris } from "../model/Note";
 import { buildRowBgImageStyle } from "../model/folderBackground";
 import { isSaveShortcut } from "../model/shortcuts";
-import { SELF_ASSIGNEE_URI } from "../model/TaskItem";
+import { formatEuroDate, SELF_ASSIGNEE_URI } from "../model/TaskItem";
 import {
   BlockedIcon,
   SunIcon,
@@ -617,8 +617,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                   className={`periodic-host-badge ${isPeriodicGroup ? "is-group" : ""}`}
                   title={
                     isPeriodicGroup
-                      ? `Periodic schedule group (${item.periodSpec || "1w"}) · spawns ${row.periodicTemplateChildCount} template ${row.periodicTemplateChildCount === 1 ? "item" : "items"}${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`
-                      : `Standalone periodic task (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${item.nextDue}` : ""}`
+                      ? `Periodic schedule group (${item.periodSpec || "1w"}) · spawns ${row.periodicTemplateChildCount} template ${row.periodicTemplateChildCount === 1 ? "item" : "items"}${item.nextDue ? ` · next spawn ${formatEuroDate(item.nextDue)}` : ""}`
+                      : `Standalone periodic task (${item.periodSpec || "1w"})${item.nextDue ? ` · next spawn ${formatEuroDate(item.nextDue)}` : ""}`
                   }
                 >
                   <PeriodicIcon />

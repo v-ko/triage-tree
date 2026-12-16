@@ -5,6 +5,8 @@ import { type DetailDraft, type EditableItemKind, treeActions } from "../actions
 import { copyItemRefsToClipboard } from "../procedures/clipboard";
 import {
   computePeriodicSchedule,
+  formatEuroDateTime,
+  formatEuroShortDate,
   todayIso,
   type IssueStatus,
 } from "../model/TaskItem";
@@ -42,16 +44,7 @@ const ITEM_KIND_OPTIONS: [EditableItemKind, string][] = [
 ];
 
 function formatCreatedDate(iso: string): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso.slice(0, 10);
-  const d = new Date(ms);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  });
+  return formatEuroShortDate(iso);
 }
 
 function resolveStatusBadge(draft: DetailDraft): { label: string; tone: string } {
@@ -434,7 +427,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
               </span>
             )}
             {item.createdAt && (
-              <span className="detail-meta-dot-item" title={item.createdAt}>
+              <span className="detail-meta-dot-item" title={formatEuroDateTime(item.createdAt)}>
                 Created {formatCreatedDate(item.createdAt)}
               </span>
             )}

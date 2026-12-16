@@ -7,7 +7,7 @@ import { copyItemRefsToClipboard } from "../procedures/clipboard";
 import { treeActions } from "../actions/tree";
 import { findSelectedKanbanColumn } from "../model/Kanban";
 import { computeValidNudgedLocal } from "../model/priorityQueue";
-import { formatImportance, formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
+import { formatEuroDate, formatImportance, formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
 import { CopyIcon, KanbanAddIcon, SunIcon } from "./Icons";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { DragPayload } from "./TreePane";
@@ -582,17 +582,17 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                 {dueNow && (
                   <span
                     className={`priority-badge ${fromPeriodicHost ? "due" : "ripened"}`}
-                    title={`Leeway ended ${startDate}${inheritedLeeway ? " (inherited from ancestor)" : ""}`}
+                    title={`Leeway ended ${formatEuroDate(startDate)}${inheritedLeeway ? " (inherited from ancestor)" : ""}`}
                   >
-                    {fromPeriodicHost ? "↻ " : ""}Leeway {startDate}
+                    {fromPeriodicHost ? "↻ " : ""}Leeway {formatEuroDate(startDate)}
                   </span>
                 )}
                 {dueUpcoming && (
                   <span
                     className="priority-badge upcoming"
-                    title={`Leeway until ${startDate}${inheritedLeeway ? " (inherited from ancestor)" : ""}`}
+                    title={`Leeway until ${formatEuroDate(startDate)}${inheritedLeeway ? " (inherited from ancestor)" : ""}`}
                   >
-                    {fromPeriodicHost ? "↻ " : ""}Until {startDate}
+                    {fromPeriodicHost ? "↻ " : ""}Until {formatEuroDate(startDate)}
                   </span>
                 )}
                 {dependantCount > 0 && (

@@ -1050,7 +1050,10 @@
 .detail-private-toggle:hover { color: var(--text); }
 .detail-freeze-top { display: flex; align-items: center; gap: 8px; }
 .detail-freeze-date {
-  padding: 3px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
   font-family: var(--mono);
@@ -1058,6 +1061,180 @@
   background: var(--bg-input);
   color: var(--text);
   outline: none;
+  transition: border-color var(--transition-fast);
+}
+.detail-freeze-date:focus-within,
+.detail-freeze-date.is-open {
+  border-color: var(--drop);
+}
+.detail-freeze-date.is-invalid {
+  border-color: var(--red);
+}
+.euro-date-input {
+  width: 78px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.3;
+  padding: 1px 0;
+  outline: none;
+}
+.euro-date-input::placeholder {
+  color: var(--text-faded);
+}
+.euro-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.euro-date-trigger:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.euro-date-trigger svg {
+  width: 13px;
+  height: 13px;
+}
+
+.euro-cal-popover {
+  position: fixed;
+  z-index: var(--z-menu);
+  width: 244px;
+  padding: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  font-family: var(--font);
+  user-select: none;
+}
+.euro-cal-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.euro-cal-title {
+  flex: 1;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.euro-cal-nav {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.euro-cal-nav:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+.euro-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 3px;
+}
+.euro-cal-wd {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 2px 0;
+}
+.euro-cal-wd.is-weekend {
+  color: var(--text-faded);
+}
+.euro-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.euro-cal-day {
+  height: 27px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+.euro-cal-day:hover {
+  background: var(--bg-hover);
+}
+.euro-cal-day.is-weekend {
+  color: var(--text-muted);
+}
+.euro-cal-day.is-outside {
+  color: var(--text-faded);
+  opacity: 0.65;
+}
+.euro-cal-day.is-today {
+  border-color: var(--blue-border-strong);
+  color: var(--blue-text);
+  font-weight: 600;
+}
+.euro-cal-day.is-selected {
+  background: var(--drop);
+  border-color: var(--drop);
+  color: var(--on-accent);
+  font-weight: 600;
+  opacity: 1;
+}
+.euro-cal-day.is-selected:hover {
+  filter: brightness(1.06);
+}
+.euro-cal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.euro-cal-action {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.euro-cal-action:hover {
+  background: var(--bg-hover);
+}
+.euro-cal-action.muted {
+  color: var(--text-muted);
 }
 .freeze-slider-wrap { display: flex; flex-direction: column; gap: 4px; }
 .freeze-slider-head {

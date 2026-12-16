@@ -1108,7 +1108,7 @@ async function run() {
       () =>
         page.evaluate(`(() => {
           const spawned = [...document.querySelectorAll('#treePane .row:not(.in-periodic-template)')].find((r) =>
-            /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
+            /^Check changelog \\(\\d{2}\\.\\d{2}\\.\\d{4}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
           );
           const flipped = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].some(
             (b) => b.textContent.trim() === 'Respawn current'
@@ -1126,7 +1126,7 @@ async function run() {
       () =>
         page.evaluate(`(() => {
           const spawned = [...document.querySelectorAll('#treePane .row:not(.in-periodic-template)')].filter((r) =>
-            /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
+            /^Check changelog \\(\\d{2}\\.\\d{2}\\.\\d{4}\\)$/.test(r.querySelector('.row-title')?.textContent || '')
           );
           const flipped = [...document.querySelectorAll('.detail-pane .gcal-spawn-actions button')].some(
             (b) => b.textContent.trim() === 'Respawn next'
@@ -1143,7 +1143,7 @@ async function run() {
     await waitFor(
       () =>
         page.evaluate(
-          `![...document.querySelectorAll('#treePane .row .row-title')].some((el) => /^Check changelog \\(\\d{4}-\\d{2}-\\d{2}\\)$/.test(el.textContent || ''))`
+          `![...document.querySelectorAll('#treePane .row .row-title')].some((el) => /^Check changelog \\(\\d{2}\\.\\d{2}\\.\\d{4}\\)$/.test(el.textContent || ''))`
         ),
       "Ctrl+Z undid both manual periodic spawns"
     );
@@ -4050,6 +4050,75 @@ async function run() {
       await page.press("Escape");
       await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed after 12j");
       step("12j. GH-like DetailPane layout, Markdown description click-to-edit, and Comments lifecycle");
+    }
+
+    // 12k. European DD.MM.YYYY date displays and Monday-first custom date picker
+    {
+      const euroIssue = await apiJson("/api/items", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Euro Date Check",
+          leeway_until: "2026-12-25",
+        }),
+      });
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('#treePane .row[data-id="${euroIssue.id}"]'))`),
+        "Euro Date Check rendered in tree"
+      );
+      await page.dblclick(`#treePane .row[data-id="${euroIssue.id}"] .row-title`);
+      await waitFor(
+        () => page.evaluate(`document.getElementById('detailTitle')?.value === 'Euro Date Check'`),
+        "DetailPane opened for Euro Date Check"
+      );
+
+      const initialEuro = await page.evaluate(`(() => ({
+        nativeDateInputs: document.querySelectorAll('input[type="date"]').length,
+        dueStatus: document.querySelector('.detail-due-status')?.textContent?.trim() || '',
+        pickerVal: document.querySelector('.detail-freeze-date .euro-date-input')?.value || '',
+        sliderTarget: document.querySelector('.freeze-slider-target')?.textContent?.trim() || '',
+      }))()`);
+      assert.equal(initialEuro.nativeDateInputs, 0, "No native browser <input type='date'> should exist");
+      assert.equal(initialEuro.dueStatus, "Until 25.12.2026");
+      assert.equal(initialEuro.pickerVal, "25.12.2026");
+      assert.equal(initialEuro.sliderTarget, "25.12.2026");
+
+      // Open calendar popover -> verify Monday-first header and select 28.12.2026
+      await page.click(".detail-freeze-date .euro-date-trigger");
+      await waitFor(
+        () => page.evaluate(`Boolean(document.querySelector('.euro-cal-popover'))`),
+        "European calendar popover opened"
+      );
+      const weekdays = await page.evaluate(
+        `[...document.querySelectorAll('.euro-cal-popover .euro-cal-wd')].map((el) => el.textContent.trim())`
+      );
+      assert.deepEqual(weekdays, ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
+
+      await page.click(`.euro-cal-popover .euro-cal-day[data-iso="2026-12-28"]`);
+      await waitFor(
+        () => page.evaluate(`document.querySelector('.detail-due-status')?.textContent?.trim() === 'Until 28.12.2026'`),
+        "Calendar click updated leeway to 28.12.2026"
+      );
+
+      // Type a European date directly and save immediately via Ctrl+S
+      await page.evaluate(`(() => {
+        const input = document.querySelector('.detail-freeze-date .euro-date-input');
+        input.focus();
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, '05.01.2027');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await waitFor(
+        () => page.evaluate(`document.querySelector('.detail-due-status')?.textContent?.trim() === 'Until 05.01.2027'`),
+        "Live readout updated to Until 05.01.2027 while typing"
+      );
+      await page.press("s", { ctrl: true });
+      await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane saved & closed via Ctrl+S");
+      await waitFor(async () => {
+        const items = await apiJson("/api/items");
+        const saved = items.find((it) => it.id === euroIssue.id);
+        return saved?.leeway_until === "2027-01-05" ? true : null;
+      }, "Typed European date 05.01.2027 saved via Ctrl+S as 2027-01-05");
+      step("12k. European DD.MM.YYYY date displays and Monday-first custom date picker");
     }
 
     // 13. Zero console errors / uncaught page exceptions gate

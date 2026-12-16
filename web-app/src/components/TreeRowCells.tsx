@@ -8,6 +8,8 @@ import {
   computePeriodPhase,
   computeTomatoGrid,
   DURATION_STEPS,
+  formatEuroDate,
+  formatEuroWeekdayDate,
   formatImportance,
   importanceToLogSliderPos,
   LOG_SLIDER_MAX,
@@ -116,7 +118,7 @@ export const PhaseCell: React.FC<{
 
   const tooltip = isDragging
     ? dragStep > 0
-      ? `${DURATION_STEPS[dragStep].label} leeway (until ${stepToDateIso(dragStep)})`
+      ? `${DURATION_STEPS[dragStep].label} leeway (until ${formatEuroDate(stepToDateIso(dragStep))})`
       : "Release to clear leeway"
     : isPeriodicGroup || isPeriodicHost
       ? "Periodic schedule — spawned occurrences start with no leeway"
@@ -382,34 +384,12 @@ export const ImportanceCell: React.FC<{
   );
 });
 
-const SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-const SHORT_MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
 function formatTargetDateShort(isoDate: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-  if (!m) return isoDate;
-  const year = Number(m[1]);
-  const month = Number(m[2]) - 1;
-  const day = Number(m[3]);
-  const d = new Date(Date.UTC(year, month, day));
-  if (Number.isNaN(d.getTime())) return isoDate;
-  const wd = SHORT_WEEKDAYS[d.getUTCDay()];
-  const mon = SHORT_MONTHS[d.getUTCMonth()];
   const curYear = Number(todayIso().slice(0, 4));
-  return year !== curYear ? `${mon} ${day}, ${year}` : `${wd}, ${mon} ${day}`;
+  return formatEuroWeekdayDate(isoDate, {
+    includeYearIfDifferent: true,
+    nowYear: curYear,
+  });
 }
 
 export const PriorityCell: React.FC<{
@@ -542,7 +522,7 @@ export const PriorityCell: React.FC<{
 
   const startTooltip = isStartDragging
     ? startDrag.step > 0
-      ? `${DURATION_STEPS[startDrag.step].label} leeway (until ${stepToDateIso(startDrag.step)})`
+      ? `${DURATION_STEPS[startDrag.step].label} leeway (until ${formatEuroDate(stepToDateIso(startDrag.step))})`
       : "Release to clear leeway"
     : isPeriodicGroup || isPeriodicHost
       ? "Periodic schedule — spawned occurrences start with no leeway"

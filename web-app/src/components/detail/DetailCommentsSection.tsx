@@ -3,24 +3,19 @@ import { observer } from "mobx-react-lite";
 import type { AppViewState, CommentViewState } from "../../AppViewState";
 import { commentActions } from "../../actions/comments";
 import { isSaveShortcut } from "../../model/shortcuts";
+import { formatEuroDateTime, formatEuroShortDate } from "../../model/dateFormat";
 import { MarkdownContent, shouldStartEditOnPreviewClick } from "../MarkdownContent";
 
 function formatCommentTimestamp(iso: string): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso.slice(0, 10);
+  if (!Number.isFinite(ms)) return formatEuroShortDate(iso);
   const diffSec = Math.floor((Date.now() - ms) / 1000);
   if (diffSec < 45) return "just now";
   if (diffSec < 3600) return `${Math.max(1, Math.floor(diffSec / 60))}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   if (diffSec < 7 * 86400) return `${Math.floor(diffSec / 86400)}d ago`;
-  const d = new Date(ms);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  });
+  return formatEuroShortDate(iso);
 }
 
 function avatarInitial(name: string): string {
@@ -116,13 +111,16 @@ const CommentCard: React.FC<CommentCardProps> = observer(
             <time
               className="detail-comment-time"
               dateTime={comment.createdAt}
-              title={comment.createdAt}
+              title={formatEuroDateTime(comment.createdAt)}
             >
               {formatCommentTimestamp(comment.createdAt)}
             </time>
           )}
           {comment.isEdited && (
-            <span className="detail-comment-edited" title={`Edited ${comment.modifiedAt}`}>
+            <span
+              className="detail-comment-edited"
+              title={`Edited ${formatEuroDateTime(comment.modifiedAt)}`}
+            >
               · edited
             </span>
           )}

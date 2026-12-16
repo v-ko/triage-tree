@@ -3,8 +3,10 @@ import {
   addDaysIso,
   dateIsoToClosestStep,
   DURATION_STEPS,
+  formatEuroDate,
   stepToDateIso,
 } from "../model/TaskItem";
+import { EuropeanDatePicker } from "./EuropeanDatePicker";
 
 interface DurationControlProps {
   kind: "active" | "due";
@@ -38,7 +40,7 @@ export const DurationControl: React.FC<DurationControlProps> = ({
   let readoutDate = "";
   if (draftSlider !== null) {
     readoutLabel = DURATION_STEPS[draftSlider].label;
-    readoutDate = displayDate;
+    readoutDate = formatEuroDate(displayDate);
   } else if (enabled || until) {
     if (!until) {
       readoutLabel = allowIndefinite ? "Indefinite" : "Set date";
@@ -46,7 +48,7 @@ export const DurationControl: React.FC<DurationControlProps> = ({
     } else {
       const exact = stepToDateIso(syncedIdx) === until;
       readoutLabel = exact ? DURATION_STEPS[syncedIdx].label : "Custom date";
-      readoutDate = until;
+      readoutDate = formatEuroDate(until);
     }
   }
 
@@ -57,7 +59,7 @@ export const DurationControl: React.FC<DurationControlProps> = ({
         <div className="detail-freeze-top">
           {kind === "due" ? (
             <span className="detail-due-status">
-              {displayDate ? `Until ${displayDate}` : "None"}
+              {displayDate ? `Until ${formatEuroDate(displayDate)}` : "None"}
             </span>
           ) : (
             <label>
@@ -77,15 +79,12 @@ export const DurationControl: React.FC<DurationControlProps> = ({
             </label>
           )}
           <div className="spacer" />
-          <input
+          <EuropeanDatePicker
             className="detail-freeze-date"
-            type="date"
             value={displayDate}
-            title="Choose exact date"
-            onChange={(e) => {
-              const v = e.target.value;
-              onCommit(Boolean(v), v);
-            }}
+            title="Choose exact date (DD.MM.YYYY)"
+            ariaLabel={`${label} date`}
+            onChange={(v) => onCommit(Boolean(v), v)}
           />
           <button
             className="detail-chip"

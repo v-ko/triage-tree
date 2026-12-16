@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { T3TargetState } from "../actions/notes";
+import { formatEuroSnooze } from "../model/dateFormat";
 import { isSaveShortcut } from "../model/shortcuts";
 import type { T3DisplayState } from "../services/T3Service";
 import {
@@ -50,30 +51,7 @@ const STATE_LABELS: Record<T3DisplayState, string> = {
 };
 
 function formatSnoozeUntil(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return "";
-  const now = new Date();
-  // Indefinite-style snoozes (e.g. our 10y default) display simply as "Frozen"
-  if (dt.getTime() - now.getTime() > 366 * 86_400_000) return "";
-  const hh = String(dt.getHours()).padStart(2, "0");
-  const mm = String(dt.getMinutes()).padStart(2, "0");
-  const sameDay =
-    dt.getFullYear() === now.getFullYear() &&
-    dt.getMonth() === now.getMonth() &&
-    dt.getDate() === now.getDate();
-  if (sameDay) return `Today ${hh}:${mm}`;
-  const tmrw = new Date(now);
-  tmrw.setDate(tmrw.getDate() + 1);
-  if (
-    dt.getFullYear() === tmrw.getFullYear() &&
-    dt.getMonth() === tmrw.getMonth() &&
-    dt.getDate() === tmrw.getDate()
-  ) {
-    return `Tomorrow ${hh}:${mm}`;
-  }
-  const month = dt.toLocaleString(undefined, { month: "short" });
-  return `${month} ${dt.getDate()} ${hh}:${mm}`;
+  return formatEuroSnooze(iso);
 }
 
 function formatTokenCount(tokens: number): string {

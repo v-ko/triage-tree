@@ -14,7 +14,7 @@ import {
   setT3ThreadTargetState,
 } from "../procedures/t3";
 import { triage } from "../facade";
-import { BUFFER_ROOT_ID } from "../model/TaskItem";
+import { BUFFER_ROOT_ID, formatEuroDate } from "../model/TaskItem";
 import {
   classifyVerticalVisibility,
   domRectToSimple,
@@ -749,7 +749,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   )}
                   {leewayUntil && (
                     <span className={`buf-due-badge ${item.isLeewayRipened ? "ripened" : ""}`}>
-                      Leeway {leewayUntil}
+                      Leeway {formatEuroDate(leewayUntil)}
                     </span>
                   )}
                 </div>
