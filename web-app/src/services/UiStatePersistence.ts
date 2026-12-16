@@ -5,6 +5,7 @@ import {
   PriorityHorizon,
 } from "../model/TaskItem";
 import {
+  clampPriorityThreshold,
   parseLeewaySortMode,
   type LeewaySortMode,
 } from "../model/priorityQueue";
@@ -100,7 +101,7 @@ export function loadUiState(): LoadedUiState {
       const formula = parsePriorityFormula(parsed.priorityFormula);
       if (formula) values.priorityFormula = formula;
       if (typeof parsed.priorityMinScore === "number" && Number.isFinite(parsed.priorityMinScore)) {
-        values.priorityMinScore = Math.round(Math.max(0, Math.min(10, parsed.priorityMinScore)) * 10) / 10;
+        values.priorityMinScore = clampPriorityThreshold(parsed.priorityMinScore);
       }
       const leewaySort = parseLeewaySortMode(parsed.priorityLeewaySort);
       if (leewaySort) values.priorityLeewaySort = leewaySort;

@@ -373,7 +373,9 @@
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 600;
-  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+  min-width: 64px;
+  white-space: nowrap;
   text-align: center;
   padding: 1px 6px;
   border-radius: 4px;

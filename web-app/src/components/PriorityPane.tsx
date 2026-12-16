@@ -6,7 +6,13 @@ import { kanbanActions } from "../actions/kanban";
 import { copyItemRefsToClipboard } from "../procedures/clipboard";
 import { treeActions } from "../actions/tree";
 import { findSelectedKanbanColumn } from "../model/Kanban";
-import { computeValidNudgedLocal } from "../model/priorityQueue";
+import {
+  computeValidNudgedLocal,
+  formatPriorityThreshold,
+  PRIORITY_THRESHOLD_MAX,
+  PRIORITY_THRESHOLD_MIN,
+  PRIORITY_THRESHOLD_STEP,
+} from "../model/priorityQueue";
 import { formatEuroDate, formatImportance, formatImportancePrecise, PRIORITY_HORIZON_OPTIONS } from "../model/TaskItem";
 import { CopyIcon, KanbanAddIcon, SunIcon } from "./Icons";
 import { StatusMenuButton } from "./StatusMenuButton";
@@ -52,6 +58,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     ? `Add to Kanban ("${targetKanbanCol.title}")`
     : 'Add to Kanban ("Selected")';
   const thresholdActive = state.priorityMinScore > 0;
+  const thresholdLabel = formatPriorityThreshold(state.priorityMinScore);
   const activeHorizonLabel =
     PRIORITY_HORIZON_OPTIONS.find((o) => o.value === state.priorityHorizon)?.label ??
     state.priorityHorizon;
@@ -330,7 +337,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
     if (!insertPreview) return null;
     const scoreText = formatImportancePrecise(insertPreview.queueImportance);
     const label = insertPreview.belowThreshold
-      ? `${scoreText} (< ${state.priorityMinScore.toFixed(1)})`
+      ? `${scoreText} (< ${thresholdLabel})`
       : insertPreview.eligibleForQueue
         ? `#${insertPreview.predictedRank} · ${scoreText}`
         : `~#${insertPreview.predictedRank} · ${scoreText}`;
@@ -742,7 +749,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
           className="buffer-count"
           title={
             thresholdActive
-              ? `${aboveThreshold.length} above threshold ≥ ${state.priorityMinScore.toFixed(1)} (${all.length} active total)`
+              ? `${aboveThreshold.length} above threshold ≥ ${thresholdLabel} (${all.length} active total)`
               : `${all.length} active item${all.length === 1 ? "" : "s"}`
           }
         >
@@ -780,9 +787,9 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             id="priority-threshold-slider"
             className="priority-threshold-slider"
             type="range"
-            min={0}
-            max={10}
-            step={0.5}
+            min={PRIORITY_THRESHOLD_MIN}
+            max={PRIORITY_THRESHOLD_MAX}
+            step={PRIORITY_THRESHOLD_STEP}
             value={state.priorityMinScore}
             onChange={(e) => treeActions.setPriorityMinScore(state, parseFloat(e.target.value))}
           />
@@ -792,12 +799,12 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
             disabled={!thresholdActive}
             title={
               thresholdActive
-                ? `Threshold at ≥ ${state.priorityMinScore.toFixed(1)} — click to reset to All`
-                : "No threshold active (0.0+)"
+                ? `Threshold at ≥ ${thresholdLabel} — click to reset to All`
+                : "No threshold active (0.00+)"
             }
             onClick={() => treeActions.setPriorityMinScore(state, 0)}
           >
-            {thresholdActive ? `≥ ${state.priorityMinScore.toFixed(1)}` : "All"}
+            {thresholdActive ? `≥ ${thresholdLabel}` : "All"}
           </button>
         </div>
       </div>
@@ -924,7 +931,7 @@ export const PriorityPane: React.FC<PriorityPaneProps> = observer(({ state, drag
                   <div className="priority-threshold-divider" role="separator">
                     <span className="priority-threshold-line" />
                     <span className="priority-threshold-pill">
-                      Threshold ≥ {state.priorityMinScore.toFixed(1)}
+                      Threshold ≥ {thresholdLabel}
                       {belowThreshold.length > 0 ? ` · ${belowThreshold.length} below` : ""}
                     </span>
                     <span className="priority-threshold-line" />

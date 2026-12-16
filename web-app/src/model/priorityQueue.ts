@@ -53,6 +53,22 @@ export const MIN_RATED_IMPORTANCE = 0.01;
 const MIN_IMPORTANCE_EPS = 0.0001;
 const EDGE_STEP = 0.5;
 
+export const PRIORITY_THRESHOLD_MIN = 0;
+export const PRIORITY_THRESHOLD_MAX = 10;
+export const PRIORITY_THRESHOLD_STEP = 0.01;
+
+/** Clamp a priority threshold into `[0, 10]` at 2-decimal precision (`0.00` – `10.00`). */
+export function clampPriorityThreshold(value: number): number {
+  if (!Number.isFinite(value)) return PRIORITY_THRESHOLD_MIN;
+  const clamped = Math.max(PRIORITY_THRESHOLD_MIN, Math.min(PRIORITY_THRESHOLD_MAX, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+/** Format a priority threshold with full 2-decimal precision (`3.47`, `9.50`). */
+export function formatPriorityThreshold(value: number): string {
+  return clampPriorityThreshold(value).toFixed(2);
+}
+
 export function isUnratedImportance(rawImportance: number | null | undefined): boolean {
   return normalizeImportance(rawImportance) === null;
 }

@@ -6,7 +6,11 @@ import { action } from "sivkit/registries/Action";
 import type { AppViewState, ImportancePreviewState } from "../AppViewState";
 import { triage } from "../facade";
 import { Folder } from "../model/Folder";
-import { computeValidNudgedLocal, type LeewaySortMode } from "../model/priorityQueue";
+import {
+  clampPriorityThreshold,
+  computeValidNudgedLocal,
+  type LeewaySortMode,
+} from "../model/priorityQueue";
 import type { PriorityFormulaId } from "../model/priorityScore";
 import {
   BUFFER_ROOT_ID,
@@ -155,7 +159,7 @@ class PriorityActions {
 
   @action
   setPriorityMinScore(state: AppViewState, minScore: number): void {
-    state.priorityMinScore = Math.round(Math.max(0, Math.min(10, minScore)) * 10) / 10;
+    state.priorityMinScore = clampPriorityThreshold(minScore);
   }
 
   @action

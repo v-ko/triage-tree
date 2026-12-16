@@ -6,11 +6,13 @@ import {
   parsePriorityFormula,
 } from "../src/model/priorityScore.ts";
 import {
+  clampPriorityThreshold,
   classifyLeewayForHorizon,
   computeNudgeBounds,
   computeNudgedImportance,
   computeValidNudgedLocal,
   effectiveQueueImportance,
+  formatPriorityThreshold,
   parseLeewaySortMode,
   partitionPriorityQueue,
   type PriorityQueueSortable,
@@ -522,4 +524,36 @@ test("multiplicative prism, ancestor leeway inheritance, review exclusion, and p
     periodSource: "unscheduled",
   });
   assert.equal(passthroughHigh.score, 20.0);
+});
+
+test("priority threshold preserves 2-decimal precision without coarse rounding", () => {
+  // Fine 2-decimal threshold values survive clamping & formatting intact
+  assert.equal(clampPriorityThreshold(0.01), 0.01);
+  assert.equal(clampPriorityThreshold(3.47), 3.47);
+  assert.equal(clampPriorityThreshold(9.99), 9.99);
+  assert.equal(clampPriorityThreshold(-1.5), 0);
+  assert.equal(clampPriorityThreshold(12.34), 10);
+  assert.equal(clampPriorityThreshold(Number.NaN), 0);
+
+  assert.equal(formatPriorityThreshold(0.01), "0.01");
+  assert.equal(formatPriorityThreshold(3.47), "3.47");
+  assert.equal(formatPriorityThreshold(9.5), "9.50");
+  assert.equal(formatPriorityThreshold(10), "10.00");
+
+  // Partitioning honors exact 0.01 separation around the threshold boundary
+  const today = "2026-04-10";
+  const cutoff = horizonCutoffIso("1w", today);
+  const entries = [
+    makeQueueEntry("at-cutoff", 3.47, "", today, cutoff, 0),
+    makeQueueEntry("just-below", 3.46, "", today, cutoff, 1),
+  ];
+  const zones = partitionPriorityQueue(entries, clampPriorityThreshold(3.47));
+  assert.deepEqual(
+    zones.actionable.map((e) => e.id),
+    ["at-cutoff"]
+  );
+  assert.deepEqual(
+    zones.belowThreshold.map((e) => e.id),
+    ["just-below"]
+  );
 });

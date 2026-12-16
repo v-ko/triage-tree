@@ -1829,10 +1829,12 @@ async function run() {
     // Test Threshold slider: keeps below-threshold items visible and dimmed under the threshold divider + Reset to All
     const prioCountAll = await page.evaluate(`document.querySelectorAll('.priority-card').length`);
     assert.ok(prioCountAll >= 2);
+    const sliderStep = await page.evaluate(`document.getElementById('priority-threshold-slider')?.step`);
+    assert.equal(sliderStep, "0.01", "threshold slider must use 0.01 step for 2-decimal px-level precision");
     await page.evaluate(`(() => {
       const sl = document.getElementById('priority-threshold-slider');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(sl, '9.5');
+      setter.call(sl, '9.47');
       sl.dispatchEvent(new Event('input', { bubbles: true }));
       sl.dispatchEvent(new Event('change', { bubbles: true }));
       sl.focus();
@@ -1840,11 +1842,13 @@ async function run() {
     await waitFor(
       () => page.evaluate(`(() => {
         const divider = document.querySelector('.priority-threshold-divider');
+        const pill = document.querySelector('.priority-threshold-pill')?.textContent || '';
+        const valText = document.querySelector('.priority-threshold-val')?.textContent || '';
         const below = document.querySelectorAll('.priority-card.is-below-threshold').length;
         const total = document.querySelectorAll('.priority-card').length;
-        return Boolean(divider) && below > 0 && total === ${prioCountAll};
+        return Boolean(divider) && pill.includes('9.47') && valText.includes('9.47') && below > 0 && total === ${prioCountAll};
       })()`),
-      "threshold slider placed lower-importance items dimmed below threshold divider"
+      "threshold slider placed lower-importance items dimmed below 2-decimal threshold divider"
     );
 
     // Copy shortcut (Ctrl+C) works even when a non-text control like Threshold slider or Horizon select had focus,
