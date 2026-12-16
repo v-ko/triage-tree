@@ -150,6 +150,52 @@ def ensure_primary_worktree_slot(
     return created
 
 
+def _apply_discovered_fields(
+    slot: WorktreeSlot,
+    entry: dict[str, Any],
+    *,
+    is_primary_slot: bool = False,
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    if is_primary_slot and not slot.is_primary:
+        updates["is_primary"] = True
+    if "worktree_path" in entry:
+        norm_path = normalize_fs_path(entry.get("worktree_path"))
+        if is_primary_slot and slot.worktree_path != norm_path:
+            updates["worktree_path"] = norm_path
+    if "branch" in entry:
+        branch = str(entry.get("branch") or "").strip() or None
+        if (is_primary_slot or branch is not None) and slot.branch != branch:
+            updates["branch"] = branch
+    if "ahead_count" in entry:
+        ahead = max(0, int(entry.get("ahead_count") or 0))
+        if slot.ahead_count != ahead:
+            updates["ahead_count"] = ahead
+    if "behind_count" in entry:
+        behind = max(0, int(entry.get("behind_count") or 0))
+        if slot.behind_count != behind:
+            updates["behind_count"] = behind
+    if "upstream" in entry:
+        upstream = str(entry.get("upstream") or "").strip() or None
+        if slot.upstream != upstream:
+            updates["upstream"] = upstream
+    if "external_lock_owner" in entry:
+        ext_owner = str(entry.get("external_lock_owner") or "").strip() or None
+        ext_source = str(entry.get("external_lock_source") or "").strip() or None
+        ext_locked_at = str(entry.get("external_locked_at") or "").strip() or None
+        if slot.external_lock_owner != ext_owner:
+            updates["external_lock_owner"] = ext_owner
+        if slot.external_lock_source != ext_source:
+            updates["external_lock_source"] = ext_source
+        if ext_owner and not slot.active_issue_id:
+            target_ts = ext_locked_at or slot.locked_at or _now_iso()
+            if slot.locked_at != target_ts:
+                updates["locked_at"] = target_ts
+        elif not ext_owner and not slot.active_issue_id and slot.locked_at is not None:
+            updates["locked_at"] = None
+    return updates
+
+
 @action("triage.reconcile_project_worktrees", issuer="service")
 def reconcile_project_worktrees(
     store: InMemoryStore,
@@ -176,26 +222,46 @@ def reconcile_project_worktrees(
 
     existing_primary = existing_slots.get(primary_id)
     if existing_primary is None:
+        ext_owner = (
+            str(primary_entry.get("external_lock_owner") or "").strip() or None
+            if primary_entry
+            else None
+        )
+        ext_source = (
+            str(primary_entry.get("external_lock_source") or "").strip() or None
+            if primary_entry
+            else None
+        )
+        ext_ts = (
+            str(primary_entry.get("external_locked_at") or "").strip() or _now_iso()
+            if primary_entry and ext_owner
+            else None
+        )
         created_primary = WorktreeSlot(
             id=primary_id,
             parent_id=project_id,
             is_primary=True,
             worktree_path=primary_path,
             branch=primary_branch,
+            external_lock_owner=ext_owner,
+            external_lock_source=ext_source,
+            locked_at=ext_ts,
+            ahead_count=max(0, int((primary_entry or {}).get("ahead_count") or 0)),
+            behind_count=max(0, int((primary_entry or {}).get("behind_count") or 0)),
+            upstream=(
+                str((primary_entry or {}).get("upstream") or "").strip() or None
+            ),
             rank=0.0,
             created_at=_now_iso(),
         )
         changes.append(Change.create(created_primary))
         existing_slots[primary_id] = created_primary
     else:
-        updates: dict[str, Any] = {}
-        if not existing_primary.is_primary:
-            updates["is_primary"] = True
-        if primary_entry is not None:
-            if existing_primary.worktree_path != primary_path:
-                updates["worktree_path"] = primary_path
-            if existing_primary.branch != primary_branch:
-                updates["branch"] = primary_branch
+        updates = (
+            _apply_discovered_fields(existing_primary, primary_entry, is_primary_slot=True)
+            if primary_entry is not None
+            else ({"is_primary": True} if not existing_primary.is_primary else {})
+        )
         if updates:
             updated_primary = attrs.evolve(existing_primary, **updates)
             changes.append(Change.update(existing_primary, updated_primary))
@@ -223,18 +289,32 @@ def reconcile_project_worktrees(
         existing = by_path.get(norm_path)
         if existing is not None:
             seen_slot_ids.add(existing.id)
-            if branch is not None and existing.branch != branch:
-                updated = attrs.evolve(existing, branch=branch)
+            updates = _apply_discovered_fields(existing, entry, is_primary_slot=False)
+            if updates:
+                updated = attrs.evolve(existing, **updates)
                 changes.append(Change.update(existing, updated))
                 existing_slots[existing.id] = updated
         else:
             max_rank += 1.0
+            ext_owner = str(entry.get("external_lock_owner") or "").strip() or None
+            ext_source = str(entry.get("external_lock_source") or "").strip() or None
+            ext_ts = (
+                str(entry.get("external_locked_at") or "").strip() or _now_iso()
+                if ext_owner
+                else None
+            )
             new_slot = WorktreeSlot(
                 id=f"wt:{uuid.uuid4().hex[:10]}",
                 parent_id=project_id,
                 is_primary=False,
                 worktree_path=norm_path,
                 branch=branch,
+                external_lock_owner=ext_owner,
+                external_lock_source=ext_source,
+                locked_at=ext_ts,
+                ahead_count=max(0, int(entry.get("ahead_count") or 0)),
+                behind_count=max(0, int(entry.get("behind_count") or 0)),
+                upstream=str(entry.get("upstream") or "").strip() or None,
                 rank=max_rank,
                 created_at=_now_iso(),
             )
@@ -249,7 +329,7 @@ def reconcile_project_worktrees(
         is_scratch = is_t3_scratch_path(slot.worktree_path)
         if not prune_missing and not is_scratch:
             continue
-        if slot.active_issue_id:
+        if slot.is_locked:
             continue
         has_queue = any(store.find(type=QueuedAction, parent_id=slot_id))
         has_binding = any(store.find(type=IssueWorktreeBinding, parent_id=slot_id))
@@ -263,6 +343,37 @@ def reconcile_project_worktrees(
     result = list(existing_slots.values())
     result.sort(key=lambda s: (0 if s.is_primary else 1, s.rank, s.id))
     return result
+
+
+@action("triage.update_worktree_sync_status", issuer="service")
+def update_worktree_sync_status(
+    store: InMemoryStore,
+    slot_id: str,
+    *,
+    ahead_count: int,
+    behind_count: int,
+    upstream: str | None,
+) -> WorktreeSlot | None:
+    slot = store.find_one(id=slot_id)
+    if not isinstance(slot, WorktreeSlot):
+        return None
+    clean_ahead = max(0, int(ahead_count))
+    clean_behind = max(0, int(behind_count))
+    clean_up = (upstream or "").strip() or None
+    if (
+        slot.ahead_count == clean_ahead
+        and slot.behind_count == clean_behind
+        and slot.upstream == clean_up
+    ):
+        return slot
+    updated = attrs.evolve(
+        slot,
+        ahead_count=clean_ahead,
+        behind_count=clean_behind,
+        upstream=clean_up,
+    )
+    store.update_one(updated)
+    return updated
 
 
 @action("triage.bind_issue_to_worktree", issuer="service")
@@ -324,8 +435,18 @@ def claim_worktree_slot(
         raise KeyError(f"WorktreeSlot {slot_id!r} not found")
 
     changes: list[Change] = []
-    if slot.active_issue_id != issue_id:
-        updated_slot = attrs.evolve(slot, active_issue_id=issue_id, locked_at=_now_iso())
+    if (
+        slot.active_issue_id != issue_id
+        or slot.external_lock_owner is not None
+        or slot.external_lock_source is not None
+    ):
+        updated_slot = attrs.evolve(
+            slot,
+            active_issue_id=issue_id,
+            external_lock_owner=None,
+            external_lock_source=None,
+            locked_at=_now_iso(),
+        )
         changes.append(Change.update(slot, updated_slot))
     else:
         updated_slot = slot
@@ -360,9 +481,20 @@ def release_worktree_slot(store: InMemoryStore, slot_id: str) -> WorktreeSlot | 
     slot = store.find_one(id=slot_id)
     if not isinstance(slot, WorktreeSlot):
         return None
-    if slot.active_issue_id is None and slot.locked_at is None:
+    if (
+        slot.active_issue_id is None
+        and slot.external_lock_owner is None
+        and slot.external_lock_source is None
+        and slot.locked_at is None
+    ):
         return slot
-    updated = attrs.evolve(slot, active_issue_id=None, locked_at=None)
+    updated = attrs.evolve(
+        slot,
+        active_issue_id=None,
+        external_lock_owner=None,
+        external_lock_source=None,
+        locked_at=None,
+    )
     store.update_one(updated)
     return updated
 

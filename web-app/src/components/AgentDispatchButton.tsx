@@ -160,7 +160,9 @@ export const AgentDispatchButton: React.FC<{
 
   const primary = DISPATCH_META[defaultKind];
   const slot = state.getEffectiveWorktreeSlotForIssue(item.id);
-  const lockedByOther = Boolean(slot?.activeIssueId && slot.activeIssueId !== item.id);
+  const lockedByOther = Boolean(
+    (slot?.activeIssueId && slot.activeIssueId !== item.id) || slot?.externalLockOwner
+  );
   const hasQueueAhead = Boolean(
     slot &&
       state
@@ -178,8 +180,13 @@ export const AgentDispatchButton: React.FC<{
       ? holderPrivate
         ? "Private issue"
         : state.getTreeNode(slot.activeIssueId)?.title || slot.activeIssueId
-      : "";
+      : slot?.externalLockOwner
+        ? `external (${slot.externalLockOwner})`
+        : "";
   const willQueue = (lockedByOther || hasQueueAhead) && isLockRespectingAction(defaultKind);
+  const behindBlocked = Boolean(
+    defaultKind === "implement" && slot && slot.behindCount > 0 && !willQueue
+  );
 
   const agent = state.agentsById.get(agentId) ?? null;
   const ws = slot ? state.getProjectWorkspace(slot.projectId) : null;
@@ -241,7 +248,9 @@ export const AgentDispatchButton: React.FC<{
       : "Sending…"
     : willQueue
       ? `Queue ${primary.shortLabel}`
-      : primary.shortLabel;
+      : behindBlocked && slot
+        ? `↓${slot.behindCount} · ${primary.shortLabel}`
+        : primary.shortLabel;
 
   const tooltipParts: string[] = [];
   if (!willQueue && !state.t3Connected) {
@@ -249,6 +258,10 @@ export const AgentDispatchButton: React.FC<{
   } else if (willQueue) {
     tooltipParts.push(
       `Worktree "${slot?.label ?? "main"}" is locked by "${holderTitle}" — click to queue ${primary.shortLabel} (Shift+click to run now)`
+    );
+  } else if (behindBlocked && slot) {
+    tooltipParts.push(
+      `Blocked: worktree "${slot.label}" is ↓${slot.behindCount} commit(s) behind ${slot.upstream || "upstream"} — right-click the worktree badge to Git Pull first (Shift+click to override)`
     );
   } else if (lockedByOther) {
     tooltipParts.push(
@@ -270,6 +283,7 @@ export const AgentDispatchButton: React.FC<{
         "agent-dispatch-split",
         `kind-${defaultKind}`,
         willQueue ? "will-queue" : "",
+        behindBlocked ? "is-behind-blocked" : "",
         agentMismatch ? "has-mismatch" : "",
       ]
         .filter(Boolean)

@@ -18,6 +18,7 @@ import { TomatoIcon } from "./Icons";
 import { LinkContextMenu, type LinkContextMenuState } from "./LinkContextMenu";
 import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
+import { WorktreeContextMenu, type WorktreeContextMenuState } from "./WorktreeContextMenu";
 import { WorktreeLinksOverlay } from "./WorktreeLinksOverlay";
 import { WorktreePopover, type WorktreePopoverState } from "./WorktreePopover";
 
@@ -59,6 +60,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
   const [ctxMenu, setCtxMenu] = useState<ItemContextMenuState | null>(null);
   const [linkCtxMenu, setLinkCtxMenu] = useState<LinkContextMenuState | null>(null);
   const [wtPopover, setWtPopover] = useState<WorktreePopoverState | null>(null);
+  const [wtCtxMenu, setWtCtxMenu] = useState<WorktreeContextMenuState | null>(null);
   const scrollRequest = state.treeScrollRequest;
 
   useLayoutEffect(() => {
@@ -472,12 +474,20 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
               onOpenContextMenu={(menu) => {
                 setLinkCtxMenu(null);
                 setWtPopover(null);
+                setWtCtxMenu(null);
                 setCtxMenu(menu);
               }}
               onOpenWorktreePopover={(pop) => {
                 setCtxMenu(null);
                 setLinkCtxMenu(null);
+                setWtCtxMenu(null);
                 setWtPopover(pop);
+              }}
+              onOpenWorktreeContextMenu={(menu) => {
+                setCtxMenu(null);
+                setLinkCtxMenu(null);
+                setWtPopover(null);
+                setWtCtxMenu(menu);
               }}
             />
             {!r.isCollapsed &&
@@ -570,6 +580,7 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
       <AssignNewAgentMenu state={state} menu={ctxMenu} onClose={() => setCtxMenu(null)} />
       <LinkContextMenu state={state} menu={linkCtxMenu} onClose={() => setLinkCtxMenu(null)} />
       <WorktreePopover state={state} popover={wtPopover} onClose={() => setWtPopover(null)} />
+      <WorktreeContextMenu state={state} menu={wtCtxMenu} onClose={() => setWtCtxMenu(null)} />
     </div>
   );
 });

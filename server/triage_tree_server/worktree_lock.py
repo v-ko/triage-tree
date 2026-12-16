@@ -35,6 +35,11 @@ from triage_tree_server.model import (
 )
 from triage_tree_server.storage_service import StorageService
 from triage_tree_server.t3_uri import parse_file_uri
+from triage_tree_server.worktree_lockfile import (
+    acquire_worktree_lockfile,
+    read_worktree_lockfile,
+    release_worktree_lockfile,
+)
 from triage_tree_server.worktree_service import (
     WorktreeService,
     find_enclosing_project_id,
@@ -330,6 +335,8 @@ class WorktreeLockService:
         self._drain_errors: dict[str, str] = {}
         # `(slot_id, issue_id)` pairs explicitly unlocked by the user so reconciliation won't reclaim them
         self._manually_released: set[tuple[str, str]] = set()
+        # `slot_id -> issue_id` for `<git-dir>/triage.lock.json` files written/observed by TriageTree
+        self._written_lockfiles: dict[str, str] = {}
         # `project_id -> prune_missing`
         self._pending_refresh_projects: dict[str, bool] = {}
         self._started = False
@@ -341,11 +348,145 @@ class WorktreeLockService:
             self._slot_locks[slot_id] = lock
         return lock
 
+    def _write_slot_lockfile(
+        self,
+        slot: WorktreeSlot,
+        issue_id: str,
+        *,
+        agent_id: str | None = None,
+        force: bool = False,
+    ) -> bool:
+        ok, written = acquire_worktree_lockfile(
+            slot.worktree_path,
+            issue_id=issue_id,
+            agent_id=agent_id,
+            source="triage-tree",
+            force=force,
+        )
+        if ok and written is not None:
+            self._written_lockfiles[slot.id] = issue_id
+        return ok
+
+    def _remove_slot_lockfile(
+        self,
+        slot: WorktreeSlot,
+        *,
+        expected_issue_id: str | None = None,
+        force: bool = False,
+    ) -> None:
+        release_worktree_lockfile(
+            slot.worktree_path,
+            expected_issue_id=expected_issue_id,
+            force=force,
+        )
+        self._written_lockfiles.pop(slot.id, None)
+
+    def _read_external_lock_owner(self, slot: WorktreeSlot) -> str | None:
+        """Return external lock owner if `<git-dir>/triage.lock.json` is held outside TriageTree."""
+        if slot.worktree_path:
+            lock_data = read_worktree_lockfile(slot.worktree_path)
+            if lock_data is None:
+                return None
+            if lock_data.issue_id:
+                ent = self._storage.store.find_one(id=lock_data.issue_id)
+                if (
+                    isinstance(ent, TaskItem)
+                    and find_enclosing_project_id(self._storage.store, ent.id) == slot.parent_id
+                ):
+                    return None
+            return lock_data.display_owner
+        return slot.external_lock_owner
+
+    def _sync_slot_lockfile_from_disk(self, slot: WorktreeSlot) -> WorktreeSlot:
+        """Sync `<git-dir>/triage.lock.json` with a slot's `active_issue_id` and `external_lock_owner`."""
+        store = self._storage.store
+        if not slot.worktree_path:
+            return slot
+        lock_data = read_worktree_lockfile(slot.worktree_path)
+
+        if slot.active_issue_id:
+            if lock_data is None:
+                if self._written_lockfiles.get(slot.id) == slot.active_issue_id:
+                    # Lock file we wrote was deleted externally -> unlock the slot
+                    self._manually_released.add((slot.id, slot.active_issue_id))
+                    self._written_lockfiles.pop(slot.id, None)
+                    released = release_worktree_slot(store, slot.id)
+                    self._drain_errors.pop(slot.id, None)
+                    return released or slot
+                # Pre-existing DB lock with no file yet -> materialize lock file on disk
+                self._write_slot_lockfile(slot, slot.active_issue_id)
+                return slot
+
+            if lock_data.issue_id == slot.active_issue_id:
+                self._written_lockfiles[slot.id] = slot.active_issue_id
+                return slot
+
+            # File on disk was replaced by an external owner -> respect external owner
+            self._written_lockfiles.pop(slot.id, None)
+            if lock_data.issue_id:
+                other = store.find_one(id=lock_data.issue_id)
+                if (
+                    isinstance(other, TaskItem)
+                    and find_enclosing_project_id(store, other.id) == slot.parent_id
+                ):
+                    claimed = claim_worktree_slot(store, slot.id, other.id)
+                    self._written_lockfiles[slot.id] = other.id
+                    return claimed
+            updated = attrs.evolve(
+                slot,
+                active_issue_id=None,
+                external_lock_owner=lock_data.display_owner,
+                external_lock_source=lock_data.source or "external",
+                locked_at=lock_data.acquired_at or slot.locked_at,
+            )
+            store.update_one(updated)
+            return updated
+
+        # Slot has no `active_issue_id`
+        if lock_data is None:
+            self._written_lockfiles.pop(slot.id, None)
+            if slot.external_lock_owner is not None:
+                released = release_worktree_slot(store, slot.id)
+                self._drain_errors.pop(slot.id, None)
+                return released or slot
+            return slot
+
+        if lock_data.issue_id:
+            ent = store.find_one(id=lock_data.issue_id)
+            if (
+                isinstance(ent, TaskItem)
+                and find_enclosing_project_id(store, ent.id) == slot.parent_id
+                and ent.status not in _LOCK_RELEASING_STATUSES
+                and not ent.frozen
+                and not _is_effectively_archived(self._storage, ent.id)
+            ):
+                claimed = claim_worktree_slot(store, slot.id, ent.id)
+                self._written_lockfiles[slot.id] = ent.id
+                return claimed
+
+        ext_owner = lock_data.display_owner
+        ext_source = lock_data.source or "external"
+        if slot.external_lock_owner != ext_owner or slot.external_lock_source != ext_source:
+            updated = attrs.evolve(
+                slot,
+                external_lock_owner=ext_owner,
+                external_lock_source=ext_source,
+                locked_at=lock_data.acquired_at or slot.locked_at,
+            )
+            store.update_one(updated)
+            return updated
+        return slot
+
+    def _on_worktree_refresh(self, _project_id: str, _slots: list[WorktreeSlot]) -> None:
+        if self._started:
+            self.schedule_reconcile()
+
     def start(self) -> None:
         if self._started:
             return
         self._started = True
         self._storage.store.add_on_changes_callback(self._on_store_changes)
+        self._worktrees.add_refresh_callback(self._on_worktree_refresh)
 
     def stop(self) -> None:
         self._started = False
@@ -513,13 +654,17 @@ class WorktreeLockService:
                 ):
                     _remove_stale_binding(store, binding.id)
 
-            # 2. Release locks whose active issue reached done/rejected/qa-needed/review-needed/frozen/archived/moved/rebound
+            # 2. Sync `<git-dir>/triage.lock.json` and release locks whose active issue reached
+            #    done/rejected/qa-needed/review-needed/frozen/archived/moved/rebound
             slots = [
                 e for e in store.find(type=WorktreeSlot) if isinstance(e, WorktreeSlot)
             ]
             for slot in slots:
+                slot = self._sync_slot_lockfile_from_disk(slot)
                 if slot.active_issue_id and self._should_release_slot(slot):
+                    prev_issue_id = slot.active_issue_id
                     release_worktree_slot(store, slot.id)
+                    self._remove_slot_lockfile(slot, expected_issue_id=prev_issue_id)
                     self._drain_errors.pop(slot.id, None)
 
             # 3. Prune stale queue entries (closed/frozen/archived/deleted/moved)
@@ -547,18 +692,20 @@ class WorktreeLockService:
                 )
                 if not proj_id or eff_slot is None:
                     continue
-                if eff_slot.active_issue_id is not None:
+                if eff_slot.is_locked:
                     continue
                 if (eff_slot.id, item.id) in self._manually_released:
                     continue
                 if any(store.find(type=QueuedAction, parent_id=eff_slot.id)):
+                    continue
+                if not self._write_slot_lockfile(eff_slot, item.id):
                     continue
                 claim_worktree_slot(store, eff_slot.id, item.id)
 
             # 5. Collect unlocked slots that have queued work waiting
             drainable: list[str] = []
             for slot in store.find(type=WorktreeSlot):
-                if not isinstance(slot, WorktreeSlot) or slot.active_issue_id is not None:
+                if not isinstance(slot, WorktreeSlot) or slot.is_locked:
                     continue
                 if any(store.find(type=QueuedAction, parent_id=slot.id)):
                     drainable.append(slot.id)
@@ -581,7 +728,16 @@ class WorktreeLockService:
         async with self._slot_lock(slot_id):
             store = self._storage.store
             slot = store.find_one(id=slot_id)
-            if not isinstance(slot, WorktreeSlot) or slot.active_issue_id is not None:
+            if not isinstance(slot, WorktreeSlot) or slot.is_locked:
+                return None
+
+            ext_owner = self._read_external_lock_owner(slot)
+            if ext_owner:
+                self._reconciling = True
+                try:
+                    slot = self._sync_slot_lockfile_from_disk(slot)
+                finally:
+                    self._reconciling = False
                 return None
 
             entries = [
@@ -631,6 +787,27 @@ class WorktreeLockService:
                 )
                 return None
 
+            if valid_entry.action_kind == "implement" and slot.worktree_path:
+                refreshed_slot = await self._worktrees.refresh_slot_sync_status(slot_id)
+                if refreshed_slot is not None:
+                    slot = refreshed_slot
+                if slot.behind_count > 0:
+                    slot_label = slot.branch or slot.worktree_path or "main"
+                    up_label = slot.upstream or "remote"
+                    self._drain_errors[slot_id] = (
+                        f'Worktree "{slot_label}" is {slot.behind_count} commit(s) behind '
+                        f"{up_label} — pull first to resume queued implement."
+                    )
+                    return None
+
+            if not self._write_slot_lockfile(slot, item.id, agent_id=agent.id):
+                self._reconciling = True
+                try:
+                    self._sync_slot_lockfile_from_disk(slot)
+                finally:
+                    self._reconciling = False
+                return None
+
             prev_status = item.status
             flipped_status = prev_status == "ready" and valid_entry.action_kind == "implement"
             prompt = format_dispatch_prompt(self._storage, item, valid_entry.action_kind)
@@ -668,6 +845,7 @@ class WorktreeLockService:
                         and cur_slot.locked_at == claimed_locked_at
                     ):
                         release_worktree_slot(store, slot_id)
+                        self._remove_slot_lockfile(cur_slot, expected_issue_id=item.id)
                     if flipped_status:
                         _rollback_item_status(store, item.id, "in-progress", prev_status)
                     _restore_queued_action(store, valid_entry)
@@ -751,8 +929,16 @@ class WorktreeLockService:
                 if agent is None:
                     raise ValueError(f"TaskItem {item_id!r} has no active local T3 agent assigned")
 
+                self._reconciling = True
+                try:
+                    cur_slot = self._sync_slot_lockfile_from_disk(cur_slot)
+                finally:
+                    self._reconciling = False
+
                 if cur_slot.active_issue_id and self._should_release_slot(cur_slot):
+                    prev_issue_id = cur_slot.active_issue_id
                     cur_slot = release_worktree_slot(store, cur_slot.id) or cur_slot
+                    self._remove_slot_lockfile(cur_slot, expected_issue_id=prev_issue_id)
 
                 ws = get_project_workspace(store, project_id)
                 repo_path = ws.repo_path if ws else None
@@ -772,8 +958,10 @@ class WorktreeLockService:
                         f"change the issue's worktree, or Shift+click to override."
                     )
 
+                ext_owner = cur_slot.external_lock_owner
                 locked_by_other = bool(
-                    cur_slot.active_issue_id and cur_slot.active_issue_id != item.id
+                    (cur_slot.active_issue_id and cur_slot.active_issue_id != item.id)
+                    or ext_owner
                 )
                 slot_queue = [
                     e
@@ -783,15 +971,18 @@ class WorktreeLockService:
                 has_queue_ahead = any(qa.issue_id != item.id for qa in slot_queue)
 
                 active_other_title: str | None = None
-                if locked_by_other and cur_slot.active_issue_id:
-                    other_ent = store.find_one(id=cur_slot.active_issue_id)
-                    active_other_title = (
-                        other_ent.title
-                        if isinstance(other_ent, TaskItem) and other_ent.title
-                        else cur_slot.active_issue_id
-                    )
+                if locked_by_other:
+                    if cur_slot.active_issue_id and cur_slot.active_issue_id != item.id:
+                        other_ent = store.find_one(id=cur_slot.active_issue_id)
+                        active_other_title = (
+                            other_ent.title
+                            if isinstance(other_ent, TaskItem) and other_ent.title
+                            else cur_slot.active_issue_id
+                        )
+                    elif ext_owner:
+                        active_other_title = f"external lock ({ext_owner})"
 
-                # Lock-respecting action while locked by another issue OR behind an existing queue -> enqueue
+                # Lock-respecting action while locked by another issue/external lock OR behind an existing queue -> enqueue
                 if (
                     clean_kind in LOCK_RESPECTING_ACTIONS
                     and (locked_by_other or has_queue_ahead)
@@ -816,6 +1007,18 @@ class WorktreeLockService:
                         "locked_by_title": active_other_title,
                     }
 
+                if clean_kind == "implement" and not force and cur_slot.worktree_path:
+                    synced = await self._worktrees.refresh_slot_sync_status(cur_slot.id)
+                    if synced is not None:
+                        cur_slot = synced
+                    if cur_slot.behind_count > 0:
+                        slot_label = cur_slot.branch or cur_slot.worktree_path or "main"
+                        up_label = cur_slot.upstream or "remote"
+                        raise ValueError(
+                            f'Worktree "{slot_label}" is {cur_slot.behind_count} commit(s) behind '
+                            f"{up_label}. Pull first before implementing, or Shift+click to override."
+                        )
+
                 if self._t3 is None or not self._t3.connected:
                     raise ConnectionError("Triage Tree is not connected to local T3 Code server")
 
@@ -838,6 +1041,37 @@ class WorktreeLockService:
                     and wt_compatible
                 )
                 if should_claim:
+                    if not self._write_slot_lockfile(
+                        cur_slot, item.id, agent_id=agent.id, force=force
+                    ):
+                        # External lock appeared right as we tried to acquire — sync and enqueue
+                        self._reconciling = True
+                        try:
+                            cur_slot = self._sync_slot_lockfile_from_disk(cur_slot)
+                        finally:
+                            self._reconciling = False
+                        entry = enqueue_worktree_action(
+                            store,
+                            cur_slot.id,
+                            item.id,
+                            clean_kind,
+                            agent_id=agent.id,
+                            clear_agent_pending_id=agent.id,
+                        )
+                        return {
+                            "status": "queued",
+                            "slot_id": cur_slot.id,
+                            "issue_id": item.id,
+                            "agent_id": agent.id,
+                            "action_kind": clean_kind,
+                            "entry": dump_to_dict(entry),
+                            "locked_by_issue_id": cur_slot.active_issue_id,
+                            "locked_by_title": (
+                                f"external lock ({cur_slot.external_lock_owner})"
+                                if cur_slot.external_lock_owner
+                                else None
+                            ),
+                        }
                     self._manually_released.discard((cur_slot.id, item.id))
                     newly_claimed = cur_slot.active_issue_id != item.id
                     flipped_status = prev_status == "ready" and clean_kind == "implement"
@@ -878,6 +1112,7 @@ class WorktreeLockService:
                                     and live_slot.locked_at == claimed_locked_at
                                 ):
                                     release_worktree_slot(store, cur_slot.id)
+                                    self._remove_slot_lockfile(live_slot, expected_issue_id=item.id)
                             if flipped_status:
                                 _rollback_item_status(store, item.id, "in-progress", prev_status)
                         finally:
@@ -911,6 +1146,7 @@ class WorktreeLockService:
             prev_holder = slot.active_issue_id
             if prev_holder:
                 self._manually_released.add((slot_id, prev_holder))
+            self._remove_slot_lockfile(slot, force=True)
             self._reconciling = True
             try:
                 released = release_worktree_slot(self._storage.store, slot_id)
@@ -923,6 +1159,11 @@ class WorktreeLockService:
             "slot": dump_to_dict(released) if released else None,
             "drained": drained,
         }
+
+    async def on_worktree_pulled(self, slot_id: str) -> dict[str, Any] | None:
+        """Clear any behind-remote drain error and resume queued work if the slot is unlocked."""
+        self._drain_errors.pop(slot_id, None)
+        return await self.drain_slot(slot_id)
 
     def cancel_queued_action(self, slot_id: str, entry_id: str) -> bool:
         entry = self._storage.store.find_one(id=entry_id)

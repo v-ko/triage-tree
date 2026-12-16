@@ -45,14 +45,32 @@ export class WorktreeService {
     };
   }
 
-  async refreshProjectWorktrees(projectId: string): Promise<WorktreeSlotData[]> {
+  async refreshProjectWorktrees(projectId: string, fetchRemote: boolean = true): Promise<WorktreeSlotData[]> {
     const resp = await fetch(
-      `${SERVER_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/worktrees/refresh`,
+      `${SERVER_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/worktrees/refresh?fetch=${fetchRemote ? "true" : "false"}`,
       { method: "POST" }
     );
     if (!resp.ok) throw new Error(await readErrorDetail(resp));
     const data = (await resp.json()) as { worktrees: WorktreeSlotData[] };
     return data.worktrees;
+  }
+
+  async pullWorktree(slotId: string): Promise<{ ok: boolean; slot: WorktreeSlotData | null; output: string }> {
+    const resp = await fetch(
+      `${SERVER_BASE_URL}/api/worktrees/${encodeURIComponent(slotId)}/pull`,
+      { method: "POST" }
+    );
+    if (!resp.ok) throw new Error(await readErrorDetail(resp));
+    return (await resp.json()) as { ok: boolean; slot: WorktreeSlotData | null; output: string };
+  }
+
+  async pushWorktree(slotId: string): Promise<{ ok: boolean; slot: WorktreeSlotData | null; output: string }> {
+    const resp = await fetch(
+      `${SERVER_BASE_URL}/api/worktrees/${encodeURIComponent(slotId)}/push`,
+      { method: "POST" }
+    );
+    if (!resp.ok) throw new Error(await readErrorDetail(resp));
+    return (await resp.json()) as { ok: boolean; slot: WorktreeSlotData | null; output: string };
   }
 
   async createWorktree(

@@ -60,7 +60,12 @@ export interface WorktreeSlotData extends EntityData {
   worktree_path: string | null;
   branch: string | null;
   active_issue_id: string | null;
+  external_lock_owner: string | null;
+  external_lock_source: string | null;
   locked_at: string | null;
+  ahead_count: number;
+  behind_count: number;
+  upstream: string | null;
   rank: number;
   created_at: string;
 }
@@ -74,7 +79,12 @@ export class WorktreeSlot extends Entity<WorktreeSlotData> {
     worktreePath?: string | null;
     branch?: string | null;
     activeIssueId?: string | null;
+    externalLockOwner?: string | null;
+    externalLockSource?: string | null;
     lockedAt?: string | null;
+    aheadCount?: number;
+    behindCount?: number;
+    upstream?: string | null;
     rank?: number;
   }): WorktreeSlot {
     const isPrimary = Boolean(opts.isPrimary);
@@ -85,7 +95,12 @@ export class WorktreeSlot extends Entity<WorktreeSlotData> {
       worktree_path: opts.worktreePath ?? null,
       branch: opts.branch ?? null,
       active_issue_id: opts.activeIssueId ?? null,
+      external_lock_owner: opts.externalLockOwner ?? null,
+      external_lock_source: opts.externalLockSource ?? null,
       locked_at: opts.lockedAt ?? null,
+      ahead_count: opts.aheadCount ?? 0,
+      behind_count: opts.behindCount ?? 0,
+      upstream: opts.upstream ?? null,
       rank: opts.rank ?? (isPrimary ? 0 : 1),
       created_at: new Date().toISOString(),
     });
@@ -106,8 +121,26 @@ export class WorktreeSlot extends Entity<WorktreeSlotData> {
   get activeIssueId(): string | null {
     return this._data.active_issue_id;
   }
+  get externalLockOwner(): string | null {
+    return this._data.external_lock_owner ?? null;
+  }
+  get externalLockSource(): string | null {
+    return this._data.external_lock_source ?? null;
+  }
+  get isLocked(): boolean {
+    return Boolean(this._data.active_issue_id || this._data.external_lock_owner);
+  }
   get lockedAt(): string | null {
     return this._data.locked_at;
+  }
+  get aheadCount(): number {
+    return this._data.ahead_count ?? 0;
+  }
+  get behindCount(): number {
+    return this._data.behind_count ?? 0;
+  }
+  get upstream(): string | null {
+    return this._data.upstream ?? null;
   }
   get rank(): number {
     return this._data.rank;

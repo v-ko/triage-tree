@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from triage_tree_server.actions.worktrees import (
     normalize_fs_path,
     reconcile_project_worktrees,
     set_project_workspace,
+    update_worktree_sync_status,
 )
 from triage_tree_server.model import (
     Folder,
@@ -32,6 +34,11 @@ from triage_tree_server.model import (
     issue_worktree_binding_id,
     primary_worktree_slot_id,
     project_workspace_id,
+)
+from triage_tree_server.worktree_lockfile import (
+    LOCK_FILENAME,
+    read_worktree_lockfile,
+    resolve_git_dirs,
 )
 
 log = logging.getLogger(__name__)
@@ -164,6 +171,9 @@ async def _run_git(
     *args: str,
     timeout: float = 10.0,
 ) -> tuple[int, str, str]:
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["LC_ALL"] = "C"
     proc = await asyncio.create_subprocess_exec(
         "git",
         "-C",
@@ -171,6 +181,7 @@ async def _run_git(
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=env,
     )
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
@@ -183,6 +194,132 @@ async def _run_git(
         stdout_b.decode("utf-8", errors="replace"),
         stderr_b.decode("utf-8", errors="replace"),
     )
+
+
+_AHEAD_RE = re.compile(r"\bahead\s+(\d+)\b")
+_BEHIND_RE = re.compile(r"\bbehind\s+(\d+)\b")
+
+
+def parse_upstream_track(track: str) -> tuple[int, int]:
+    """Parse git `%(upstream:track,nobracket)` (with `LC_ALL=C`) into `(ahead, behind)`."""
+    ahead_m = _AHEAD_RE.search(track)
+    behind_m = _BEHIND_RE.search(track)
+    return (
+        int(ahead_m.group(1)) if ahead_m else 0,
+        int(behind_m.group(1)) if behind_m else 0,
+    )
+
+
+async def get_repo_branch_sync_map(repo_path: str) -> dict[str, tuple[int, int, str | None]]:
+    """Return `{branch_name: (ahead, behind, upstream)}` for all local branches in one git call."""
+    norm = normalize_fs_path(repo_path)
+    if not norm or not Path(norm).is_dir():
+        return {}
+    try:
+        rc, stdout, _ = await _run_git(
+            norm,
+            "for-each-ref",
+            "--format=%(refname:short)\t%(upstream:short)\t%(upstream:track,nobracket)",
+            "refs/heads",
+            timeout=5.0,
+        )
+    except (OSError, RuntimeError):
+        return {}
+    if rc != 0:
+        return {}
+    result: dict[str, tuple[int, int, str | None]] = {}
+    for raw_line in stdout.splitlines():
+        parts = raw_line.split("\t")
+        if not parts or not parts[0].strip():
+            continue
+        branch = parts[0].strip()
+        upstream = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
+        track = parts[2].strip() if len(parts) > 2 else ""
+        ahead, behind = parse_upstream_track(track) if upstream else (0, 0)
+        result[branch] = (ahead, behind, upstream)
+    return result
+
+
+async def get_worktree_sync_status(
+    worktree_path: str, branch: str | None = None
+) -> tuple[int, int, str | None]:
+    """Return `(ahead_count, behind_count, upstream_name)` for a single git worktree."""
+    norm = normalize_fs_path(worktree_path)
+    if not norm or not Path(norm).is_dir():
+        return 0, 0, None
+    if branch:
+        try:
+            rc, stdout, _ = await _run_git(
+                norm,
+                "for-each-ref",
+                "--format=%(upstream:short)\t%(upstream:track,nobracket)",
+                f"refs/heads/{branch}",
+                timeout=5.0,
+            )
+            if rc == 0 and stdout.strip():
+                parts = stdout.splitlines()[0].split("\t")
+                upstream = parts[0].strip() or None
+                track = parts[1].strip() if len(parts) > 1 else ""
+                ahead, behind = parse_upstream_track(track) if upstream else (0, 0)
+                return ahead, behind, upstream
+        except (OSError, RuntimeError):
+            pass
+    try:
+        rc_up, out_up, _ = await _run_git(
+            norm,
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+            timeout=5.0,
+        )
+    except (OSError, RuntimeError):
+        return 0, 0, None
+    if rc_up != 0:
+        return 0, 0, None
+    upstream = out_up.strip() or None
+    if not upstream:
+        return 0, 0, None
+
+    try:
+        rc_cnt, out_cnt, _ = await _run_git(
+            norm,
+            "rev-list",
+            "--left-right",
+            "--count",
+            f"HEAD...{upstream}",
+            timeout=5.0,
+        )
+    except (OSError, RuntimeError):
+        return 0, 0, upstream
+    if rc_cnt != 0:
+        return 0, 0, upstream
+    parts = out_cnt.strip().split()
+    if len(parts) != 2:
+        return 0, 0, upstream
+    try:
+        return max(0, int(parts[0])), max(0, int(parts[1])), upstream
+    except ValueError:
+        return 0, 0, upstream
+
+
+async def fetch_repo(repo_path: str, *, timeout: float = 20.0) -> bool:
+    """Run non-interactive `git fetch --prune` if the repo has any remotes."""
+    norm = normalize_fs_path(repo_path)
+    if not norm or not Path(norm).is_dir():
+        return False
+    try:
+        rc_rem, out_rem, _ = await _run_git(norm, "remote", timeout=5.0)
+        if rc_rem != 0 or not out_rem.strip():
+            return False
+        rc, _, stderr = await _run_git(norm, "fetch", "--prune", "--quiet", timeout=timeout)
+        if rc != 0:
+            log.debug("git fetch failed for %s: %s", norm, stderr.strip())
+            return False
+        return True
+    except (OSError, RuntimeError) as exc:
+        log.debug("git fetch error for %s: %s", norm, exc)
+        return False
 
 
 def parse_git_worktree_porcelain(output: str, repo_path: str | None = None) -> list[dict[str, Any]]:
@@ -249,44 +386,23 @@ def _stat_sig(path: Path) -> tuple[int, int, int] | None:
 
 def _resolve_git_dirs(repo_path: str) -> tuple[Path, Path] | None:
     """Resolve `(git_dir, common_dir)` for a checkout without spawning git."""
-    repo = Path(repo_path)
-    dot_git = repo / ".git"
-    try:
-        if dot_git.is_dir():
-            git_dir = dot_git
-        elif dot_git.is_file():
-            lines = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()
-            if not lines:
-                return None
-            first_line = lines[0].strip()
-            if not first_line.startswith("gitdir:"):
-                return None
-            raw_dir = first_line[len("gitdir:") :].strip()
-            if not raw_dir:
-                return None
-            git_dir = Path(raw_dir)
-            if not git_dir.is_absolute():
-                git_dir = (repo / git_dir).resolve()
-        else:
-            return None
-    except OSError:
-        return None
+    return resolve_git_dirs(repo_path)
 
-    common_dir = git_dir
-    commondir_file = git_dir / "commondir"
+
+def _head_ref_stat(head_path: Path, common_dir: Path) -> tuple[str | None, tuple[int, int, int] | None]:
     try:
-        if commondir_file.is_file():
-            raw_common = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
-            if raw_common:
-                cand = Path(raw_common)
-                common_dir = cand if cand.is_absolute() else (git_dir / cand).resolve()
+        content = head_path.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
-        pass
-    return git_dir, common_dir
+        return None, None
+    if content.startswith("ref:"):
+        ref_rel = content[len("ref:") :].strip()
+        if ref_rel:
+            return ref_rel, _stat_sig(common_dir / ref_rel)
+    return content or None, None
 
 
 def compute_git_worktree_fingerprint(repo_path: str) -> tuple[Any, ...] | None:
-    """Build a cheap stat-only fingerprint of `.git` worktree and HEAD metadata."""
+    """Build a cheap stat-only fingerprint of `.git` worktree, HEAD, ref, and lock metadata."""
     norm = normalize_fs_path(repo_path)
     if not norm:
         return None
@@ -297,10 +413,20 @@ def compute_git_worktree_fingerprint(repo_path: str) -> tuple[Any, ...] | None:
 
     entries: list[tuple[Any, ...]] = [
         ("dirs", str(git_dir), str(common_dir)),
-        ("HEAD", _stat_sig(git_dir / "HEAD")),
+        ("HEAD", _stat_sig(git_dir / "HEAD"), _head_ref_stat(git_dir / "HEAD", common_dir)),
+        ("lock", _stat_sig(git_dir / LOCK_FILENAME)),
+        ("packed_refs", _stat_sig(common_dir / "packed-refs")),
+        ("fetch_head", _stat_sig(common_dir / "FETCH_HEAD")),
     ]
     if common_dir != git_dir:
-        entries.append(("common_HEAD", _stat_sig(common_dir / "HEAD")))
+        entries.append(
+            (
+                "common_HEAD",
+                _stat_sig(common_dir / "HEAD"),
+                _head_ref_stat(common_dir / "HEAD", common_dir),
+            )
+        )
+        entries.append(("common_lock", _stat_sig(common_dir / LOCK_FILENAME)))
 
     wt_dir = common_dir / "worktrees"
     entries.append(("worktrees", _stat_sig(wt_dir)))
@@ -311,7 +437,16 @@ def compute_git_worktree_fingerprint(repo_path: str) -> tuple[Any, ...] | None:
         wt_names = []
     for name in wt_names:
         sub = wt_dir / name
-        entries.append(("wt", name, _stat_sig(sub / "HEAD"), _stat_sig(sub / "gitdir")))
+        entries.append(
+            (
+                "wt",
+                name,
+                _stat_sig(sub / "HEAD"),
+                _head_ref_stat(sub / "HEAD", common_dir),
+                _stat_sig(sub / "gitdir"),
+                _stat_sig(sub / LOCK_FILENAME),
+            )
+        )
     return tuple(entries)
 
 
@@ -358,6 +493,10 @@ class WorktreeService:
         self._repo_fingerprints: dict[
             str, tuple[str, tuple[Any, ...] | None, tuple[tuple[str, bool], ...]]
         ] = {}
+        self._refresh_callbacks: list[Any] = []
+
+    def add_refresh_callback(self, cb: Any) -> None:
+        self._refresh_callbacks.append(cb)
 
     def _non_primary_slot_paths(self, project_id: str) -> list[str]:
         return [
@@ -423,7 +562,11 @@ class WorktreeService:
         return list(found.values())
 
     async def refresh_project(
-        self, project_id: str, *, prune_missing: bool = False
+        self,
+        project_id: str,
+        *,
+        prune_missing: bool = False,
+        fetch: bool = False,
     ) -> list[WorktreeSlot]:
         self._require_project(project_id)
         ws = get_project_workspace(self._store, project_id)
@@ -433,6 +576,9 @@ class WorktreeService:
             self._repo_fingerprints.pop(project_id, None)
             clear_project_worktrees(self._store, project_id)
             return []
+
+        if fetch:
+            await fetch_repo(repo_path)
 
         pre_git_fp = await asyncio.to_thread(compute_git_worktree_fingerprint, repo_path)
         discovered_raw = await discover_git_worktrees(repo_path)
@@ -475,6 +621,47 @@ class WorktreeService:
                 discovered.append(t3_wt)
                 known_paths.add(t3_wt["worktree_path"])
 
+        branch_sync_map = await get_repo_branch_sync_map(repo_path) if git_authoritative else {}
+
+        for entry in discovered:
+            wt_path = normalize_fs_path(entry.get("worktree_path"))
+            if not wt_path or not Path(wt_path).is_dir():
+                entry["ahead_count"] = 0
+                entry["behind_count"] = 0
+                entry["upstream"] = None
+                entry["external_lock_owner"] = None
+                entry["external_lock_source"] = None
+                continue
+            branch_name = str(entry.get("branch") or "").strip() or None
+            if branch_name and branch_name in branch_sync_map:
+                ahead, behind, upstream = branch_sync_map[branch_name]
+            else:
+                ahead, behind, upstream = 0, 0, None
+            entry["ahead_count"] = ahead
+            entry["behind_count"] = behind
+            entry["upstream"] = upstream
+
+            lock_data = await asyncio.to_thread(read_worktree_lockfile, wt_path)
+            if lock_data is None:
+                entry["external_lock_owner"] = None
+                entry["external_lock_source"] = None
+            else:
+                matched_issue = False
+                if lock_data.issue_id:
+                    ent = self._store.find_one(id=lock_data.issue_id)
+                    if (
+                        isinstance(ent, TaskItem)
+                        and find_enclosing_project_id(self._store, ent.id) == project_id
+                    ):
+                        matched_issue = True
+                if matched_issue:
+                    entry["external_lock_owner"] = None
+                    entry["external_lock_source"] = None
+                else:
+                    entry["external_lock_owner"] = lock_data.display_owner
+                    entry["external_lock_source"] = lock_data.source or "external"
+                    entry["external_locked_at"] = lock_data.acquired_at
+
         slots = reconcile_project_worktrees(
             self._store,
             project_id,
@@ -491,9 +678,73 @@ class WorktreeService:
                 [s.worktree_path for s in slots if not s.is_primary and s.worktree_path],
             )
             self._repo_fingerprints[project_id] = (repo_path, pre_git_fp, slot_dirs_fp)
+
+        for cb in list(self._refresh_callbacks):
+            try:
+                cb(project_id, slots)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Worktree refresh callback failed: %s", exc)
         return slots
 
-    async def refresh_all_projects(self, *, prune_missing: bool = True) -> None:
+    async def refresh_slot_sync_status(self, slot_id: str) -> WorktreeSlot | None:
+        """Re-read local ahead/behind counts for a single WorktreeSlot without fetching."""
+        slot = self._store.find_one(id=slot_id)
+        if not isinstance(slot, WorktreeSlot):
+            return None
+        if not slot.worktree_path or not Path(slot.worktree_path).is_dir():
+            return slot
+        ahead, behind, upstream = await get_worktree_sync_status(
+            slot.worktree_path, branch=slot.branch
+        )
+        return update_worktree_sync_status(
+            self._store,
+            slot_id,
+            ahead_count=ahead,
+            behind_count=behind,
+            upstream=upstream,
+        )
+
+    async def pull_worktree(self, slot_id: str) -> dict[str, Any]:
+        """Run `git pull --ff-only` in the worktree for `slot_id` and refresh project state."""
+        slot = self._store.find_one(id=slot_id)
+        if not isinstance(slot, WorktreeSlot):
+            raise KeyError(f"WorktreeSlot {slot_id!r} not found")
+        wt_path = normalize_fs_path(slot.worktree_path)
+        if not wt_path or not Path(wt_path).is_dir():
+            raise ValueError(f"Worktree directory does not exist: {slot.worktree_path!r}")
+        rc, stdout, stderr = await _run_git(wt_path, "pull", "--ff-only", timeout=30.0)
+        combined = "\n".join(part for part in (stdout.strip(), stderr.strip()) if part).strip()
+        if rc != 0:
+            raise RuntimeError(combined or f"git pull --ff-only exited with status {rc}")
+        await self.refresh_project(slot.parent_id, prune_missing=False)
+        updated = self._store.find_one(id=slot_id)
+        return {
+            "ok": True,
+            "slot": updated if isinstance(updated, WorktreeSlot) else slot,
+            "output": combined or "Already up to date.",
+        }
+
+    async def push_worktree(self, slot_id: str) -> dict[str, Any]:
+        """Run `git push` in the worktree for `slot_id` and refresh project state."""
+        slot = self._store.find_one(id=slot_id)
+        if not isinstance(slot, WorktreeSlot):
+            raise KeyError(f"WorktreeSlot {slot_id!r} not found")
+        wt_path = normalize_fs_path(slot.worktree_path)
+        if not wt_path or not Path(wt_path).is_dir():
+            raise ValueError(f"Worktree directory does not exist: {slot.worktree_path!r}")
+        rc, stdout, stderr = await _run_git(wt_path, "push", timeout=30.0)
+        combined = "\n".join(part for part in (stdout.strip(), stderr.strip()) if part).strip()
+        if rc != 0:
+            raise RuntimeError(combined or f"git push exited with status {rc}")
+        await self.refresh_project(slot.parent_id, prune_missing=False)
+        updated = self._store.find_one(id=slot_id)
+        return {
+            "ok": True,
+            "slot": updated if isinstance(updated, WorktreeSlot) else slot,
+            "output": combined or "Pushed.",
+        }
+
+    async def refresh_all_projects(self, *, prune_missing: bool = True, fetch: bool = False) -> None:
         project_ids = [
             f.id
             for f in self._store.find(type=Folder)
@@ -501,9 +752,39 @@ class WorktreeService:
         ]
         for pid in project_ids:
             try:
-                await self.refresh_project(pid, prune_missing=prune_missing)
+                await self.refresh_project(pid, prune_missing=prune_missing, fetch=fetch)
             except Exception as exc:  # noqa: BLE001
                 log.debug("Failed to refresh worktrees for project %s: %s", pid, exc)
+
+    async def fetch_all_projects(self) -> list[str]:
+        """Run non-interactive `git fetch --prune` once per unique repo and refresh slots."""
+        repo_to_projects: dict[str, tuple[str, list[str]]] = {}
+        for folder in self._store.find(type=Folder):
+            if not isinstance(folder, Folder) or not folder.is_project or folder.archived_at:
+                continue
+            ws = get_project_workspace(self._store, folder.id)
+            repo_path = normalize_fs_path(ws.repo_path) if ws else None
+            if not repo_path:
+                continue
+            resolved = await asyncio.to_thread(_resolve_git_dirs, repo_path)
+            dedup_key = str(resolved[1]) if resolved is not None else repo_path
+            if dedup_key not in repo_to_projects:
+                repo_to_projects[dedup_key] = (repo_path, [folder.id])
+            else:
+                repo_to_projects[dedup_key][1].append(folder.id)
+
+        refreshed: list[str] = []
+        for repo_path, pids in repo_to_projects.values():
+            ok = await fetch_repo(repo_path)
+            if not ok:
+                continue
+            for pid in pids:
+                try:
+                    await self.refresh_project(pid, prune_missing=False)
+                    refreshed.append(pid)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("Post-fetch worktree refresh failed for project %s: %s", pid, exc)
+        return refreshed
 
     async def poll_changed_projects(self) -> list[str]:
         """Stat-check `.git` metadata for all repo-bound projects and refresh only changed ones."""
@@ -536,15 +817,38 @@ class WorktreeService:
                 log.debug("Auto-refresh worktrees failed for project %s: %s", pid, exc)
         return refreshed
 
-    async def run_auto_refresh_loop(self, interval_seconds: float = 5.0) -> None:
-        """Initial startup sync followed by low-overhead stat-fingerprint polling."""
+    async def run_auto_refresh_loop(
+        self,
+        interval_seconds: float = 5.0,
+        *,
+        fetch_interval_seconds: float = 60.0,
+    ) -> None:
+        """Initial startup sync followed by stat-fingerprint polling and periodic `git fetch`."""
         await self.refresh_all_projects(prune_missing=True)
-        if interval_seconds <= 0:
-            return
-        while True:
-            await asyncio.sleep(interval_seconds)
+        last_fetch = 0.0
+        if fetch_interval_seconds > 0:
             try:
-                await self.poll_changed_projects()
+                await self.fetch_all_projects()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Initial worktree git fetch failed: %s", exc)
+            last_fetch = time.monotonic()
+
+        if interval_seconds <= 0 and fetch_interval_seconds <= 0:
+            return
+        step = interval_seconds if interval_seconds > 0 else fetch_interval_seconds
+        while True:
+            await asyncio.sleep(step)
+            try:
+                if interval_seconds > 0:
+                    await self.poll_changed_projects()
+                if (
+                    fetch_interval_seconds > 0
+                    and (time.monotonic() - last_fetch) >= fetch_interval_seconds
+                ):
+                    last_fetch = time.monotonic()
+                    await self.fetch_all_projects()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001

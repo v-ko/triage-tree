@@ -30,6 +30,7 @@ import { ProjectStatusRollup } from "./ProjectStatusRollup";
 import { StatusMenuButton } from "./StatusMenuButton";
 import { ImportanceCell, PhaseCell, PriorityCell, TomatoesCell } from "./TreeRowCells";
 import type { DragPayload } from "./TreePane";
+import type { WorktreeContextMenuState } from "./WorktreeContextMenu";
 import type { WorktreePopoverState } from "./WorktreePopover";
 
 interface InlineTitleInputProps {
@@ -93,6 +94,7 @@ interface TreeRowProps {
   rootMostSelection: (clickedId: string) => string[];
   onOpenContextMenu: (menu: ItemContextMenuState) => void;
   onOpenWorktreePopover?: (popover: WorktreePopoverState) => void;
+  onOpenWorktreeContextMenu?: (menu: WorktreeContextMenuState) => void;
 }
 
 export const TreeRow: React.FC<TreeRowProps> = observer(
@@ -111,6 +113,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     rootMostSelection,
     onOpenContextMenu,
     onOpenWorktreePopover,
+    onOpenWorktreeContextMenu,
   }) => {
     const {
       item,
@@ -749,7 +752,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               <div className="project-worktree-badges">
                 {projectWorktrees.length > 0 ? (
                   projectWorktrees.map((slot) => {
-                    const locked = Boolean(slot.activeIssueId);
+                    const locked = slot.isLocked;
                     const holderPrivate = Boolean(
                       slot.activeIssueId &&
                         state.hidePrivate &&
@@ -759,8 +762,17 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                       ? holderPrivate
                         ? "Private issue"
                         : state.getTreeNode(slot.activeIssueId)?.title || slot.activeIssueId
-                      : "";
+                      : slot.externalLockOwner
+                        ? `external (${slot.externalLockOwner})`
+                        : "";
                     const queueCount = state.getQueuedActionsForSlot(slot.id).length;
+                    const syncParts: string[] = [];
+                    if (slot.aheadCount > 0) syncParts.push(`↑${slot.aheadCount} ahead`);
+                    if (slot.behindCount > 0) syncParts.push(`↓${slot.behindCount} behind`);
+                    const syncSuffix =
+                      syncParts.length > 0
+                        ? ` · ${syncParts.join(", ")}${slot.upstream ? ` (${slot.upstream})` : ""}`
+                        : "";
                     return (
                       <button
                         key={slot.id}
@@ -771,14 +783,15 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                           "project-wt-badge",
                           slot.isPrimary ? "is-primary" : "is-linked",
                           locked ? "is-locked" : "",
+                          slot.behindCount > 0 ? "is-behind" : "",
                           queueCount > 0 ? "has-queue" : "",
                         ]
                           .filter(Boolean)
                           .join(" ")}
                         title={
                           locked
-                            ? `Worktree ${slot.label} — locked by "${holderTitle}"${queueCount > 0 ? ` (${queueCount} queued)` : ""} · click to manage`
-                            : `Worktree ${slot.label} — unlocked · click to manage or add worktree`
+                            ? `Worktree ${slot.label} — locked by "${holderTitle}"${queueCount > 0 ? ` (${queueCount} queued)` : ""}${syncSuffix} · click to manage, right-click for Git Pull/Push`
+                            : `Worktree ${slot.label} — unlocked${syncSuffix} · click to manage, right-click for Git Pull/Push`
                         }
                         onClick={(e) => {
                           e.stopPropagation();
@@ -790,6 +803,16 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                             y: rect.bottom + 4,
                           });
                         }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenWorktreeContextMenu?.({
+                            projectId: item.id,
+                            slotId: slot.id,
+                            x: e.clientX,
+                            y: e.clientY,
+                          });
+                        }}
                         onMouseDown={(e) => e.stopPropagation()}
                       >
                         {locked && <span className="project-wt-lock-dot" aria-hidden="true" />}
@@ -797,6 +820,16 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                           ⎇
                         </span>
                         <span className="project-wt-label">{slot.label}</span>
+                        {slot.aheadCount > 0 && (
+                          <span className="project-wt-sync-up" aria-label={`${slot.aheadCount} ahead`}>
+                            ↑{slot.aheadCount}
+                          </span>
+                        )}
+                        {slot.behindCount > 0 && (
+                          <span className="project-wt-sync-down" aria-label={`${slot.behindCount} behind`}>
+                            ↓{slot.behindCount}
+                          </span>
+                        )}
                         {queueCount > 0 && (
                           <span className="project-wt-queue-count">+{queueCount}</span>
                         )}

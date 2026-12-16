@@ -145,6 +145,13 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
 
     const boundProjId = state.getBoundT3ProjectId(menu.itemId);
     const effDefaultId = state.getEffectiveDefaultT3ProjectId();
+    const folderWorkspace = menu.isFolder ? state.getProjectWorkspace(menu.itemId) : null;
+    const folderPrimarySlot =
+      menu.isFolder && folderWorkspace?.repoPath
+        ? (state.getWorktreeSlotsForProject(menu.itemId).find((s) => s.isPrimary) ??
+          state.getWorktreeSlotsForProject(menu.itemId)[0] ??
+          null)
+        : null;
     const issueWorktreeSlot = !menu.isFolder
       ? state.getEffectiveWorktreeSlotForIssue(menu.itemId)
       : null;
@@ -468,6 +475,111 @@ export const AssignNewAgentMenu: React.FC<AssignNewAgentMenuProps> = observer(
               <span className="item-ctx-title">Assign to {state.selfName}</span>
             </span>
           </button>
+        )}
+
+        {folderPrimarySlot && (
+          <>
+            <div className="item-ctx-sep" />
+            <button
+              type="button"
+              className="item-ctx-primary"
+              disabled={busy}
+              title={`Fast-forward pull ${folderPrimarySlot.label}${folderPrimarySlot.upstream ? ` from ${folderPrimarySlot.upstream}` : ""}`}
+              onClick={() => {
+                void (async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const res = await triage.worktrees.pullWorktree(folderPrimarySlot.id);
+                    noteActions.setStatusBanner(
+                      state,
+                      {
+                        kind: "info",
+                        message: `Pulled ${folderPrimarySlot.label}: ${res.output.split("\n")[0]}`,
+                      },
+                      4000
+                    );
+                    onClose();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+            >
+              <span className="item-ctx-icon wt-ctx-pull">↓</span>
+              <span className="item-ctx-text">
+                <span className="item-ctx-title">
+                  Git Pull ({folderPrimarySlot.label})
+                  {folderPrimarySlot.behindCount > 0 ? ` · ↓${folderPrimarySlot.behindCount}` : ""}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="item-ctx-primary"
+              disabled={busy}
+              title={`Push ${folderPrimarySlot.label}${folderPrimarySlot.upstream ? ` to ${folderPrimarySlot.upstream}` : ""}`}
+              onClick={() => {
+                void (async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const res = await triage.worktrees.pushWorktree(folderPrimarySlot.id);
+                    noteActions.setStatusBanner(
+                      state,
+                      {
+                        kind: "info",
+                        message: `Pushed ${folderPrimarySlot.label}: ${res.output.split("\n")[0]}`,
+                      },
+                      4000
+                    );
+                    onClose();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+            >
+              <span className="item-ctx-icon wt-ctx-push">↑</span>
+              <span className="item-ctx-text">
+                <span className="item-ctx-title">
+                  Git Push ({folderPrimarySlot.label})
+                  {folderPrimarySlot.aheadCount > 0 ? ` · ↑${folderPrimarySlot.aheadCount}` : ""}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="item-ctx-primary"
+              disabled={busy}
+              title="Run git fetch and refresh worktree status"
+              onClick={() => {
+                void (async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await triage.worktrees.refreshProjectWorktrees(menu.itemId, true);
+                    onClose();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+            >
+              <span className="item-ctx-icon">↻</span>
+              <span className="item-ctx-text">
+                <span className="item-ctx-title">Fetch &amp; Refresh Git</span>
+              </span>
+            </button>
+          </>
         )}
 
         <div className="item-ctx-sep" />

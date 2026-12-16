@@ -43,16 +43,26 @@ class ProjectWorkspace(Entity):
 class WorktreeSlot(Entity):
     """One worktree/branch slot owned by a Project (`parent_id = <project_id>`).
 
-    At most one active issue holds the lock via `active_issue_id`.
+    At most one active issue holds the lock via `active_issue_id`, or an external
+    agent/tool holds `<git-dir>/triage.lock.json` via `external_lock_owner`.
     """
 
     is_primary: bool = False
     worktree_path: str | None = None
     branch: str | None = None
     active_issue_id: str | None = None
+    external_lock_owner: str | None = None
+    external_lock_source: str | None = None
     locked_at: str | None = None
+    ahead_count: int = 0
+    behind_count: int = 0
+    upstream: str | None = None
     rank: float = 1.0
     created_at: str = attrs.Factory(_now_iso)
+
+    @property
+    def is_locked(self) -> bool:
+        return bool(self.active_issue_id or self.external_lock_owner)
 
 
 @entity_type

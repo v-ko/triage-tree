@@ -993,3 +993,294 @@ def test_worktree_metadata_auto_refresh_and_safe_pruning(
         assert client.portal.call(wt_service.poll_changed_projects) == [proj["id"]]
         assert [s.id for s in _slots() if not s.is_primary] == [linked[0].id]
 
+
+def _init_repo_with_bare_remote(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Create a bare origin remote, a local checkout, and a peer checkout tracking origin/main."""
+    remote = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-b", "main", str(remote)],
+        check=True,
+        capture_output=True,
+    )
+    local = tmp_path / "local-repo"
+    _init_temp_git_repo(local)
+    subprocess.run(
+        ["git", "-C", str(local), "remote", "add", "origin", str(remote)],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(local), "push", "-u", "origin", "main"],
+        check=True,
+        capture_output=True,
+    )
+    peer = tmp_path / "peer-repo"
+    subprocess.run(
+        ["git", "clone", str(remote), str(peer)],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(peer), "config", "user.email", "peer@example.com"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(peer), "config", "user.name", "Peer User"],
+        check=True,
+        capture_output=True,
+    )
+    return remote, local, peer
+
+
+def _commit_file(repo_dir: Path, filename: str, content: str, message: str) -> None:
+    (repo_dir / filename).write_text(content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_dir), "add", filename], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo_dir), "commit", "-m", message],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_worktree_git_lockfile_sync_primary_linked_and_external(tmp_path: Path) -> None:
+    """Worktree locks persist in <git-dir>/triage.lock.json for primary & linked worktrees and honor external locks."""
+    import json
+
+    from triage_tree_server.worktree_lockfile import resolve_worktree_lockfile_path
+
+    repo_dir = tmp_path / "lock-repo"
+    _init_temp_git_repo(repo_dir)
+    wt_feat = tmp_path / "lock-repo-feat"
+    subprocess.run(
+        ["git", "-C", str(repo_dir), "worktree", "add", "-b", "feat/locks", str(wt_feat)],
+        check=True,
+        capture_output=True,
+    )
+
+    bridge = _FakeT3Bridge()
+    app = create_app(
+        data_dir=tmp_path / "db",
+        enable_t3_bridge=False,
+        t3_bridge=bridge,
+        worktree_poll_interval=0,
+    )
+    with TestClient(app) as client:
+        assert client.portal is not None
+        proj = client.post("/api/folders", json={"title": "LockProj", "is_project": True}).json()
+        client.put(f"/api/projects/{proj['id']}/workspace", json={"repo_path": str(repo_dir)})
+
+        slots = client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        primary_slot = next(s for s in slots if s["is_primary"])
+        linked_slot = next(s for s in slots if not s["is_primary"])
+
+        primary_lockfile = resolve_worktree_lockfile_path(str(repo_dir))
+        linked_lockfile = resolve_worktree_lockfile_path(str(wt_feat))
+        assert primary_lockfile == repo_dir / ".git" / "triage.lock.json"
+        assert linked_lockfile is not None
+        assert linked_lockfile.name == "triage.lock.json"
+        assert linked_lockfile != primary_lockfile
+        assert not primary_lockfile.exists()
+        assert not linked_lockfile.exists()
+
+        # 1. Dispatching on primary & linked writes triage.lock.json inside each worktree's gitdir
+        it_main = client.post(
+            "/api/items",
+            json={"parent_id": proj["id"], "title": "Main work", "status": "ready"},
+        ).json()
+        it_feat = client.post(
+            "/api/items",
+            json={"parent_id": proj["id"], "title": "Feat work", "status": "ready"},
+        ).json()
+        client.put(f"/api/items/{it_feat['id']}/worktree", json={"slot_id": linked_slot["id"]})
+        client.post(
+            f"/api/items/{it_main['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-test/ag-main"},
+        )
+        client.post(
+            f"/api/items/{it_feat['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-test/ag-feat"},
+        )
+        client.portal.call(
+            lambda: app.state.storage.store.update_one(
+                attrs.evolve(
+                    app.state.storage.store.find_one(id="ag-feat"),
+                    worktree_path=str(wt_feat),
+                    branch="feat/locks",
+                )
+            )
+        )
+
+        assert client.post(f"/api/items/{it_main['id']}/dispatch", json={"kind": "implement"}).status_code == 200
+        assert client.post(f"/api/items/{it_feat['id']}/dispatch", json={"kind": "implement"}).status_code == 200
+
+        assert primary_lockfile.exists()
+        primary_data = json.loads(primary_lockfile.read_text(encoding="utf-8"))
+        assert primary_data["issue_id"] == it_main["id"]
+        assert primary_data["agent_id"] == "ag-main"
+        assert primary_data["owner"] == "ag-main"
+
+        assert linked_lockfile.exists()
+        linked_data = json.loads(linked_lockfile.read_text(encoding="utf-8"))
+        assert linked_data["issue_id"] == it_feat["id"]
+        assert linked_data["agent_id"] == "ag-feat"
+
+        # 2. Deleting triage.lock.json externally releases the lock on poll without reclaiming
+        primary_lockfile.unlink()
+        assert client.portal.call(app.state.worktrees.poll_changed_projects) == [proj["id"]]
+        client.portal.call(app.state.worktree_lock.reconcile_and_drain)
+        refreshed = {
+            s["id"]: s for s in client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        }
+        assert refreshed[primary_slot["id"]]["active_issue_id"] is None
+        assert not primary_lockfile.exists()
+
+        # Releasing linked via completion deletes its lock file
+        client.patch(f"/api/items/{it_feat['id']}/status", json={"status": "done"})
+        client.portal.call(app.state.worktree_lock.reconcile_and_drain)
+        assert not linked_lockfile.exists()
+
+        # 3. External lock file created outside TriageTree blocks dispatch (queues it) until unlocked
+        primary_lockfile.write_text(
+            json.dumps({"owner": "claude-cli-42", "source": "cli-agent"}),
+            encoding="utf-8",
+        )
+        assert client.portal.call(app.state.worktrees.poll_changed_projects) == [proj["id"]]
+        refreshed = {
+            s["id"]: s for s in client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        }
+        assert refreshed[primary_slot["id"]]["external_lock_owner"] == "claude-cli-42"
+
+        it_next = client.post(
+            "/api/items",
+            json={"parent_id": proj["id"], "title": "Next work", "status": "ready"},
+        ).json()
+        client.post(
+            f"/api/items/{it_next['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-test/ag-next"},
+        )
+        disp = client.post(f"/api/items/{it_next['id']}/dispatch", json={"kind": "implement"})
+        assert disp.status_code == 200
+        assert disp.json()["status"] == "queued"
+
+        # Manual release deletes external lock file and auto-drains the queued issue!
+        rel = client.post(f"/api/worktrees/{primary_slot['id']}/release")
+        assert rel.status_code == 200
+        refreshed = {
+            s["id"]: s for s in client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        }
+        assert refreshed[primary_slot["id"]]["external_lock_owner"] is None
+        assert refreshed[primary_slot["id"]]["active_issue_id"] == it_next["id"]
+        assert json.loads(primary_lockfile.read_text(encoding="utf-8"))["issue_id"] == it_next["id"]
+
+
+def test_git_remote_sync_ahead_behind_pull_push_and_behind_blocks_implement(
+    tmp_path: Path,
+) -> None:
+    """Git fetch polling tracks ahead/behind, behind blocks implement (not continue/running), and pull/push work."""
+    _remote, local_repo, peer_repo = _init_repo_with_bare_remote(tmp_path)
+
+    bridge = _FakeT3Bridge()
+    app = create_app(
+        data_dir=tmp_path / "db",
+        enable_t3_bridge=False,
+        t3_bridge=bridge,
+        worktree_poll_interval=0,
+    )
+    with TestClient(app) as client:
+        assert client.portal is not None
+        proj = client.post("/api/folders", json={"title": "SyncProj", "is_project": True}).json()
+        client.put(f"/api/projects/{proj['id']}/workspace", json={"repo_path": str(local_repo)})
+        slot_id = f"wt:{proj['id']}:primary"
+
+        # Initially up to date
+        slots = client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        assert slots[0]["ahead_count"] == 0
+        assert slots[0]["behind_count"] == 0
+        assert slots[0]["upstream"] == "origin/main"
+
+        # 1. Peer pushes a commit -> fetch detects behind_count == 1
+        _commit_file(peer_repo, "remote1.txt", "hello\n", "Remote commit 1")
+        subprocess.run(["git", "-C", str(peer_repo), "push"], check=True, capture_output=True)
+
+        ref = client.post(f"/api/projects/{proj['id']}/worktrees/refresh?fetch=true")
+        assert ref.status_code == 200
+        slot = ref.json()["worktrees"][0]
+        assert slot["behind_count"] == 1
+        assert slot["ahead_count"] == 0
+
+        # 2. Implement is blocked when behind; continue is NOT blocked; force=True overrides
+        issue1 = client.post(
+            "/api/items",
+            json={"parent_id": proj["id"], "title": "Implement behind", "status": "ready"},
+        ).json()
+        client.post(
+            f"/api/items/{issue1['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-test/ag-sync-1"},
+        )
+        blocked = client.post(f"/api/items/{issue1['id']}/dispatch", json={"kind": "implement"})
+        assert blocked.status_code == 400
+        assert "behind" in blocked.json()["detail"].lower()
+
+        cont = client.post(f"/api/items/{issue1['id']}/dispatch", json={"kind": "continue"})
+        assert cont.status_code == 200
+        assert cont.json()["status"] == "dispatched"
+
+        # Release and force-implement -> running/active agent is NOT stopped if remote moves further ahead
+        client.post(f"/api/worktrees/{slot_id}/release")
+        forced = client.post(
+            f"/api/items/{issue1['id']}/dispatch",
+            json={"kind": "implement", "force": True},
+        )
+        assert forced.status_code == 200
+        assert forced.json()["status"] == "dispatched"
+
+        _commit_file(peer_repo, "remote2.txt", "world\n", "Remote commit 2")
+        subprocess.run(["git", "-C", str(peer_repo), "push"], check=True, capture_output=True)
+        client.portal.call(app.state.worktrees.fetch_all_projects)
+        slots = client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        assert slots[0]["behind_count"] == 2
+        assert slots[0]["active_issue_id"] == issue1["id"]
+
+        # 3. Queue a second implement; when issue1 finishes, drain pauses because behind > 0
+        issue2 = client.post(
+            "/api/items",
+            json={"parent_id": proj["id"], "title": "Queued implement", "status": "ready"},
+        ).json()
+        client.post(
+            f"/api/items/{issue2['id']}/assign",
+            json={"assignee": "t3-thread://v2/env-test/ag-sync-2"},
+        )
+        q_resp = client.post(f"/api/items/{issue2['id']}/dispatch", json={"kind": "implement"})
+        assert q_resp.status_code == 200
+        assert q_resp.json()["status"] == "queued"
+
+        client.patch(f"/api/items/{issue1['id']}/status", json={"status": "done"})
+        client.portal.call(app.state.worktree_lock.reconcile_and_drain)
+        assert slot_id in client.get("/api/worktrees/errors").json()["errors"]
+        slots = client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        assert slots[0]["active_issue_id"] is None
+
+        # 4. Manual pull fast-forwards, resets behind_count == 0, clears error, and auto-drains issue2!
+        pulled = client.post(f"/api/worktrees/{slot_id}/pull")
+        assert pulled.status_code == 200
+        assert pulled.json()["slot"]["behind_count"] == 0
+        assert (local_repo / "remote2.txt").exists()
+        assert slot_id not in client.get("/api/worktrees/errors").json()["errors"]
+        slots = client.get(f"/api/projects/{proj['id']}/worktrees").json()["worktrees"]
+        assert slots[0]["active_issue_id"] == issue2["id"]
+        assert any(tid == "ag-sync-2" for tid, _ in bridge.sent_prompts)
+
+        # 5. Local commit shows ahead_count == 1; manual push resets ahead_count == 0
+        _commit_file(local_repo, "local1.txt", "local change\n", "Local commit 1")
+        ref2 = client.post(f"/api/projects/{proj['id']}/worktrees/refresh")
+        assert ref2.status_code == 200
+        assert ref2.json()["worktrees"][0]["ahead_count"] == 1
+        assert ref2.json()["worktrees"][0]["behind_count"] == 0
+
+        pushed = client.post(f"/api/worktrees/{slot_id}/push")
+        assert pushed.status_code == 200
+        assert pushed.json()["slot"]["ahead_count"] == 0
+        assert pushed.json()["slot"]["behind_count"] == 0
+
+

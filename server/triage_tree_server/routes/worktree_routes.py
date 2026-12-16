@@ -61,10 +61,48 @@ def build_worktree_router(
         "/api/projects/{project_id}/worktrees/refresh",
         dependencies=[Depends(require_local_http)],
     )
-    async def refresh_project_worktrees(project_id: str) -> dict[str, Any]:
+    async def refresh_project_worktrees(project_id: str, fetch: bool = True) -> dict[str, Any]:
         with translate_store_errors():
-            slots = await wt_service.refresh_project(project_id, prune_missing=True)
+            slots = await wt_service.refresh_project(
+                project_id, prune_missing=True, fetch=fetch
+            )
         return {"worktrees": [dump_to_dict(s) for s in slots]}
+
+    @router.post(
+        "/api/worktrees/{slot_id}/pull",
+        dependencies=[Depends(require_local_http)],
+    )
+    async def pull_worktree(slot_id: str) -> dict[str, Any]:
+        try:
+            with translate_store_errors():
+                res = await wt_service.pull_worktree(slot_id)
+        except RuntimeError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        drained = await wt_lock.on_worktree_pulled(slot_id)
+        slot = res["slot"]
+        return {
+            "ok": True,
+            "slot": dump_to_dict(slot) if slot is not None else None,
+            "output": res["output"],
+            "drained": drained,
+        }
+
+    @router.post(
+        "/api/worktrees/{slot_id}/push",
+        dependencies=[Depends(require_local_http)],
+    )
+    async def push_worktree(slot_id: str) -> dict[str, Any]:
+        try:
+            with translate_store_errors():
+                res = await wt_service.push_worktree(slot_id)
+        except RuntimeError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        slot = res["slot"]
+        return {
+            "ok": True,
+            "slot": dump_to_dict(slot) if slot is not None else None,
+            "output": res["output"],
+        }
 
     @router.post(
         "/api/projects/{project_id}/worktrees",

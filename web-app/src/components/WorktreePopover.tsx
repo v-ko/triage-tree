@@ -113,7 +113,43 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
       setBusy(true);
       setError(null);
       try {
-        await triage.worktrees.refreshProjectWorktrees(popover.projectId);
+        await triage.worktrees.refreshProjectWorktrees(popover.projectId, true);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const handlePull = async () => {
+      if (!slot || busy) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await triage.worktrees.pullWorktree(slot.id);
+        noteActions.setStatusBanner(
+          state,
+          { kind: "info", message: `Pulled ${slot.label}: ${res.output.split("\n")[0]}` },
+          4000
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const handlePush = async () => {
+      if (!slot || busy) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await triage.worktrees.pushWorktree(slot.id);
+        noteActions.setStatusBanner(
+          state,
+          { kind: "info", message: `Pushed ${slot.label}: ${res.output.split("\n")[0]}` },
+          4000
+        );
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -205,7 +241,7 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
             type="button"
             className="wt-pop-icon-btn"
             disabled={busy}
-            title="Refresh worktrees from git & T3"
+            title="Fetch remote & refresh worktrees from git & T3"
             onClick={() => void handleRefresh()}
           >
             ↻
@@ -223,6 +259,57 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
         {slot?.worktreePath && (
           <div className="wt-pop-path" title={slot.worktreePath}>
             {slot.worktreePath}
+          </div>
+        )}
+
+        {slot && (
+          <div className="wt-pop-section">
+            <div className="wt-pop-section-label">Git sync</div>
+            <div className="wt-pop-sync-row">
+              <span className="wt-pop-sync-status" title={slot.upstream || "No upstream tracking branch"}>
+                {slot.upstream ? (
+                  <>
+                    <span className="wt-pop-upstream">{slot.upstream}</span>
+                    {slot.aheadCount > 0 && (
+                      <span className="project-wt-sync-up">↑{slot.aheadCount}</span>
+                    )}
+                    {slot.behindCount > 0 && (
+                      <span className="project-wt-sync-down">↓{slot.behindCount}</span>
+                    )}
+                    {slot.aheadCount === 0 && slot.behindCount === 0 && (
+                      <span className="wt-pop-sync-clean">up to date</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="wt-pop-muted">No upstream branch</span>
+                )}
+              </span>
+              <div className="wt-pop-sync-actions">
+                <button
+                  type="button"
+                  className={`wt-pop-btn ${slot.behindCount > 0 ? "primary" : ""}`}
+                  disabled={busy}
+                  title="Fast-forward pull from upstream (git pull --ff-only)"
+                  onClick={() => void handlePull()}
+                >
+                  ↓ Pull{slot.behindCount > 0 ? ` (${slot.behindCount})` : ""}
+                </button>
+                <button
+                  type="button"
+                  className="wt-pop-btn"
+                  disabled={busy}
+                  title="Push current branch to upstream (git push)"
+                  onClick={() => void handlePush()}
+                >
+                  ↑ Push{slot.aheadCount > 0 ? ` (${slot.aheadCount})` : ""}
+                </button>
+              </div>
+            </div>
+            {slot.behindCount > 0 && (
+              <div className="wt-pop-behind-note">
+                Behind remote — Pull before starting new Implement runs.
+              </div>
+            )}
           </div>
         )}
 
@@ -257,7 +344,28 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
                 type="button"
                 className="wt-pop-btn"
                 disabled={busy}
-                title="Release lock (triggers next queued action if any)"
+                title="Release lock (removes triage.lock.json and triggers next queued action if any)"
+                onClick={() => void handleRelease()}
+              >
+                Unlock
+              </button>
+            </div>
+          ) : slot?.externalLockOwner ? (
+            <div className="wt-pop-active-row">
+              <span className="wt-pop-issue-link" style={{ cursor: "default" }}>
+                <span className="wt-pop-lock-dot" />
+                <span
+                  className="wt-pop-issue-title"
+                  title={`Locked via triage.lock.json by ${slot.externalLockOwner}${slot.externalLockSource ? ` (${slot.externalLockSource})` : ""}`}
+                >
+                  External: {slot.externalLockOwner}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="wt-pop-btn"
+                disabled={busy}
+                title="Remove external triage.lock.json lock"
                 onClick={() => void handleRelease()}
               >
                 Unlock

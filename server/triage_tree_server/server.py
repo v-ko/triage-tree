@@ -58,6 +58,7 @@ def create_app(
     enable_t3_bridge: bool = True,
     t3_bridge: T3BridgeService | None = None,
     worktree_poll_interval: float | None = None,
+    worktree_fetch_interval: float | None = None,
 ) -> FastAPI:
     resolved_dir = data_dir or Path(
         os.environ.get("TRIAGE_TREE_DATA_DIR", str(Path.home() / "triage_tree_data"))
@@ -83,6 +84,17 @@ def create_app(
             resolved_poll_interval = 5.0
     else:
         resolved_poll_interval = float(worktree_poll_interval)
+    if worktree_fetch_interval is None:
+        raw_fetch = os.environ.get("TRIAGE_TREE_GIT_FETCH_SECONDS")
+        if raw_fetch is not None:
+            try:
+                resolved_fetch_interval = float(raw_fetch)
+            except ValueError:
+                resolved_fetch_interval = 60.0
+        else:
+            resolved_fetch_interval = 60.0 if resolved_poll_interval > 0 else 0.0
+    else:
+        resolved_fetch_interval = float(worktree_fetch_interval)
     worktrees = WorktreeService(storage.store)
     worktree_lock = WorktreeLockService(storage, worktrees, t3_bridge=bridge)
     if bridge is not None:
@@ -106,7 +118,10 @@ def create_app(
         if bridge is not None:
             bridge.start()
         refresh_task = asyncio.create_task(
-            worktrees.run_auto_refresh_loop(interval_seconds=resolved_poll_interval)
+            worktrees.run_auto_refresh_loop(
+                interval_seconds=resolved_poll_interval,
+                fetch_interval_seconds=resolved_fetch_interval,
+            )
         )
 
         async def _periodic_spawn_loop() -> None:

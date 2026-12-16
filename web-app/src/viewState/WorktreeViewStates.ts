@@ -81,8 +81,26 @@ export class WorktreeSlotViewState extends ProjectedViewState {
   get activeIssueId(): string | null {
     return this._data.active_issue_id;
   }
+  get externalLockOwner(): string | null {
+    return this._data.external_lock_owner ?? null;
+  }
+  get externalLockSource(): string | null {
+    return this._data.external_lock_source ?? null;
+  }
+  get isLocked(): boolean {
+    return Boolean(this._data.active_issue_id || this._data.external_lock_owner);
+  }
   get lockedAt(): string | null {
     return this._data.locked_at;
+  }
+  get aheadCount(): number {
+    return this._data.ahead_count ?? 0;
+  }
+  get behindCount(): number {
+    return this._data.behind_count ?? 0;
+  }
+  get upstream(): string | null {
+    return this._data.upstream ?? null;
   }
   get rank(): number {
     return this._data.rank;
