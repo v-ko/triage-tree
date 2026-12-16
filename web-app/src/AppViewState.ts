@@ -59,6 +59,10 @@ import {
   type PriorityQueueSortable,
   type PriorityQueueZone,
 } from "./model/priorityQueue";
+import {
+  collectArchivableSettledItems,
+  collectArchivedTreeRows,
+} from "./model/archive";
 import { computeReviewAgenda } from "./model/reviewSession";
 import { loadUiState, type RightPaneMode } from "./services/UiStatePersistence";
 import type { UndoEntry } from "./model/undoHistory";
@@ -1609,62 +1613,16 @@ export class AppViewState {
   }
 
   /**
-   * Active (non-archived) done/rejected TaskItems ready to be sent to the Archive.
-   * Respects `hidePrivate` and avoids archiving a closed parent that still has open descendants.
+   * Active (non-archived) done/rejected TaskItems and done Folders in the active tree or Buffer
+   * ready to be sent to the Archive. Respects `hidePrivate` and avoids archiving a closed parent
+   * that still has open descendants.
    */
   get archivableSettledItems(): ArchivableSettledItem[] {
-    const byParent = this.childrenByParentId;
-    const results: ArchivableSettledItem[] = [];
-    const visited = new Set<string>();
-
-    const inspectSubtree = (
-      nodeId: string,
-      ancPrivate: boolean
-    ): { hasOpen: boolean; count: number } => {
-      let hasOpen = false;
-      let count = 0;
-      const kids = byParent.get(nodeId) || [];
-      for (const kid of kids) {
-        if (kid.isArchivedSelf) continue;
-        const effPrivate = ancPrivate || kid.isPrivateSelf;
-        if (this.hidePrivate && effPrivate) continue;
-        count += 1;
-        if ((!kid.isDone && !kid.isRejected) || kid.isPeriodicSelf) {
-          hasOpen = true;
-        }
-        const sub = inspectSubtree(kid.id, effPrivate);
-        if (sub.hasOpen) hasOpen = true;
-        count += sub.count;
-      }
-      return { hasOpen, count };
-    };
-
-    const walk = (parentId: string, chain: string[], ancPrivate: boolean) => {
-      for (const node of byParent.get(parentId) || []) {
-        if (visited.has(node.id)) continue;
-        visited.add(node.id);
-        if (node.isArchivedSelf) continue;
-        const effPrivate = ancPrivate || node.isPrivateSelf;
-        if (this.hidePrivate && effPrivate) continue;
-
-        if (node.isPeriodicSelf) continue;
-
-        if (
-          (node.nodeKind === "issue" && (node.isDone || node.isRejected)) ||
-          (node.nodeKind === "folder" && node.isDone)
-        ) {
-          const sub = inspectSubtree(node.id, effPrivate);
-          if (!sub.hasOpen) {
-            results.push({ item: node, chain, nestedCount: sub.count });
-            continue;
-          }
-        }
-        walk(node.id, [...chain, node.title], effPrivate);
-      }
-    };
-
-    walk(TREE_ROOT_ID, [], false);
-    return results;
+    return collectArchivableSettledItems(this.childrenByParentId, {
+      hidePrivate: this.hidePrivate,
+      treeRootId: TREE_ROOT_ID,
+      bufferRootId: BUFFER_ROOT_ID,
+    });
   }
 
   /**
@@ -1734,66 +1692,11 @@ export class AppViewState {
    * Archived nodes rendered under the tree when `showArchive` is enabled.
    */
   get archivedTreeRows(): ArchivedTreeRow[] {
-    const byParent = this.childrenByParentId;
-    const roots: Array<{ item: TreeNodeViewState; chain: string[]; effPrivate: boolean }> = [];
-    const visited = new Set<string>();
-
-    const findRoots = (parentId: string, chain: string[], ancPrivate: boolean) => {
-      for (const node of byParent.get(parentId) || []) {
-        if (visited.has(node.id)) continue;
-        visited.add(node.id);
-        const effPrivate = ancPrivate || node.isPrivateSelf;
-        if (this.hidePrivate && effPrivate) continue;
-        if (node.isArchivedSelf) {
-          roots.push({ item: node, chain, effPrivate });
-          continue;
-        }
-        findRoots(node.id, [...chain, node.title], effPrivate);
-      }
-    };
-
-    findRoots(TREE_ROOT_ID, [], false);
-    for (const node of byParent.get(BUFFER_ROOT_ID) || []) {
-      if (visited.has(node.id)) continue;
-      visited.add(node.id);
-      if (this.hidePrivate && node.isPrivateSelf) continue;
-      if (node.isArchivedSelf) {
-        roots.push({ item: node, chain: ["Buffer"], effPrivate: node.isPrivateSelf });
-      }
-    }
-
-    roots.sort((a, b) => {
-      const timeCmp = (b.item.archivedAt || "").localeCompare(a.item.archivedAt || "");
-      if (timeCmp !== 0) return timeCmp;
-      return (b.item.createdAt || "").localeCompare(a.item.createdAt || "");
+    return collectArchivedTreeRows(this.childrenByParentId, {
+      hidePrivate: this.hidePrivate,
+      treeRootId: TREE_ROOT_ID,
+      bufferRootId: BUFFER_ROOT_ID,
     });
-
-    const rows: ArchivedTreeRow[] = [];
-    const emitSubtree = (
-      node: TreeNodeViewState,
-      depth: number,
-      chain: string[],
-      ancPrivate: boolean
-    ) => {
-      rows.push({
-        item: node,
-        depth,
-        chain,
-        isRootArchived: depth === 0,
-      });
-      for (const kid of byParent.get(node.id) || []) {
-        if (visited.has(kid.id)) continue;
-        visited.add(kid.id);
-        const effPrivate = ancPrivate || kid.isPrivateSelf;
-        if (this.hidePrivate && effPrivate) continue;
-        emitSubtree(kid, depth + 1, [...chain, node.title], effPrivate);
-      }
-    };
-
-    for (const r of roots) {
-      emitSubtree(r.item, 0, r.chain, r.effPrivate);
-    }
-    return rows;
   }
 
   get reviewableItemIds(): ReadonlySet<string> {

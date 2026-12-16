@@ -2956,6 +2956,54 @@ async function run() {
       "blocker arrow reappeared after restoring taskC from Archive"
     );
     await page.click(".archive-toggle-btn");
+
+    // Settled issue in Buffer must also be picked up for Archive Settled celebration & archived cleanly
+    const bufSettled = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Settled in buffer",
+        parent_id: "__buffer_root__",
+        status: "done",
+      }),
+    });
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('[data-buffer-entity-id="${bufSettled.id}"]'))`),
+      "settled issue rendered in Buffer"
+    );
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('.archive-settled-btn').disabled`),
+      "Archive Settled button enabled for settled Buffer issue"
+    );
+    await page.click(".archive-settled-btn");
+    await waitFor(
+      () =>
+        page.evaluate(`(() => {
+          const rows = [...document.querySelectorAll('.archive-modal .archive-modal-row')];
+          return rows.some(
+            (r) =>
+              r.querySelector('.archive-modal-row-title')?.textContent?.trim() === 'Settled in buffer' &&
+              r.querySelector('.archive-modal-row-chain')?.textContent?.trim() === 'Buffer'
+          );
+        })()`),
+      "Archive Settled modal lists settled Buffer issue with Buffer chain"
+    );
+    await page.click(".archive-modal .archive-confirm-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.archive-modal') && !document.querySelector('[data-buffer-entity-id="${bufSettled.id}"]')`
+        ),
+      "settled Buffer issue archived out of Buffer"
+    );
+    await page.click(".archive-toggle-btn");
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.archive-section')) && document.querySelector('.archive-section').textContent.includes('Settled in buffer')`
+        ),
+      "Archive section displays archived Buffer issue"
+    );
+    await page.click(".archive-toggle-btn");
     step("9. Review Mode, Archive Settled modal & Archive restore");
 
     // 10. Settings Modal -> ConfigStore sync to settings.json on disk
