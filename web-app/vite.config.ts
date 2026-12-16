@@ -29,6 +29,7 @@ export default defineConfig({
             "@misli/chat-ui/styles.css": `${chatUiLocalPath}/styles.css`,
             "@misli/chat-ui": `${chatUiLocalPath}/index.ts`,
             marked: path.resolve(__dirname, "../node_modules/marked"),
+            katex: path.resolve(__dirname, "../node_modules/katex"),
           }
         : {}),
     },

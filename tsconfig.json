@@ -10,6 +10,9 @@
       "@misli/chat-ui/*": [
         "../chat-ui/src/*"
       ],
+      "katex": [
+        "./node_modules/katex"
+      ],
       "marked": [
         "./node_modules/marked"
       ],
