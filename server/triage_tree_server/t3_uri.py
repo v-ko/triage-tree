@@ -19,6 +19,8 @@ from urllib.parse import quote, unquote
 
 _BAD_PERCENT_RE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _FILE_URI_RE = re.compile(r"^file://([^/?#]*)(/[^?#]*)(?:[?#].*)?$", re.IGNORECASE)
+_WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_WIN_URI_DRIVE_RE = re.compile(r"^/([A-Za-z]:)(/.*)?$")
 _CANONICAL_RE = re.compile(
     r"^t3-thread://v2/(?P<env>[^/?#]+)/(?P<tid>[^/?#]+)/?$", re.IGNORECASE
 )
@@ -121,7 +123,7 @@ def parse_t3_thread_uri(uri: str) -> T3ThreadRef | None:
 
 
 def parse_file_uri(uri: str) -> str | None:
-    """Parse a local file:// URI or POSIX absolute path into a decoded absolute path, or None."""
+    """Parse a local file:// URI or absolute POSIX/Windows path into a decoded local path, or None."""
     raw = (uri or "").strip()
     if not raw or "\x00" in raw:
         return None
@@ -134,7 +136,15 @@ def parse_file_uri(uri: str) -> str | None:
         decoded = _safe_unquote(raw_path)
         if not decoded or "\x00" in decoded or not decoded.startswith("/"):
             return None
+        win_match = _WIN_URI_DRIVE_RE.match(decoded)
+        if win_match:
+            drive, rest = win_match.group(1), win_match.group(2) or "/"
+            win_path = f"{drive}{rest}"
+            return win_path.replace("/", "\\") if os.name == "nt" else win_path
         return decoded
+
+    if _WIN_DRIVE_PATH_RE.match(raw):
+        return raw.replace("/", "\\") if os.name == "nt" else raw
 
     # Accept raw POSIX absolute paths (reject protocol-relative URLs like //example.com/foo)
     if raw.startswith("/") and not raw.startswith("//"):
@@ -144,9 +154,15 @@ def parse_file_uri(uri: str) -> str | None:
 
 
 def to_canonical_file_uri(abs_path: str) -> str:
-    """Encode an absolute POSIX path into a canonical file:///... URI (RFC 3986 unreserved + '/')."""
-    if not abs_path or "\x00" in abs_path or not abs_path.startswith("/"):
-        raise ValueError("Canonical file URI requires an absolute POSIX path without NUL bytes")
+    """Encode an absolute POSIX or Windows drive path into a canonical file:///... URI."""
+    if not abs_path or "\x00" in abs_path:
+        raise ValueError("Canonical file URI requires an absolute path without NUL bytes")
+    if _WIN_DRIVE_PATH_RE.match(abs_path):
+        posix_rest = abs_path[2:].replace("\\", "/")
+        encoded_rest = quote(posix_rest, safe="/-._~")
+        return f"file:///{abs_path[:2]}{encoded_rest}"
+    if not abs_path.startswith("/"):
+        raise ValueError("Canonical file URI requires an absolute POSIX or Windows path without NUL bytes")
     encoded = quote(abs_path, safe="/-._~")
     return f"file://{encoded}"
 

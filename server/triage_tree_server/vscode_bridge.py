@@ -8,6 +8,8 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -148,12 +150,20 @@ async def launch_vscode(
         # Pass plain path (not `-g`) so filenames containing colons (e.g. phase:2:plan.md) are never parsed as line numbers
         cmd.append(str(file_path.resolve()))
 
+    spawn_kwargs: dict[str, Any] = {}
+    if sys.platform == "win32":
+        spawn_kwargs["creationflags"] = (
+            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        )
+    else:
+        spawn_kwargs["start_new_session"] = True
+
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+        **spawn_kwargs,
     )
     try:
         _, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout)

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import json
 import os
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -42,6 +44,21 @@ def instance_lock_path_for_data_dir(data_dir: Path) -> Path:
 def is_process_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        kernel32 = ctypes.windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        ERROR_ACCESS_DENIED = 5
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return kernel32.GetLastError() == ERROR_ACCESS_DENIED
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -77,7 +94,8 @@ def write_lock_file(lock_path: Path, port: int, token: str, pid: int | None = No
 
     fd, tmp_name = tempfile.mkstemp(prefix=".chat_window.lock.", dir=str(lock_path.parent))
     try:
-        os.chmod(fd, 0o600)
+        if os.name != "nt":
+            os.chmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(payload)
         os.replace(tmp_name, lock_path)

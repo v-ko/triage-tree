@@ -107,6 +107,10 @@ def translate_store_errors() -> Iterator[None]:
 
 def open_t3_desktop_link(deep_link: str) -> str:
     """Switch the running T3 Code desktop app to `deep_link` via CLI/scheme handler."""
+    if sys.platform == "win32":
+        os.startfile(deep_link)
+        return "startfile"
+
     candidates: list[str] = ["t3code"]
     if sys.platform == "darwin":
         candidates.append("open")
