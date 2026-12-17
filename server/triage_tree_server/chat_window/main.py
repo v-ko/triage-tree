@@ -193,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         root_window = engine.rootObjects()[0]
         if isinstance(root_window, QWindow):
             backend.install_zoom_event_filter(root_window)
+            backend.attach_window_geometry(root_window)
+            app.aboutToQuit.connect(backend.save_window_geometry)
 
         control_server = ChatWindowControlServer(
             on_open_thread=lambda tid: open_thread(state, frontend_url, tid, raise_window=True),
@@ -214,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             return int(app.exec())
         finally:
             sigint_timer.stop()
+            backend.save_window_geometry()
             # Destroy QML engine before Python objects/control server so QML handlers don't outlive backend
             del engine
             control_server.stop()

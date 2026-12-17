@@ -30,6 +30,7 @@ from triage_tree_server.chat_window.view_state import (
     ChatWindowViewState,
     clamp_zoom_factor,
 )
+from triage_tree_server.chat_window.window_geometry import ChatWindowGeometryController
 
 log = logging.getLogger(__name__)
 
@@ -162,6 +163,7 @@ class QmlChatBackend(QObject):
         self._frontend_url = frontend_url.rstrip("/")
         self._settings = settings
         self._zoom_filter: ChatWindowZoomFilter | None = None
+        self._geometry_controller: ChatWindowGeometryController | None = None
 
         if self._settings is not None:
             self._state.zoomFactorChanged.connect(self._persist_zoom_factor)
@@ -185,6 +187,30 @@ class QmlChatBackend(QObject):
         self._zoom_filter = ChatWindowZoomFilter(window, self._state)
         window.installEventFilter(self._zoom_filter)
         return self._zoom_filter
+
+    def attach_window_geometry(
+        self,
+        window: QWindow,
+        *,
+        show: bool = True,
+    ) -> ChatWindowGeometryController:
+        self._geometry_controller = ChatWindowGeometryController(
+            window,
+            settings=self._settings,
+            parent=self,
+        )
+        if show:
+            self._geometry_controller.restore_and_show()
+        return self._geometry_controller
+
+    def save_window_geometry(self) -> None:
+        if self._geometry_controller is not None:
+            self._geometry_controller.save_now(sync=True)
+
+    @Slot()
+    def raiseWindow(self) -> None:
+        if self._geometry_controller is not None:
+            self._geometry_controller.raise_window()
 
     @Property(str, constant=True)
     def injectionScript(self) -> str:

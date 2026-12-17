@@ -333,3 +333,184 @@ def test_qt_chat_window_zoom_wheel_and_persistence(tmp_path: Path) -> None:
     now[0] += 1.0
     assert zoom_filter.eventFilter(host, _wheel(80, Qt.KeyboardModifier.ControlModifier)) is True
     assert state.zoomFactor == 1.1
+
+
+def test_qt_chat_window_geometry_persistence_and_state_preserving_raise(tmp_path: Path) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QCoreApplication, QRect, QSettings
+    from PySide6.QtGui import QCloseEvent, QGuiApplication, QWindow
+
+    from triage_tree_server.chat_window.qml_backend import QmlChatBackend
+    from triage_tree_server.chat_window.view_state import ChatWindowViewState
+    from triage_tree_server.chat_window.window_geometry import (
+        DEFAULT_WINDOW_HEIGHT,
+        DEFAULT_WINDOW_WIDTH,
+        WINDOW_HEIGHT_KEY,
+        WINDOW_STATE_KEY,
+        WINDOW_STATE_MAXIMIZED,
+        WINDOW_STATE_WINDOWED,
+        WINDOW_WIDTH_KEY,
+        WINDOW_X_KEY,
+        WINDOW_Y_KEY,
+        ChatWindowGeometryController,
+        WindowGeometryState,
+        clamp_geometry_to_screens,
+        load_saved_window_geometry,
+    )
+
+    app = QGuiApplication.instance()
+    if app is None:
+        app = QGuiApplication(["pytest", "-platform", "offscreen"])
+
+    screen = QRect(0, 0, 1920, 1040)
+    ini_path = tmp_path / "chat_geometry.ini"
+    settings = QSettings(str(ini_path), QSettings.Format.IniFormat)
+
+    # 1. Start windowed, resize/move to a custom normal geometry, then maximize
+    win1 = QWindow()
+    state = ChatWindowViewState()
+    backend = QmlChatBackend(
+        state,
+        server_url="http://127.0.0.1:4180",
+        frontend_url="http://localhost:5174",
+        settings=settings,
+    )
+    ctrl1 = ChatWindowGeometryController(
+        win1,
+        settings=settings,
+        debounce_ms=0,
+        supports_global_position=True,
+    )
+    backend._geometry_controller = ctrl1
+    ctrl1.restore_and_show(screen_geometries=[screen], primary_screen=screen)
+    app.processEvents()
+    assert win1.visibility() == QWindow.Visibility.Windowed
+    assert (win1.width(), win1.height()) == (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+
+    win1.setGeometry(120, 80, 560, 620)
+    app.processEvents()
+    ctrl1.save_now(sync=True)
+
+    # Pre-maximize resize followed immediately by maximize must NOT overwrite saved normal geometry
+    win1.resize(790, 790)
+    win1.showMaximized()
+    app.processEvents()
+    assert win1.visibility() == QWindow.Visibility.Maximized
+    assert (ctrl1.normal_geometry.width, ctrl1.normal_geometry.height) == (560, 620)
+
+    # 2. Switching chat threads raises the window without de-maximizing it
+    backend.raiseWindow()
+    app.processEvents()
+    assert win1.visibility() == QWindow.Visibility.Maximized
+
+    # Raising from Minimized restores back to Maximized (not Windowed)
+    win1.showMinimized()
+    app.processEvents()
+    assert win1.visibility() == QWindow.Visibility.Minimized
+    backend.raiseWindow()
+    app.processEvents()
+    assert win1.visibility() == QWindow.Visibility.Maximized
+
+    # 3. Closing while Maximized persists maximized state while preserving normal geometry
+    QCoreApplication.sendEvent(win1, QCloseEvent())
+    app.processEvents()
+    win1.close()
+    app.processEvents()
+
+    reloaded = QSettings(str(ini_path), QSettings.Format.IniFormat)
+    saved = load_saved_window_geometry(reloaded)
+    assert saved == WindowGeometryState(
+        width=560,
+        height=620,
+        x=120,
+        y=80,
+        window_state=WINDOW_STATE_MAXIMIZED,
+    )
+
+    # 4. Reopening restores Maximized state, and unmaximizing restores the saved normal geometry
+    win2 = QWindow()
+    ctrl2 = ChatWindowGeometryController(
+        win2,
+        settings=reloaded,
+        debounce_ms=0,
+        supports_global_position=True,
+    )
+    ctrl2.restore_and_show(screen_geometries=[screen], primary_screen=screen)
+    app.processEvents()
+    assert win2.visibility() == QWindow.Visibility.Maximized
+
+    win2.showNormal()
+    app.processEvents()
+    assert win2.visibility() == QWindow.Visibility.Windowed
+    assert (win2.x(), win2.y(), win2.width(), win2.height()) == (120, 80, 560, 620)
+
+    # 5. Closing while Windowed persists new windowed geometry and restores it on reopen
+    win2.setGeometry(90, 60, 500, 540)
+    app.processEvents()
+    QCoreApplication.sendEvent(win2, QCloseEvent())
+    win2.close()
+    app.processEvents()
+
+    reloaded2 = QSettings(str(ini_path), QSettings.Format.IniFormat)
+    win3 = QWindow()
+    ctrl3 = ChatWindowGeometryController(
+        win3,
+        settings=reloaded2,
+        debounce_ms=0,
+        supports_global_position=True,
+    )
+    ctrl3.restore_and_show(screen_geometries=[screen], primary_screen=screen)
+    app.processEvents()
+    assert win3.visibility() == QWindow.Visibility.Windowed
+    assert (win3.x(), win3.y(), win3.width(), win3.height()) == (90, 60, 500, 540)
+    win3.close()
+
+    # 6. Off-screen clamping (disconnected monitor, oversized 4K->1080p) & Wayland/corrupt safety
+    disconnected = clamp_geometry_to_screens(
+        WindowGeometryState(width=600, height=500, x=2400, y=100, window_state=WINDOW_STATE_WINDOWED),
+        [screen],
+        primary_screen=screen,
+    )
+    assert disconnected.x == (1920 - 600) // 2
+    assert disconnected.y == (1040 - 500) // 2
+
+    oversized = clamp_geometry_to_screens(
+        WindowGeometryState(width=2500, height=1600, x=100, y=50, window_state=WINDOW_STATE_WINDOWED),
+        [screen],
+        primary_screen=screen,
+    )
+    assert (oversized.width, oversized.height) == (1920, 1040)
+    assert (oversized.x, oversized.y) == (0, 0)
+
+    # Wayland mode keeps size/state without overwriting previously persisted X11 x/y
+    wayland_win = QWindow()
+    wayland_ctrl = ChatWindowGeometryController(
+        wayland_win,
+        settings=reloaded2,
+        debounce_ms=0,
+        supports_global_position=False,
+    )
+    wayland_ctrl.restore_and_show(screen_geometries=[screen], primary_screen=screen)
+    wayland_win.resize(700, 650)
+    app.processEvents()
+    wayland_ctrl.save_now(sync=True)
+    wayland_win.close()
+
+    reloaded3 = QSettings(str(ini_path), QSettings.Format.IniFormat)
+    wayland_saved = load_saved_window_geometry(reloaded3)
+    assert (wayland_saved.width, wayland_saved.height) == (700, 650)
+    assert (wayland_saved.x, wayland_saved.y) == (90, 60)
+
+    # Corrupt persisted values fall back cleanly
+    reloaded3.setValue(WINDOW_WIDTH_KEY, "corrupt")
+    reloaded3.setValue(WINDOW_HEIGHT_KEY, -10)
+    reloaded3.setValue(WINDOW_X_KEY, "120")
+    reloaded3.setValue(WINDOW_Y_KEY, "bad")
+    reloaded3.setValue(WINDOW_STATE_KEY, "minimized")
+    assert load_saved_window_geometry(reloaded3) == WindowGeometryState(
+        width=DEFAULT_WINDOW_WIDTH,
+        height=DEFAULT_WINDOW_HEIGHT,
+        x=None,
+        y=None,
+        window_state=WINDOW_STATE_WINDOWED,
+    )

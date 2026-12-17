@@ -10,7 +10,8 @@ ApplicationWindow {
     height: 820
     minimumWidth: 380
     minimumHeight: 420
-    visible: true
+    // Shown by Python after saved geometry and maximized/fullscreen state are restored
+    visible: false
     title: chatState ? chatState.windowTitle : "TriageTree Chat"
 
     property bool _chatPageReady: false
@@ -101,13 +102,15 @@ ApplicationWindow {
     }
 
     function _raiseWindow() {
-        if (root.visibility === Window.Minimized) {
-            root.showNormal()
+        if (backend) {
+            backend.raiseWindow()
         } else {
-            root.show()
+            if (root.visibility === Window.Minimized || root.visibility === Window.Hidden || !root.visible) {
+                root.showNormal()
+            }
+            root.raise()
+            root.requestActivate()
         }
-        root.raise()
-        root.requestActivate()
         let v = _activeWebView()
         if (v) v.forceActiveFocus()
     }
