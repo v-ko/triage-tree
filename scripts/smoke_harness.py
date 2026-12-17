@@ -541,11 +541,11 @@ class FakeT3SmokeServer:
 
 
 @dataclass
-class _StubChatLaunchResult:
+class _StubViiOpenResult:
     thread_id: str
-    action: str = "focused"
-    pid: int = 0
-    control_port: int = 0
+    session_id: str
+    found: bool = True
+    popped_out: bool = True
 
 
 def run_server(
@@ -563,17 +563,18 @@ def run_server(
         with opens_log.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"kind": kind, **payload}) + "\n")
 
-    # Prevent desktop launches from touching real Qt/T3 desktop apps during smoke runs.
+    # Prevent desktop launches from touching real Qt/T3/Vii desktop apps during smoke runs.
     def _stub_open_t3(deep_link: str) -> str:
         _record_open("t3-desktop", {"url": deep_link})
         return "smoke-stub"
 
-    def _stub_open_chat(thread_id: str, *, server_url: str, data_dir: Path) -> _StubChatLaunchResult:
-        _record_open("chat-window", {"thread_id": thread_id, "server_url": server_url})
-        return _StubChatLaunchResult(thread_id=thread_id)
+    def _stub_open_vii(thread_id: str) -> _StubViiOpenResult:
+        session_id = thread_id if ":" in thread_id else f"t3:{thread_id}"
+        _record_open("chat-window", {"thread_id": thread_id, "session_id": session_id})
+        return _StubViiOpenResult(thread_id=thread_id, session_id=session_id)
 
     tt_endpoints._open_t3_desktop_link = _stub_open_t3  # type: ignore[assignment]
-    tt_endpoints.open_or_launch_chat_window = _stub_open_chat  # type: ignore[assignment]
+    tt_endpoints.open_thread_in_vii = _stub_open_vii  # type: ignore[assignment]
 
     endpoint = T3ServerEndpoint(
         origin=f"http://127.0.0.1:{t3_port}",

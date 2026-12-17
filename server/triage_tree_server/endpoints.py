@@ -7,8 +7,8 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket
 
-from triage_tree_server.chat_window import open_or_launch_chat_window
 from triage_tree_server.file_picker import pick_local_file
+from triage_tree_server.vii_client import open_thread_in_vii
 from triage_tree_server.routes.common import (
     is_local_ws,
     open_t3_desktop_link as _open_t3_desktop_link,
@@ -52,7 +52,7 @@ from triage_tree_server.worktree_service import WorktreeService
 
 log = logging.getLogger(__name__)
 
-# Note: `_open_t3_desktop_link`, `open_or_launch_chat_window`, and `pick_local_file`
+# Note: `_open_t3_desktop_link`, `open_thread_in_vii`, and `pick_local_file`
 # are late-bound via lambdas in `build_router` so unit tests can monkeypatch them on
 # `triage_tree_server.endpoints`. `_require_local_http` is re-exported for direct test calls.
 __all__ = [
@@ -85,7 +85,7 @@ __all__ = [
     "_open_t3_desktop_link",
     "_require_local_http",
     "build_router",
-    "open_or_launch_chat_window",
+    "open_thread_in_vii",
     "pick_local_file",
 ]
 
@@ -106,7 +106,7 @@ def build_router(
             storage,
             t3_bridge=t3_bridge,
             open_desktop_link_fn=lambda deep_link: _open_t3_desktop_link(deep_link),
-            open_chat_window_fn=lambda *args, **kwargs: open_or_launch_chat_window(
+            open_vii_chat_fn=lambda *args, **kwargs: open_thread_in_vii(
                 *args, **kwargs
             ),
             pick_local_file_fn=lambda **kwargs: pick_local_file(**kwargs),

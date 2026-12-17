@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sivkit.libs.model import dump_to_dict
 
-from triage_tree_server.chat_window import ChatWindowLaunchError
+from triage_tree_server.vii_client import ViiOpenError
 from triage_tree_server.model import BUFFER_ROOT_ID, Agent, Folder, Note, TaskItem
 from triage_tree_server.routes.common import (
     is_local_ws,
@@ -51,7 +51,7 @@ def build_t3_router(
     t3_bridge: T3BridgeService | None,
     *,
     open_desktop_link_fn: Callable[[str], str],
-    open_chat_window_fn: Callable[..., Any],
+    open_vii_chat_fn: Callable[..., Any],
     pick_local_file_fn: Callable[..., Awaitable[str | None]],
 ) -> APIRouter:
     router = APIRouter()
@@ -218,31 +218,23 @@ def build_t3_router(
         return {"ok": True, "url": deep_link, "launcher": launcher}
 
     @router.post("/api/t3/threads/{thread_id}/open-chat", dependencies=[Depends(require_local_http)])
-    async def t3_thread_open_chat(thread_id: str, request: Request) -> dict[str, Any]:
+    async def t3_thread_open_chat(thread_id: str) -> dict[str, Any]:
         tid = (thread_id or "").strip()
         if not tid:
             raise HTTPException(status_code=400, detail="thread_id is required")
 
-        server_url = (
-            os.environ.get("TRIAGE_TREE_SERVER_URL", "").strip()
-            or str(request.base_url).rstrip("/")
-        )
-
         try:
-            result = await asyncio.to_thread(
-                open_chat_window_fn,
-                tid,
-                server_url=server_url,
-                data_dir=storage.data_dir,
-            )
-        except ChatWindowLaunchError as err:
-            log.error("Failed to open chat window for thread %s: %s", tid, err)
+            result = await asyncio.to_thread(open_vii_chat_fn, tid)
+        except ViiOpenError as err:
+            log.error("Failed to open thread %s in Vii: %s", tid, err)
             raise HTTPException(status_code=err.status_code, detail=str(err))
         return {
             "ok": True,
-            "action": result.action,
+            "action": "opened-in-vii",
             "thread_id": result.thread_id,
-            "pid": result.pid,
+            "session_id": result.session_id,
+            "found": result.found,
+            "popped_out": result.popped_out,
         }
 
     # --- Local plan & Guided Review document endpoints -------------------

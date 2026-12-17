@@ -489,7 +489,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
                   >
                     <span className="agent-state-menu-dot state-regular">◧</span>
                     <span className="agent-state-menu-label">
-                      {altOpenLabel || "Open in Chat window"}
+                      {altOpenLabel || "Open in Vii"}
                     </span>
                   </button>
                 )}

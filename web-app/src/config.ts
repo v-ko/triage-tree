@@ -1,7 +1,6 @@
 declare global {
   interface Window {
     TRIAGE_TREE_SERVER_URL?: string;
-    __triageSetChatThread?: (threadId: string | null) => boolean;
   }
 }
 
@@ -23,9 +22,5 @@ export function storeWsUrl(): string {
 
 export function configStoreWsUrl(): string {
   return `${wsBase()}/config/store/ws`;
-}
-
-export function t3ChatWsUrl(threadId: string): string {
-  return `${wsBase()}/ws/t3/chat/${encodeURIComponent(threadId)}`;
 }
 

@@ -75,11 +75,6 @@ class NoteActions {
   }
 
   @action
-  setActiveChatThread(state: AppViewState, threadId: string | null): void {
-    state.activeChatThreadId = threadId || null;
-  }
-
-  @action
   addNote(
     state: AppViewState,
     parentId: string,

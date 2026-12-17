@@ -237,7 +237,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             title={ag.name}
             tooltip={
               isLocalT3
-                ? `${ag.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"} · right-click for options · drag to reassign · Ctrl+drag to fork`
+                ? `${ag.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Vii"} · right-click for options · drag to reassign · Ctrl+drag to fork`
                 : `${ag.name}\nRight-click to ${inProjectLobby ? "move to buffer" : "unassign"} · drag to reassign`
             }
             displayState={ag.displayState}
@@ -255,7 +255,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             }}
             altOpenLabel={
               state.threadOpenTarget === "t3"
-                ? "Open in Chat window"
+                ? "Open in Vii"
                 : "Open in T3 Code"
             }
             onOpenAlt={

@@ -338,7 +338,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   title={agent.name}
                   tooltip={
                     isLocalT3
-                      ? `${agent.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"} · right-click for options · drag onto a folder or issue · Ctrl+drag to fork`
+                      ? `${agent.name}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Vii"} · right-click for options · drag onto a folder or issue · Ctrl+drag to fork`
                       : agent.uri
                   }
                   displayState={agent.displayState}
@@ -356,7 +356,7 @@ export const BufferPane: React.FC<BufferPaneProps> = observer(({ state, dragRef 
                   }}
                   altOpenLabel={
                     state.threadOpenTarget === "t3"
-                      ? "Open in Chat window"
+                      ? "Open in Vii"
                       : "Open in T3 Code"
                   }
                   onOpenAlt={

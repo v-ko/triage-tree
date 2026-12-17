@@ -230,7 +230,7 @@ export interface ResolvedSuggestion {
 export class AppViewState {
   connected: boolean = false;
   configConnected: boolean = false;
-  threadOpenTarget: ThreadOpenTarget = "triage-tree";
+  threadOpenTarget: ThreadOpenTarget = "vii";
   themePreference: ThemePreference = "auto";
   themeResolvedMode: ThemeMode = "light";
   defaultT3ProjectId: string | null = null;
@@ -253,7 +253,6 @@ export class AppViewState {
   t3EnvironmentId: string | null = null;
   t3ActiveThreadId: string | null = null;
   t3Catalog: T3Catalog = EMPTY_T3_CATALOG;
-  activeChatThreadId: string | null = null;
 
   selectedId: string | null = null;
   selectedIds: Set<string> = new Set();
@@ -348,7 +347,6 @@ export class AppViewState {
       t3EnvironmentId: observable,
       t3ActiveThreadId: observable,
       t3Catalog: observable.ref,
-      activeChatThreadId: observable,
       selectedId: observable,
       selectedIds: observable,
       treeScrollRequest: observable.ref,
@@ -416,7 +414,6 @@ export class AppViewState {
       reviewSessionRows: computed,
       detailId: computed,
       detailItem: computed,
-      activeChatContext: computed,
       focalItemId: computed,
       suggestions: computed,
       resolvedSuggestions: computed,
@@ -1741,42 +1738,6 @@ export class AppViewState {
   get detailItem(): TreeNodeViewState | null {
     const id = this.detailId;
     return id ? this.getTreeNode(id) || null : null;
-  }
-
-  get activeChatContext(): {
-    threadId: string;
-    fallbackTitle: string;
-    url: string;
-    chain: string[];
-  } | null {
-    const tid = this.activeChatThreadId;
-    if (!tid) return null;
-    const agent = this.agentsById.get(tid);
-    if (agent) {
-      return {
-        threadId: tid,
-        fallbackTitle: agent.name,
-        url: agent.uri,
-        chain: this.getAncestorChain(agent.parentId),
-      };
-    }
-    for (const note of this.notesById.values()) {
-      const ref = note.t3Ref;
-      if (ref && ref.threadId === tid) {
-        return {
-          threadId: tid,
-          fallbackTitle: note.text,
-          url: note.url,
-          chain: this.getAncestorChain(note.parentId),
-        };
-      }
-    }
-    return {
-      threadId: tid,
-      fallbackTitle: "",
-      url: "",
-      chain: [],
-    };
   }
 
   get focalItemId(): string | null {

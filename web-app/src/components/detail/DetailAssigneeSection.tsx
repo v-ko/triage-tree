@@ -48,7 +48,7 @@ export const DetailAssigneeSection: React.FC<DetailAssigneeSectionProps> = obser
               }}
               altOpenLabel={
                 state.threadOpenTarget === "t3"
-                  ? "Open in Chat window"
+                  ? "Open in Vii"
                   : "Open in T3 Code"
               }
               onOpenAlt={

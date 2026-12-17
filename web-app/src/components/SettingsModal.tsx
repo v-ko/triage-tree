@@ -26,9 +26,9 @@ const OPEN_TARGET_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   {
-    value: "triage-tree",
-    title: "TriageTree Chat window",
-    description: "Open local agent threads in the standalone TriageTree Chat desktop window.",
+    value: "vii",
+    title: "Vii Chat",
+    description: "Open local agent threads in Vii (detached chat window or drop-down terminal).",
   },
   {
     value: "t3",
@@ -106,7 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = observer(
             <div className="settings-field">
               <div className="settings-field-label">Appearance</div>
               <div className="settings-field-help">
-                Syncs across Triage Tree and the standalone Chat window.
+                Controls Triage Tree appearance (light, dark, or system).
               </div>
               <div
                 className="settings-segmented"

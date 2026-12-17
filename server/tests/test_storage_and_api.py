@@ -775,7 +775,7 @@ def test_suggestions_tree_ops_same_id_promote_agent_rescue_and_mcp(tmp_path: Pat
 
 
 def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
-    # Seed settings.json with an extra unknown field to verify round-trip preservation
+    # Seed settings.json with legacy "triage-tree" target + unknown field to verify migration & preservation
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(
         json.dumps({"thread_open_target": "triage-tree", "future_flag": 42}),
@@ -789,7 +789,7 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
             assert init["type"] == "full_state"
             settings_ent = next(e for e in init["entities"] if e["id"] == "user-settings")
             assert settings_ent["type_name"] == "UserSettings"
-            assert settings_ent["thread_open_target"] == "triage-tree"
+            assert settings_ent["thread_open_target"] == "vii"
             assert settings_ent["theme_preference"] == "auto"
             assert settings_ent["default_t3_project_id"] is None
 
@@ -803,7 +803,7 @@ def test_settings_config_store_ws_and_fs_persistence(tmp_path: Path) -> None:
                         "user-settings": [
                             "user-settings",
                             {
-                                "thread_open_target": "triage-tree",
+                                "thread_open_target": "vii",
                                 "theme_preference": "auto",
                                 "default_t3_project_id": None,
                             },

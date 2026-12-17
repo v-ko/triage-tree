@@ -149,10 +149,6 @@ class ArchiveActions {
       store.applyDelta(Delta.fromChanges(changes));
     }
 
-    if (state.activeChatThreadId && removedAgentIds.has(state.activeChatThreadId)) {
-      state.activeChatThreadId = null;
-    }
-
     const isArchivedNow = (nodeId: string): boolean => store.isEffectivelyArchived(nodeId);
 
     pruneSelection(state, isArchivedNow);

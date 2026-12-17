@@ -3036,30 +3036,7 @@ async function run() {
     }, "agent pill click routed to T3 desktop per thread_open_target=t3");
     step("10. Settings modal, ConfigStore persistence & threadOpenTarget routing");
 
-    // 11. Standalone /chat/<threadId> route (live @misli/chat-ui projection & reply)
-    await page.navigate(`${baseUrl}/chat/th-smoke-1`);
-    await waitFor(
-      () =>
-        page.evaluate(
-          `document.body.textContent.includes('Investigate smoke fixture') &&
-           document.body.textContent.includes('Smoke fixture looks healthy.')`
-        ),
-      "/chat route loaded live T3 projection messages"
-    );
-    await page.evaluate(`(() => {
-      const ta = document.querySelector('textarea');
-      if (!ta) throw new Error('Chat composer textarea not found');
-      ta.focus();
-    })()`);
-    await page.type("Hello from smoke test chat");
-    await page.press("Enter");
-    await waitFor(
-      () => page.evaluate(`document.body.textContent.includes('Ack: Hello from smoke test chat')`),
-      "live chat reply streamed back from fake T3"
-    );
-    step("11. Standalone /chat/<threadId> live streaming & composer reply");
-
-    // 12. Full Server Restart & Browser Reload Persistence Check (SQLite WAL + settings.json)
+    // 11. Full Server Restart & Browser Reload Persistence Check (SQLite WAL + settings.json)
     await serverProc.stop();
     serverProc = null;
     await startTriageServer();

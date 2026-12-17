@@ -135,7 +135,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               title={displayTitle}
               tooltip={
                 isLocalT3
-                  ? `${displayTitle}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"} · right-click for options · drag onto an issue · Ctrl+drag to fork`
+                  ? `${displayTitle}\nClick to open in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Vii"} · right-click for options · drag onto an issue · Ctrl+drag to fork`
                   : `${displayTitle}\nRemote T3 thread — click to open in T3 Code`
               }
               displayState={displayState}
@@ -152,7 +152,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
               onOpen={handleOpen}
               altOpenLabel={
                 state.threadOpenTarget === "t3"
-                  ? "Open in Chat window"
+                  ? "Open in Vii"
                   : "Open in T3 Code"
               }
               onOpenAlt={
@@ -207,7 +207,7 @@ export const ResourceNoteRow: React.FC<ResourceNoteRowProps> = observer(
             <button
               type="button"
               className="note-action-btn ext-btn"
-              title={`Open thread in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Chat window"}`}
+              title={`Open thread in ${state.threadOpenTarget === "t3" ? "T3 Code" : "Vii"}`}
               onClick={(e) => {
                 e.stopPropagation();
                 void openThread(state, t3Ref, webUrl);

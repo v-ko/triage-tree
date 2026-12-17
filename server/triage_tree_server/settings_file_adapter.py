@@ -72,7 +72,9 @@ class SettingsFileAdapter:
                 raw.setdefault("id", USER_SETTINGS_ID)
                 raw.setdefault("parent_id", "")
                 raw.setdefault("type_name", "UserSettings")
-                raw.setdefault("thread_open_target", "triage-tree")
+                raw_target = raw.get("thread_open_target")
+                if raw_target not in ("vii", "t3"):
+                    raw["thread_open_target"] = "vii"
                 raw.setdefault("theme_preference", "auto")
                 raw.setdefault("default_t3_project_id", None)
                 loaded = self._unknown_fields.load(raw)

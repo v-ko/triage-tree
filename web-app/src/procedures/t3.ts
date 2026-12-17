@@ -21,7 +21,7 @@ export async function openT3Chat(state: AppViewState, threadId: string): Promise
     await triage.t3.openChatWindow(threadId);
   } catch (err) {
     const fullMsg = err instanceof Error ? err.message : String(err);
-    console.error("[TriageTree] Failed to open Chat window:", fullMsg, err);
+    console.error("[TriageTree] Failed to open chat in Vii:", fullMsg, err);
     const lines = fullMsg
       .split("\n")
       .map((l) => l.trim())
@@ -32,7 +32,7 @@ export async function openT3Chat(state: AppViewState, threadId: string): Promise
         : fullMsg;
     noteActions.setStatusBanner(
       state,
-      { kind: "error", message: `Could not open Chat window: ${summary}` },
+      { kind: "error", message: `Could not open chat in Vii: ${summary}` },
       10000
     );
   }
@@ -56,7 +56,7 @@ export async function openInT3(
 
 /**
  * Unified entry point for opening any T3 thread/agent across the app.
- * Respects the synced UserSettings `thread_open_target` ("triage-tree" | "t3").
+ * Respects the synced UserSettings `thread_open_target` ("vii" | "t3").
  * Remote threads (different T3 environment) always open in T3.
  */
 export async function openThread(
@@ -65,7 +65,7 @@ export async function openThread(
   fallbackWebUrl?: string | null
 ): Promise<void> {
   if (
-    state.threadOpenTarget === "triage-tree" &&
+    state.threadOpenTarget === "vii" &&
     isLocalT3Ref(ref, state.t3EnvironmentId)
   ) {
     await openT3Chat(state, ref.threadId);
