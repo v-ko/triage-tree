@@ -18,6 +18,8 @@ ApplicationWindow {
     property bool _pendingSwitch: false
     property string _fallbackNavUrl: ""
     property string _loadError: ""
+    property bool _zoomBadgeVisible: false
+    property int _zoomBadgePercent: 100
 
     // Shared persistent profile with server URL config injection.
     // Instantiate WebEngineView via Loader only after webProfileProto.instance()
@@ -41,6 +43,19 @@ ApplicationWindow {
 
     function _activeWebView() {
         return webViewLoader.item
+    }
+
+    function _applyZoomFactor() {
+        let v = _activeWebView()
+        if (v && chatState) {
+            v.zoomFactor = chatState.zoomFactor
+        }
+    }
+
+    Timer {
+        id: zoomBadgeTimer
+        interval: 1200
+        onTriggered: root._zoomBadgeVisible = false
     }
 
     function _syncThreadInPage(threadId) {
@@ -118,6 +133,16 @@ ApplicationWindow {
                 if (v) v.devToolsView = null
             }
         }
+
+        function onZoomFactorChanged() {
+            root._applyZoomFactor()
+        }
+
+        function onZoomFeedbackRequested(factor) {
+            root._zoomBadgePercent = Math.round(factor * 100)
+            root._zoomBadgeVisible = true
+            zoomBadgeTimer.restart()
+        }
     }
 
     Shortcut {
@@ -131,6 +156,22 @@ ApplicationWindow {
             let v = root._activeWebView()
             if (v) v.reload()
         }
+    }
+
+    Shortcut {
+        sequences: ["Ctrl++", "Ctrl+=", "Ctrl+Shift+=", "Ctrl+Shift++"]
+        onActivated: if (backend) backend.zoomIn()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+-", "Ctrl+Shift+-", "Ctrl+Shift+_"]
+        onActivated: if (backend) backend.zoomOut()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+0"]
+        autoRepeat: false
+        onActivated: if (backend) backend.resetZoom()
     }
 
     ColumnLayout {
@@ -182,78 +223,122 @@ ApplicationWindow {
             Layout.fillHeight: true
             orientation: Qt.Vertical
 
-            Loader {
-                id: webViewLoader
+            Item {
+                id: chatViewContainer
+                objectName: "chatViewContainer"
                 SplitView.fillWidth: true
                 SplitView.fillHeight: true
-                active: root.webProfile !== null
-                sourceComponent: WebEngineView {
-                    id: webView
-                    profile: root.webProfile
-                    settings.javascriptCanAccessClipboard: true
-                    settings.javascriptCanPaste: true
 
-                    Component.onCompleted: {
-                        if (chatState && chatState.pageUrl) {
-                            root._loadedThreadId = chatState.threadId || ""
-                            root._pendingSwitch = false
-                            root._fallbackNavUrl = ""
-                            root._loadError = ""
-                            webView.url = chatState.pageUrl
-                        }
-                    }
+                Loader {
+                    id: webViewLoader
+                    anchors.fill: parent
+                    active: root.webProfile !== null
+                    sourceComponent: WebEngineView {
+                        id: webView
+                        profile: root.webProfile
+                        settings.javascriptCanAccessClipboard: true
+                        settings.javascriptCanPaste: true
 
-                    onLoadingChanged: function(loadReq) {
-                        if (loadReq.status === WebEngineView.LoadSucceededStatus) {
-                            let currentUrl = webView.url.toString()
-                            let internal = backend ? backend.isInternalUrl(currentUrl) : true
-                            root._chatPageReady = internal
-                            if (!internal) {
-                                root._loadError = "Blocked non-internal URL: " + currentUrl
-                                return
+                        Component.onCompleted: {
+                            if (chatState) {
+                                webView.zoomFactor = chatState.zoomFactor
                             }
-                            root._loadError = ""
-                            webView.forceActiveFocus()
-                            // Only sync via JS if a thread switch arrived while the page was loading
-                            if (root._pendingSwitch && chatState && chatState.threadId !== root._loadedThreadId) {
-                                root._syncThreadInPage(chatState.threadId)
+                            if (chatState && chatState.pageUrl) {
+                                root._loadedThreadId = chatState.threadId || ""
+                                root._pendingSwitch = false
+                                root._fallbackNavUrl = ""
+                                root._loadError = ""
+                                webView.url = chatState.pageUrl
                             }
-                        } else if (loadReq.status === WebEngineView.LoadFailedStatus) {
-                            root._chatPageReady = false
-                            root._loadError = loadReq.errorString || "Failed to load chat page"
-                            console.log("Chat page load failed: " + root._loadError)
+                        }
+
+                        onLoadingChanged: function(loadReq) {
+                            if (loadReq.status === WebEngineView.LoadSucceededStatus) {
+                                if (chatState) {
+                                    webView.zoomFactor = chatState.zoomFactor
+                                }
+                                let currentUrl = webView.url.toString()
+                                let internal = backend ? backend.isInternalUrl(currentUrl) : true
+                                root._chatPageReady = internal
+                                if (!internal) {
+                                    root._loadError = "Blocked non-internal URL: " + currentUrl
+                                    return
+                                }
+                                root._loadError = ""
+                                webView.forceActiveFocus()
+                                // Only sync via JS if a thread switch arrived while the page was loading
+                                if (root._pendingSwitch && chatState && chatState.threadId !== root._loadedThreadId) {
+                                    root._syncThreadInPage(chatState.threadId)
+                                }
+                            } else if (loadReq.status === WebEngineView.LoadFailedStatus) {
+                                root._chatPageReady = false
+                                root._loadError = loadReq.errorString || "Failed to load chat page"
+                                console.log("Chat page load failed: " + root._loadError)
+                            }
+                        }
+
+                        onNavigationRequested: function(request) {
+                            let targetUrl = request.url.toString()
+                            if (request.isMainFrame && backend && !backend.isInternalUrl(targetUrl)) {
+                                request.reject()
+                                backend.openInSystemBrowser(targetUrl)
+                            }
+                        }
+
+                        onNewWindowRequested: function(request) {
+                            if (backend) {
+                                backend.openInSystemBrowser(request.requestedUrl.toString())
+                            }
+                        }
+
+                        onTitleChanged: {
+                            if (backend) {
+                                backend.updateTitle(title)
+                            }
+                        }
+
+                        onJavaScriptConsoleMessage: function(level, message, lineNumber, sourceId) {
+                            let tag = level === 0 ? "js:info" : level === 1 ? "js:warn" : "js:error"
+                            console.log(tag + ": " + message)
                         }
                     }
+                }
 
-                    onNavigationRequested: function(request) {
-                        let targetUrl = request.url.toString()
-                        if (request.isMainFrame && backend && !backend.isInternalUrl(targetUrl)) {
-                            request.reject()
-                            backend.openInSystemBrowser(targetUrl)
-                        }
+                Rectangle {
+                    id: zoomBadge
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.topMargin: 12
+                    anchors.rightMargin: 12
+                    z: 10
+                    enabled: false
+                    radius: 6
+                    color: Qt.rgba(0.09, 0.11, 0.14, 0.88)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.16)
+                    implicitWidth: zoomBadgeLabel.implicitWidth + 18
+                    implicitHeight: zoomBadgeLabel.implicitHeight + 10
+                    opacity: root._zoomBadgeVisible ? 1.0 : 0.0
+                    visible: opacity > 0
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: 150 }
                     }
 
-                    onNewWindowRequested: function(request) {
-                        if (backend) {
-                            backend.openInSystemBrowser(request.requestedUrl.toString())
-                        }
-                    }
-
-                    onTitleChanged: {
-                        if (backend) {
-                            backend.updateTitle(title)
-                        }
-                    }
-
-                    onJavaScriptConsoleMessage: function(level, message, lineNumber, sourceId) {
-                        let tag = level === 0 ? "js:info" : level === 1 ? "js:warn" : "js:error"
-                        console.log(tag + ": " + message)
+                    Label {
+                        id: zoomBadgeLabel
+                        anchors.centerIn: parent
+                        text: root._zoomBadgePercent + "%"
+                        color: "#f3f4f6"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
                     }
                 }
             }
 
             WebEngineView {
                 id: devToolsView
+                objectName: "devToolsView"
                 SplitView.fillWidth: true
                 SplitView.preferredHeight: contentSplit.height / 3
                 visible: false

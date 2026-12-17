@@ -222,3 +222,114 @@ def test_qt_chat_window_view_state_and_actions() -> None:
 
     assert APP_ICON_PATH.is_file()
     assert APP_ICON_PATH.read_text(encoding="utf-8").lstrip().startswith("<svg")
+
+
+def test_qt_chat_window_zoom_wheel_and_persistence(tmp_path: Path) -> None:
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QObject, QPoint, QPointF, QSettings, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    from triage_tree_server.chat_window.actions import set_zoom_factor
+    from triage_tree_server.chat_window.qml_backend import (
+        ChatWindowZoomFilter,
+        QmlChatBackend,
+        load_saved_zoom_factor,
+    )
+    from triage_tree_server.chat_window.view_state import (
+        DEFAULT_ZOOM_FACTOR,
+        MAX_ZOOM_FACTOR,
+        MIN_ZOOM_FACTOR,
+        ChatWindowViewState,
+    )
+
+    ini_path = tmp_path / "chat_zoom.ini"
+    settings = QSettings(str(ini_path), QSettings.Format.IniFormat)
+    assert load_saved_zoom_factor(settings) == DEFAULT_ZOOM_FACTOR
+
+    state = ChatWindowViewState()
+    backend = QmlChatBackend(
+        state,
+        server_url="http://127.0.0.1:4180",
+        frontend_url="http://localhost:5174",
+        settings=settings,
+    )
+    feedback: list[float] = []
+    state.zoomFeedbackRequested.connect(feedback.append)
+
+    # Silent restore updates zoomFactor without popping the feedback HUD
+    set_zoom_factor(state, 1.25, show_feedback=False)
+    assert state.zoomFactor == 1.25
+    assert feedback == []
+
+    # Step zoom in/out/reset via QML backend slots and verify persistence
+    backend.zoomIn()
+    assert state.zoomFactor == 1.5
+    backend.zoomOut()
+    assert state.zoomFactor == 1.25
+    settings.sync()
+    reloaded = QSettings(str(ini_path), QSettings.Format.IniFormat)
+    assert load_saved_zoom_factor(reloaded) == 1.25
+
+    backend.resetZoom()
+    assert state.zoomFactor == DEFAULT_ZOOM_FACTOR
+    assert feedback == [1.5, 1.25, 1.0]
+
+    # Clamping at min/max bounds and handling invalid persisted values safely
+    backend.setZoomFactor(99.0)
+    assert state.zoomFactor == MAX_ZOOM_FACTOR
+    backend.zoomIn()
+    assert state.zoomFactor == MAX_ZOOM_FACTOR
+    backend.setZoomFactor(0.01)
+    assert state.zoomFactor == MIN_ZOOM_FACTOR
+    backend.zoomOut()
+    assert state.zoomFactor == MIN_ZOOM_FACTOR
+    backend.resetZoom()
+
+    settings.setValue("chatWindow/zoomFactor", "corrupt")
+    assert load_saved_zoom_factor(settings) == DEFAULT_ZOOM_FACTOR
+
+    # Ctrl+wheel zooms in/out and consumes events; plain scroll & Ctrl+Alt pass through
+    now = [10.0]
+    host = QObject()
+    zoom_filter = ChatWindowZoomFilter(host, state, clock=lambda: now[0])  # type: ignore[arg-type]
+
+    def _wheel(dy: int, mods: Qt.KeyboardModifier) -> QWheelEvent:
+        return QWheelEvent(
+            QPointF(100, 100),
+            QPointF(100, 100),
+            QPoint(0, 0),
+            QPoint(0, dy),
+            Qt.MouseButton.NoButton,
+            mods,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+
+    plain = _wheel(120, Qt.KeyboardModifier.NoModifier)
+    assert zoom_filter.eventFilter(host, plain) is False
+    assert state.zoomFactor == 1.0
+
+    ctrl_alt = _wheel(120, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+    assert zoom_filter.eventFilter(host, ctrl_alt) is False
+    assert state.zoomFactor == 1.0
+
+    ctrl_up = _wheel(120, Qt.KeyboardModifier.ControlModifier)
+    assert zoom_filter.eventFilter(host, ctrl_up) is True
+    assert state.zoomFactor == 1.1
+
+    # High-resolution partial wheel ticks accumulate to one step; direction flip resets partial
+    for _ in range(2):
+        assert zoom_filter.eventFilter(host, _wheel(40, Qt.KeyboardModifier.ControlModifier)) is True
+    assert state.zoomFactor == 1.1
+    assert zoom_filter.eventFilter(host, _wheel(40, Qt.KeyboardModifier.ControlModifier)) is True
+    assert state.zoomFactor == 1.25
+
+    assert zoom_filter.eventFilter(host, _wheel(60, Qt.KeyboardModifier.ControlModifier)) is True
+    assert zoom_filter.eventFilter(host, _wheel(-120, Qt.KeyboardModifier.ControlModifier)) is True
+    assert state.zoomFactor == 1.1
+
+    # Stale partial scroll after an idle pause does not trigger prematurely
+    assert zoom_filter.eventFilter(host, _wheel(80, Qt.KeyboardModifier.ControlModifier)) is True
+    now[0] += 1.0
+    assert zoom_filter.eventFilter(host, _wheel(80, Qt.KeyboardModifier.ControlModifier)) is True
+    assert state.zoomFactor == 1.1

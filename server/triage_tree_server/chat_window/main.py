@@ -127,8 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
         try:
-            from PySide6.QtCore import QTimer, QUrl
-            from PySide6.QtGui import QIcon
+            from PySide6.QtCore import QSettings, QTimer, QUrl
+            from PySide6.QtGui import QIcon, QWindow
             from PySide6.QtQml import QQmlApplicationEngine
             from PySide6.QtQuickControls2 import QQuickStyle
             from PySide6.QtWebEngineQuick import QtWebEngineQuick
@@ -145,8 +145,11 @@ def main(argv: list[str] | None = None) -> int:
         import sivkit
         from sivkit.platform.qt_widgets.qt_main_loop import QtMainLoop
 
-        from triage_tree_server.chat_window.actions import open_thread
-        from triage_tree_server.chat_window.qml_backend import QmlChatBackend
+        from triage_tree_server.chat_window.actions import open_thread, set_zoom_factor
+        from triage_tree_server.chat_window.qml_backend import (
+            QmlChatBackend,
+            load_saved_zoom_factor,
+        )
         from triage_tree_server.chat_window.view_state import ChatWindowViewState
 
         QtWebEngineQuick.initialize()
@@ -162,15 +165,18 @@ def main(argv: list[str] | None = None) -> int:
         main_loop = QtMainLoop(app)
         sivkit.set_main_loop(main_loop)
 
+        settings = QSettings()
         state = ChatWindowViewState()
+        # Seed initial state via @action before wiring persistence and loading QML
+        set_zoom_factor(state, load_saved_zoom_factor(settings), show_feedback=False)
+        open_thread(state, frontend_url, thread_id, raise_window=False)
+
         backend = QmlChatBackend(
             state,
             server_url=server_url,
             frontend_url=frontend_url,
+            settings=settings,
         )
-
-        # Seed initial state via @action before QML loads
-        open_thread(state, frontend_url, thread_id, raise_window=False)
 
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("chatState", state)
@@ -183,6 +189,10 @@ def main(argv: list[str] | None = None) -> int:
             log.error("Failed to load QML file: %s", qml_path)
             del engine
             return 1
+
+        root_window = engine.rootObjects()[0]
+        if isinstance(root_window, QWindow):
+            backend.install_zoom_event_filter(root_window)
 
         control_server = ChatWindowControlServer(
             on_open_thread=lambda tid: open_thread(state, frontend_url, tid, raise_window=True),

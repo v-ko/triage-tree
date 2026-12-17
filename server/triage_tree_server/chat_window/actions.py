@@ -12,8 +12,33 @@ from sivkit.libs.action import action
 
 from triage_tree_server.chat_window.view_state import (
     DEFAULT_WINDOW_TITLE,
+    DEFAULT_ZOOM_FACTOR,
+    MAX_ZOOM_FACTOR,
+    MIN_ZOOM_FACTOR,
+    ZOOM_LEVELS,
     ChatWindowViewState,
+    clamp_zoom_factor,
 )
+
+_ZOOM_EPS = 1e-6
+
+
+def next_zoom_in(current: float) -> float:
+    """Return the next higher standard zoom step, clamped at MAX_ZOOM_FACTOR."""
+    base = clamp_zoom_factor(current)
+    for level in ZOOM_LEVELS:
+        if level > base + _ZOOM_EPS:
+            return level
+    return MAX_ZOOM_FACTOR
+
+
+def next_zoom_out(current: float) -> float:
+    """Return the next lower standard zoom step, clamped at MIN_ZOOM_FACTOR."""
+    base = clamp_zoom_factor(current)
+    for level in reversed(ZOOM_LEVELS):
+        if level < base - _ZOOM_EPS:
+            return level
+    return MIN_ZOOM_FACTOR
 
 
 def build_chat_url(frontend_url: str, thread_id: str | None) -> str:
@@ -48,3 +73,33 @@ def update_window_title(state: ChatWindowViewState, title: str) -> None:
 @action("chat_window.toggle_dev_tools")
 def toggle_dev_tools(state: ChatWindowViewState) -> None:
     state.devToolsVisible = not state.devToolsVisible
+
+
+@action("chat_window.set_zoom_factor")
+def set_zoom_factor(
+    state: ChatWindowViewState,
+    zoom_factor: float,
+    *,
+    show_feedback: bool = True,
+) -> None:
+    state.zoomFactor = clamp_zoom_factor(zoom_factor)
+    if show_feedback:
+        state.zoomFeedbackRequested.emit(state.zoomFactor)
+
+
+@action("chat_window.zoom_in")
+def zoom_in(state: ChatWindowViewState) -> None:
+    state.zoomFactor = next_zoom_in(state.zoomFactor)
+    state.zoomFeedbackRequested.emit(state.zoomFactor)
+
+
+@action("chat_window.zoom_out")
+def zoom_out(state: ChatWindowViewState) -> None:
+    state.zoomFactor = next_zoom_out(state.zoomFactor)
+    state.zoomFeedbackRequested.emit(state.zoomFactor)
+
+
+@action("chat_window.reset_zoom")
+def reset_zoom(state: ChatWindowViewState) -> None:
+    state.zoomFactor = DEFAULT_ZOOM_FACTOR
+    state.zoomFeedbackRequested.emit(state.zoomFactor)
