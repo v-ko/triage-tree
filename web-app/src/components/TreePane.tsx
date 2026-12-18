@@ -20,7 +20,11 @@ import { ResourceNoteRow } from "./ResourceNoteRow";
 import { TreeRow } from "./TreeRow";
 import { WorktreeContextMenu, type WorktreeContextMenuState } from "./WorktreeContextMenu";
 import { WorktreeLinksOverlay } from "./WorktreeLinksOverlay";
-import { WorktreePopover, type WorktreePopoverState } from "./WorktreePopover";
+import {
+  WorktreePopover,
+  worktreePopoverBadgeId,
+  type WorktreePopoverState,
+} from "./WorktreePopover";
 
 export interface DragPayload {
   source: "tree" | "buffer" | "note" | "buffer-note" | "agent" | "human" | "priority";
@@ -477,11 +481,22 @@ export const TreePane: React.FC<TreePaneProps> = observer(({ state, dragRef }) =
                 setWtCtxMenu(null);
                 setCtxMenu(menu);
               }}
+              openWorktreeBadgeId={
+                wtPopover && wtPopover.projectId === r.item.id
+                  ? worktreePopoverBadgeId(wtPopover)
+                  : null
+              }
               onOpenWorktreePopover={(pop) => {
                 setCtxMenu(null);
                 setLinkCtxMenu(null);
                 setWtCtxMenu(null);
-                setWtPopover(pop);
+                setWtPopover((prev) =>
+                  prev &&
+                  prev.projectId === pop.projectId &&
+                  worktreePopoverBadgeId(prev) === worktreePopoverBadgeId(pop)
+                    ? null
+                    : pop
+                );
               }}
               onOpenWorktreeContextMenu={(menu) => {
                 setCtxMenu(null);

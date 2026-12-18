@@ -16,6 +16,7 @@ import { extractDroppedResourceUris } from "../model/Note";
 import { buildRowBgImageStyle } from "../model/folderBackground";
 import { isSaveShortcut } from "../model/shortcuts";
 import { formatEuroDate, SELF_ASSIGNEE_URI } from "../model/TaskItem";
+import { primaryWorktreeSlotId } from "../model/Worktree";
 import {
   BlockedIcon,
   SunIcon,
@@ -93,6 +94,7 @@ interface TreeRowProps {
   isFocalNext: boolean;
   rootMostSelection: (clickedId: string) => string[];
   onOpenContextMenu: (menu: ItemContextMenuState) => void;
+  openWorktreeBadgeId?: string | null;
   onOpenWorktreePopover?: (popover: WorktreePopoverState) => void;
   onOpenWorktreeContextMenu?: (menu: WorktreeContextMenuState) => void;
 }
@@ -112,6 +114,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     isFocalNext,
     rootMostSelection,
     onOpenContextMenu,
+    openWorktreeBadgeId,
     onOpenWorktreePopover,
     onOpenWorktreeContextMenu,
   }) => {
@@ -773,18 +776,21 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                       syncParts.length > 0
                         ? ` · ${syncParts.join(", ")}${slot.upstream ? ` (${slot.upstream})` : ""}`
                         : "";
+                    const isOpen = openWorktreeBadgeId === slot.id;
                     return (
                       <button
                         key={slot.id}
                         type="button"
                         data-worktree-badge-id={slot.id}
                         data-worktree-project-id={item.id}
+                        aria-expanded={isOpen}
                         className={[
                           "project-wt-badge",
                           slot.isPrimary ? "is-primary" : "is-linked",
                           locked ? "is-locked" : "",
                           slot.behindCount > 0 ? "is-behind" : "",
                           queueCount > 0 ? "has-queue" : "",
+                          isOpen ? "is-open" : "",
                         ]
                           .filter(Boolean)
                           .join(" ")}
@@ -837,29 +843,42 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
                     );
                   })
                 ) : (
-                  <button
-                    type="button"
-                    data-worktree-badge-id={`wt:${item.id}:primary`}
-                    data-worktree-project-id={item.id}
-                    className="project-wt-badge is-primary"
-                    title="Primary worktree (main) — click to bind repo, refresh, or add worktree"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      onOpenWorktreePopover?.({
-                        projectId: item.id,
-                        slotId: null,
-                        x: rect.left,
-                        y: rect.bottom + 4,
-                      });
-                    }}
-                    onMouseDown={(e) => e.stopPropagation()}
-                  >
-                    <span className="project-wt-glyph" aria-hidden="true">
-                      ⎇
-                    </span>
-                    <span className="project-wt-label">main</span>
-                  </button>
+                  (() => {
+                    const fallbackBadgeId = primaryWorktreeSlotId(item.id);
+                    const isOpen = openWorktreeBadgeId === fallbackBadgeId;
+                    return (
+                      <button
+                        type="button"
+                        data-worktree-badge-id={fallbackBadgeId}
+                        data-worktree-project-id={item.id}
+                        aria-expanded={isOpen}
+                        className={[
+                          "project-wt-badge",
+                          "is-primary",
+                          isOpen ? "is-open" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        title="Primary worktree (main) — click to bind repo, refresh, or add worktree"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          onOpenWorktreePopover?.({
+                            projectId: item.id,
+                            slotId: null,
+                            x: rect.left,
+                            y: rect.bottom + 4,
+                          });
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                      >
+                        <span className="project-wt-glyph" aria-hidden="true">
+                          ⎇
+                        </span>
+                        <span className="project-wt-label">main</span>
+                      </button>
+                    );
+                  })()
                 )}
               </div>
             )}

@@ -1,16 +1,58 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
 import { AppViewState, WorktreeSlotViewState } from "../AppViewState";
 import { noteActions } from "../actions/notes";
 import { treeActions } from "../actions/tree";
 import { triage } from "../facade";
+import { primaryWorktreeSlotId } from "../model/Worktree";
 
 export interface WorktreePopoverState {
   projectId: string;
   slotId: string | null;
   x: number;
   y: number;
+}
+
+export function worktreePopoverBadgeId(
+  popover: Pick<WorktreePopoverState, "projectId" | "slotId">
+): string {
+  return popover.slotId || primaryWorktreeSlotId(popover.projectId);
+}
+
+function computeWorktreePopoverPos(
+  popover: WorktreePopoverState,
+  box: HTMLDivElement | null,
+  showCreate: boolean
+): { top: number; left: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const pad = 10;
+  const popW = box?.offsetWidth || 310;
+  const popH = box?.offsetHeight || (showCreate ? 330 : 240);
+
+  const badgeId = worktreePopoverBadgeId(popover);
+  const anchor = document.querySelector<HTMLElement>(
+    `[data-worktree-project-id="${CSS.escape(popover.projectId)}"][data-worktree-badge-id="${CSS.escape(badgeId)}"]`
+  );
+
+  let left = popover.x;
+  let top = popover.y;
+  if (anchor) {
+    const rect = anchor.getBoundingClientRect();
+    left = rect.left;
+    const belowTop = rect.bottom + 4;
+    const aboveTop = rect.top - popH - 4;
+    if (belowTop + popH > vh - pad && aboveTop >= pad) {
+      top = aboveTop;
+    } else {
+      top = belowTop;
+    }
+  }
+
+  left = Math.max(pad, Math.min(vw - popW - pad, left));
+  top = Math.max(pad, Math.min(vh - popH - pad, top));
+  return { top, left };
 }
 
 interface WorktreePopoverProps {
@@ -41,7 +83,7 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
       let cancelled = false;
       void triage.worktrees.getDrainErrors().then((errs) => {
         if (cancelled) return;
-        const targetId = popover.slotId || `wt:${popover.projectId}:primary`;
+        const targetId = worktreePopoverBadgeId(popover);
         setDrainError(errs[targetId] ?? null);
       });
       return () => {
@@ -49,26 +91,36 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
       };
     }, [popover?.projectId, popover?.slotId, popover?.x, popover?.y]);
 
-    useLayoutEffect(() => {
+    const hasPos = pos !== null;
+
+    const updatePos = useCallback(() => {
       if (!popover) {
         setPos(null);
         return;
       }
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const estW = 310;
-      const estH = showCreate ? 330 : 240;
-      let left = popover.x;
-      let top = popover.y;
-      if (left + estW > vw - 10) left = Math.max(10, vw - estW - 10);
-      if (top + estH > vh - 10) top = Math.max(10, vh - estH - 10);
-      setPos({ top, left });
+      const next = computeWorktreePopoverPos(popover, boxRef.current, showCreate);
+      setPos((prev) =>
+        prev && prev.top === next.top && prev.left === next.left ? prev : next
+      );
     }, [popover, showCreate]);
+
+    useLayoutEffect(() => {
+      updatePos();
+    }, [updatePos, hasPos]);
 
     useEffect(() => {
       if (!popover) return;
       const onPointerDown = (e: MouseEvent) => {
-        if (boxRef.current?.contains(e.target as Node)) return;
+        if (e.target instanceof Node && boxRef.current?.contains(e.target)) return;
+        const targetEl =
+          e.target instanceof Element
+            ? e.target
+            : e.target instanceof Node
+              ? e.target.parentElement
+              : null;
+        if (e.button === 0 && targetEl?.closest("[data-worktree-badge-id]")) {
+          return;
+        }
         if (!busy) onClose();
       };
       const onKeyDown = (e: KeyboardEvent) => {
@@ -78,18 +130,21 @@ export const WorktreePopover: React.FC<WorktreePopoverProps> = observer(
         }
       };
       const onScroll = (e: Event) => {
-        if (boxRef.current?.contains(e.target as Node)) return;
-        if (!busy) onClose();
+        if (e.target instanceof Node && boxRef.current?.contains(e.target)) return;
+        updatePos();
       };
+      const onResize = () => updatePos();
       document.addEventListener("mousedown", onPointerDown, true);
       document.addEventListener("keydown", onKeyDown, true);
       window.addEventListener("scroll", onScroll, true);
+      window.addEventListener("resize", onResize);
       return () => {
         document.removeEventListener("mousedown", onPointerDown, true);
         document.removeEventListener("keydown", onKeyDown, true);
         window.removeEventListener("scroll", onScroll, true);
+        window.removeEventListener("resize", onResize);
       };
-    }, [popover, busy, onClose]);
+    }, [popover, busy, onClose, updatePos]);
 
     if (!popover || !pos) return null;
 

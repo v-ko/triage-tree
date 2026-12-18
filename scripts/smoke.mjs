@@ -3145,10 +3145,24 @@ async function run() {
       () =>
         page.evaluate(
           `Boolean(document.querySelector('.worktree-popover')) &&
+           document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-badge.is-locked')?.getAttribute('aria-expanded') === 'true' &&
            document.querySelector('.worktree-popover')?.textContent.includes('WT Lock One') &&
            document.querySelector('.worktree-popover')?.textContent.includes('WT Lock Two')`
         ),
       "WorktreePopover shows active lock holder and queued issue"
+    );
+    // Scrolling the tree pane must NOT dismiss the WorktreePopover
+    await page.evaluate(`(() => {
+      const pane = document.getElementById('treePane');
+      if (pane) {
+        pane.scrollTop = Math.max(0, pane.scrollTop + 40);
+        pane.dispatchEvent(new Event('scroll', { bubbles: false }));
+      }
+      window.dispatchEvent(new Event('scroll'));
+    })()`);
+    await waitFor(
+      () => page.evaluate(`Boolean(document.querySelector('.worktree-popover'))`),
+      "WorktreePopover stays open on page scroll"
     );
     await page.evaluate(`(() => {
       const btn = [...document.querySelectorAll('.worktree-popover button')].find(
@@ -3166,7 +3180,16 @@ async function run() {
         ),
       "Unlocking auto-drained WT Lock Two into in-progress and claimed the worktree lock"
     );
-    await page.press("Escape");
+    // Clicking the same worktree badge again toggles the popover closed
+    await page.click(`#treePane .row[data-id="${wtProj.id}"] .project-wt-badge.is-locked`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.worktree-popover') &&
+           document.querySelector('#treePane .row[data-id="${wtProj.id}"] .project-wt-badge.is-locked')?.getAttribute('aria-expanded') === 'false'`
+        ),
+      "Clicking the worktree badge again toggles WorktreePopover closed"
+    );
     step("12b. Worktree badge, lock, SVG arc overlay, Queue Implement & auto-drain popover");
 
     // 12c. Project row background: upload via DetailPane, framing modal Apply, Save, reload persistence & Remove
