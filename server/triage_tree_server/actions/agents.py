@@ -1,13 +1,13 @@
-"""Service actions synchronizing T3 Code thread runtime state into the SivKit store.
+"""Service actions synchronizing T3 Code thread runtime state and active chat target into the SivKit store.
 
 Follows the vii-assistant pattern: external backend events mutate the SivKit store
 through `@action(..., issuer="service")` functions, which emit deltas over `/store/ws`
-and write-behind persist to SQLite.
+and write-behind persist to SQLite (except transient singletons like `ActiveChatState`).
 
 Field ownership boundary on `T3Thread`:
   - T3-owned (synced here): `name`, `environment_id`, `t3_project_id`, `raw_status`,
     `display_state`, `settled`, `unread`, `archived`, `pinned`, `is_subagent`,
-    `is_running`, `active_in_t3`, `context_used_tokens`, `context_max_tokens`,
+    `is_running`, `context_used_tokens`, `context_max_tokens`,
     `snoozed_until`, `pending_request`, `updated_at`.
   - TriageTree-owned (always preserved here): `parent_id`, `rank`,
     `pending_dispatch`, `metadata`, `created_at`.
@@ -15,7 +15,6 @@ Field ownership boundary on `T3Thread`:
 
 from __future__ import annotations
 
-import datetime
 import logging
 from typing import Any
 
@@ -25,67 +24,16 @@ from sivkit.storage.change import Change
 from sivkit.storage.delta import Delta
 from sivkit.storage.in_memory_store import InMemoryStore
 
-from triage_tree_server.model import BUFFER_ROOT_ID, UNPLACED_AGENTS_ROOT_ID, Agent, T3Thread
+from triage_tree_server.model import (
+    ACTIVE_CHAT_STATE_ID,
+    BUFFER_ROOT_ID,
+    UNPLACED_AGENTS_ROOT_ID,
+    ActiveChatState,
+    Agent,
+    T3Thread,
+)
 
 log = logging.getLogger(__name__)
-
-
-def _parse_iso_dt(value: Any) -> datetime.datetime | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    raw = value.strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    try:
-        dt = datetime.datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return dt
-
-
-def _resolve_read_state(
-    state: dict[str, Any], metadata: dict[str, Any] | None
-) -> tuple[bool, str]:
-    """Compute `(unread, display_state)` using TriageTree-local manual Read state."""
-    meta = metadata or {}
-    settled = bool(state.get("settled", False))
-    snoozed = bool(state.get("snoozed") or state.get("snoozed_until"))
-    is_running = bool(state.get("is_running", False))
-    raw_status = str(state.get("status") or "idle").lower()
-    is_waiting = state.get("pending_request") is not None or raw_status == "waiting"
-    is_error = raw_status == "failed"
-
-    completed_dt = _parse_iso_dt(state.get("latest_run_completed_at"))
-    read_dt = _parse_iso_dt(meta.get("tt_read_at"))
-    manual_unread = bool(meta.get("tt_manual_unread"))
-
-    if settled or snoozed or is_running or is_waiting:
-        is_unread = False
-    elif manual_unread:
-        is_unread = True
-    elif completed_dt is not None:
-        is_unread = read_dt is None or read_dt < completed_dt
-    else:
-        is_unread = False
-
-    if settled:
-        display_state = "settled"
-    elif is_waiting:
-        display_state = "waiting"
-    elif is_running:
-        display_state = "running"
-    elif is_error:
-        display_state = "error"
-    elif snoozed:
-        display_state = "frozen"
-    elif is_unread:
-        display_state = "done"
-    else:
-        display_state = "regular"
-
-    return is_unread, display_state
 
 
 def _should_ignore_new_thread(state: dict[str, Any]) -> bool:
@@ -131,10 +79,8 @@ def _t3_owned_fields(
     state: dict[str, Any],
     *,
     environment_id: str | None,
-    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     pending_req = state.get("pending_request")
-    is_unread, display_state = _resolve_read_state(state, metadata)
     ctx_used = _parse_optional_nonneg_int(state.get("context_used_tokens"))
     ctx_max = _parse_optional_nonneg_int(state.get("context_max_tokens"))
     if ctx_max is not None and ctx_max <= 0:
@@ -147,14 +93,13 @@ def _t3_owned_fields(
         "worktree_path": state.get("worktree_path") or None,
         "branch": state.get("branch") or None,
         "raw_status": str(state.get("status") or "idle"),
-        "display_state": display_state,
+        "display_state": str(state.get("display_state") or "regular"),
         "settled": bool(state.get("settled", False)),
-        "unread": is_unread,
+        "unread": bool(state.get("unread", False)),
         "archived": bool(state.get("archived", False)),
         "pinned": bool(state.get("pinned", False)),
         "is_subagent": bool(state.get("is_subagent", False)),
         "is_running": bool(state.get("is_running", False)),
-        "active_in_t3": bool(state.get("active_in_t3", False)),
         "context_used_tokens": ctx_used,
         "context_max_tokens": ctx_max,
         "snoozed_until": state.get("snoozed_until") or None,
@@ -172,7 +117,6 @@ def _evolve_t3_thread(
     fields = _t3_owned_fields(
         state,
         environment_id=environment_id or existing.environment_id,
-        metadata=existing.metadata,
     )
     return attrs.evolve(existing, **fields)
 
@@ -185,7 +129,6 @@ def sync_t3_threads(
     environment_id: str | None = None,
     deleted_ids: set[str] | None = None,
     prune_missing: bool = False,
-    active_thread_id: str | None = None,
     protected_ids: set[str] | frozenset[str] | None = None,
 ) -> int:
     """Reconcile a full T3 shell snapshot into `store` in one atomic Delta.
@@ -205,17 +148,12 @@ def sync_t3_threads(
     for tid, state in thread_states.items():
         if not tid:
             continue
-        effective_state = (
-            {**state, "active_in_t3": tid == active_thread_id}
-            if active_thread_id is not None or "active_in_t3" not in state
-            else state
-        )
         existing = existing_threads.get(tid)
         if existing is not None:
-            if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_new_thread(effective_state):
+            if existing.parent_id == UNPLACED_AGENTS_ROOT_ID and _should_ignore_new_thread(state):
                 changes.append(Change.delete(existing))
                 continue
-            updated = _evolve_t3_thread(existing, effective_state, environment_id=environment_id)
+            updated = _evolve_t3_thread(existing, state, environment_id=environment_id)
             change = Change.update(existing, updated)
             if not change.is_empty():
                 changes.append(change)
@@ -228,7 +166,7 @@ def sync_t3_threads(
             )
             continue
 
-        if _should_ignore_new_thread(effective_state):
+        if _should_ignore_new_thread(state):
             continue
         other = store.find_one(id=tid)
         if other is not None:
@@ -239,7 +177,7 @@ def sync_t3_threads(
             )
             continue
 
-        new_threads.append((tid, effective_state))
+        new_threads.append((tid, state))
 
     if new_threads:
         new_threads.sort(
@@ -247,8 +185,8 @@ def sync_t3_threads(
             reverse=True,
         )
         new_ranks = _next_buffer_prepend_ranks(store, len(new_threads))
-        for (tid, effective_state), rank in zip(new_threads, new_ranks, strict=True):
-            fields = _t3_owned_fields(effective_state, environment_id=environment_id)
+        for (tid, state), rank in zip(new_threads, new_ranks, strict=True):
+            fields = _t3_owned_fields(state, environment_id=environment_id)
             created = T3Thread(
                 id=tid,
                 parent_id=BUFFER_ROOT_ID,
@@ -270,41 +208,48 @@ def sync_t3_threads(
             changes.append(Change.delete(existing))
             continue
         if not same_env:
-            should_be_active = tid == active_thread_id
-            if existing.active_in_t3 != should_be_active:
-                changes.append(
-                    Change.update(existing, attrs.evolve(existing, active_in_t3=should_be_active))
-                )
             continue
         if prune_missing or existing.parent_id == UNPLACED_AGENTS_ROOT_ID:
             changes.append(Change.delete(existing))
-        else:
-            should_be_active = tid == active_thread_id
-            if existing.active_in_t3 != should_be_active:
-                changes.append(
-                    Change.update(existing, attrs.evolve(existing, active_in_t3=should_be_active))
-                )
 
     if changes:
         store.apply_delta(Delta.from_changes(changes))
     return len(changes)
 
 
-@action("triage.set_active_t3_thread", issuer="service")
-def set_active_t3_thread(store: InMemoryStore, thread_id: str | None) -> int:
-    """Atomically mark at most one `T3Thread` as currently opened in T3 Code."""
-    target_id = (thread_id or "").strip() or None
-    changes: list[Change] = []
-    for existing in store.find(type=T3Thread):
-        if not isinstance(existing, T3Thread):
-            continue
-        should_be_active = target_id is not None and existing.id == target_id
-        if existing.active_in_t3 != should_be_active:
-            updated = attrs.evolve(existing, active_in_t3=should_be_active)
-            changes.append(Change.update(existing, updated))
-    if changes:
-        store.apply_delta(Delta.from_changes(changes))
-    return len(changes)
+@action("triage.set_active_chat_state", issuer="service")
+def set_active_chat_state(
+    store: InMemoryStore,
+    *,
+    target: str,
+    thread_id: str | None,
+    connected: bool,
+) -> ActiveChatState:
+    """Atomically project the active chat adapter's selection into the transient singleton."""
+    clean_target = (target or "vii").strip() or "vii"
+    clean_tid = (thread_id or "").strip() or None
+    flag = bool(connected)
+
+    existing = store.find_one(id=ACTIVE_CHAT_STATE_ID)
+    if isinstance(existing, ActiveChatState):
+        updated = attrs.evolve(
+            existing,
+            target=clean_target,
+            thread_id=clean_tid,
+            connected=flag,
+        )
+        if not Change.update(existing, updated).is_empty():
+            store.update_one(updated)
+        return updated
+
+    created = ActiveChatState(
+        id=ACTIVE_CHAT_STATE_ID,
+        target=clean_target,
+        thread_id=clean_tid,
+        connected=flag,
+    )
+    store.insert_one(created)
+    return created
 
 
 @action("triage.update_t3_context_usage", issuer="service")

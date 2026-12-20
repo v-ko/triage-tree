@@ -11,6 +11,7 @@ import { dumpToDict, loadFromDict, type SerializedEntityData } from "sivkit/mode
 import { action } from "sivkit/registries/Action";
 import type { AppViewState } from "../AppViewState";
 import type { TriageStorage, TriageStore } from "../TriageStorage";
+import type { ActiveChatInfo } from "../model/ActiveChatState";
 import {
   mergeOrgActionCounts,
   OrgActivityStats,
@@ -56,8 +57,10 @@ class AppActions {
     if (update.environmentId !== undefined) {
       state.t3EnvironmentId = update.environmentId;
     }
-    if (update.activeThreadId !== undefined) {
-      state.t3ActiveThreadId = update.activeThreadId;
+    if (update.activeChat !== undefined) {
+      state.activeChatTarget = update.activeChat.target;
+      state.activeChatThreadId = update.activeChat.threadId;
+      state.activeChatConnected = update.activeChat.connected;
     }
     if (update.catalog !== undefined) {
       state.t3Catalog = update.catalog;
@@ -65,8 +68,10 @@ class AppActions {
   }
 
   @action({ issuer: "service" })
-  setT3ActiveThreadId(state: AppViewState, threadId: string | null): void {
-    state.t3ActiveThreadId = threadId;
+  setActiveChat(state: AppViewState, info: ActiveChatInfo): void {
+    state.activeChatTarget = info.target;
+    state.activeChatThreadId = info.threadId;
+    state.activeChatConnected = info.connected;
   }
 
   @action({ issuer: "service" })

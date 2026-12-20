@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sivkit.libs.model import dump_to_dict
 
+from triage_tree_server.chat_targets import ActiveChatCoordinator
 from triage_tree_server.vii_client import ViiOpenError
 from triage_tree_server.model import BUFFER_ROOT_ID, Agent, Folder, Note, TaskItem
 from triage_tree_server.routes.common import (
@@ -50,6 +51,7 @@ def build_t3_router(
     storage: StorageService,
     t3_bridge: T3BridgeService | None,
     *,
+    active_chat: ActiveChatCoordinator | None = None,
     open_desktop_link_fn: Callable[[str], str],
     open_vii_chat_fn: Callable[..., Any],
     pick_local_file_fn: Callable[..., Awaitable[str | None]],
@@ -60,7 +62,7 @@ def build_t3_router(
     @router.get("/api/t3/status", dependencies=[Depends(require_local_http)])
     async def t3_status() -> dict[str, Any]:
         if t3_bridge is None:
-            return {
+            payload: dict[str, Any] = {
                 "connected": False,
                 "environment_id": None,
                 "active_thread_id": None,
@@ -71,7 +73,17 @@ def build_t3_router(
                     "default_model_selection": None,
                 },
             }
-        return t3_bridge.get_snapshot()
+        else:
+            payload = t3_bridge.get_snapshot()
+        if active_chat is not None:
+            snap = active_chat.get_snapshot()
+            payload["active_chat"] = {
+                "target": snap.target,
+                "thread_id": snap.thread_id,
+                "connected": snap.connected,
+            }
+            payload["active_thread_id"] = snap.thread_id if snap.connected else None
+        return payload
 
     @router.get("/api/t3/catalog", dependencies=[Depends(require_local_http)])
     async def t3_catalog() -> dict[str, Any]:
@@ -213,7 +225,9 @@ def build_t3_router(
             launcher = open_desktop_link_fn(deep_link)
         except Exception as err:
             raise HTTPException(status_code=500, detail=str(err))
-        if t3_bridge is not None:
+        if active_chat is not None:
+            active_chat.notify_opened("t3", tid)
+        elif t3_bridge is not None:
             t3_bridge.set_active_thread(tid)
         return {"ok": True, "url": deep_link, "launcher": launcher}
 
@@ -228,6 +242,8 @@ def build_t3_router(
         except ViiOpenError as err:
             log.error("Failed to open thread %s in Vii: %s", tid, err)
             raise HTTPException(status_code=err.status_code, detail=str(err))
+        if active_chat is not None:
+            active_chat.notify_opened("vii", tid)
         return {
             "ok": True,
             "action": "opened-in-vii",

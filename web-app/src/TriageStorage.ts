@@ -5,6 +5,7 @@ import { Delta } from "sivkit/model/Delta";
 import { action, registerRootActionChangesHandler } from "sivkit/registries/Action";
 import { Projector, registerProjection } from "sivkit/registries/Projection";
 import { getLogger } from "sivkit/logging";
+import { ActiveChatState } from "./model/ActiveChatState";
 import { Agent, T3Thread } from "./model/Agent";
 import { Comment } from "./model/Comment";
 import { Folder } from "./model/Folder";
@@ -30,6 +31,7 @@ void [
   Note,
   Comment,
   OrgActivityStats,
+  ActiveChatState,
   Agent,
   T3Thread,
   Suggestion,

@@ -300,6 +300,11 @@ class FakeT3SmokeServer:
 
         if ctype == "thread.visit":
             th["lastVisitedAt"] = cmd.get("visitedAt") or now_iso
+        elif ctype == "thread.pin":
+            if not th.get("pinnedAt"):
+                th["pinnedAt"] = now_iso
+        elif ctype == "thread.unpin":
+            th["pinnedAt"] = None
         elif ctype == "thread.settle":
             th["settledAt"] = now_iso
         elif ctype == "thread.unsettle":
@@ -593,7 +598,43 @@ def run_server(
         retry_delay=0.2,
         context_poll_interval=0.4,
     )
-    app = create_app(data_dir=data_dir, t3_bridge=bridge)
+    from triage_tree_server.chat_targets import (
+        ActiveChatSnapshot,
+        T3ChatStateAdapter,
+    )
+
+    class _StubViiChatAdapter:
+        target_id = "vii"
+
+        def __init__(self) -> None:
+            self._tid: str | None = None
+            self._cb: Any | None = None
+
+        def snapshot(self) -> ActiveChatSnapshot:
+            return ActiveChatSnapshot(
+                target=self.target_id, thread_id=self._tid, connected=True
+            )
+
+        async def start(self, on_change: Any) -> None:
+            self._cb = on_change
+            on_change(self.snapshot())
+
+        async def stop(self) -> None:
+            self._cb = None
+
+        def notify_opened(self, thread_id: str) -> None:
+            self._tid = (thread_id or "").strip() or None
+            if self._cb is not None:
+                self._cb(self.snapshot())
+
+    app = create_app(
+        data_dir=data_dir,
+        t3_bridge=bridge,
+        chat_adapters={
+            "t3": T3ChatStateAdapter(bridge),
+            "vii": _StubViiChatAdapter(),
+        },
+    )
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

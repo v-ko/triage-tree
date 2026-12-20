@@ -47,7 +47,6 @@ class T3Thread(Agent):
     pinned: bool = False
     is_subagent: bool = False
     is_running: bool = False
-    active_in_t3: bool = False
     context_used_tokens: int | None = None
     context_max_tokens: int | None = None
     snoozed_until: str | None = None

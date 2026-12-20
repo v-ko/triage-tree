@@ -455,54 +455,6 @@ class NoteActions {
     if (!clean) return;
     state.selfName = clean;
   }
-
-  @action
-  setAgentReadState(_state: AppViewState, threadId: string, read: boolean): void {
-    const store = triage.storage.store;
-    const agent = store.getAgent(threadId);
-    if (!(agent instanceof T3Thread)) return;
-
-    const nextMeta: Record<string, unknown> = { ...(agent.metadata || {}) };
-    if (read) {
-      const nowMs = Date.now();
-      const updatedMs = agent.updatedAt ? Date.parse(agent.updatedAt) : Number.NaN;
-      const readAtIso = new Date(
-        Number.isFinite(updatedMs) ? Math.max(nowMs, updatedMs) : nowMs
-      ).toISOString();
-      nextMeta.tt_read_at = readAtIso;
-      delete nextMeta.tt_manual_unread;
-    } else {
-      nextMeta.tt_manual_unread = true;
-    }
-
-    const isWaiting = Boolean(agent.pendingRequest) || agent.rawStatus === "waiting";
-    const isError = agent.rawStatus === "failed";
-    const nextUnread =
-      !agent.settled && !agent.snoozed && !agent.isRunning && !isWaiting && !read;
-
-    let nextDisplay = agent.displayState;
-    if (agent.settled) {
-      nextDisplay = "settled";
-    } else if (isWaiting) {
-      nextDisplay = "waiting";
-    } else if (agent.isRunning) {
-      nextDisplay = "running";
-    } else if (isError) {
-      nextDisplay = "error";
-    } else if (agent.snoozed) {
-      nextDisplay = "frozen";
-    } else {
-      nextDisplay = nextUnread ? "done" : "regular";
-    }
-
-    const updated = agent.copy();
-    updated.replace({
-      metadata: nextMeta,
-      unread: nextUnread,
-      display_state: nextDisplay,
-    });
-    store.updateOne(updated);
-  }
 }
 
 export const noteActions = new NoteActions();

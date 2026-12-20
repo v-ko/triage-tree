@@ -20,6 +20,12 @@ from fastapi.staticfiles import StaticFiles
 from sivkit.loop import AsyncioMainLoop
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from triage_tree_server.chat_targets import (
+    ActiveChatCoordinator,
+    ChatStateAdapter,
+    T3ChatStateAdapter,
+    ViiChatStateAdapter,
+)
 from triage_tree_server.endpoints import build_router
 from triage_tree_server.model.task_item import TaskItem
 from triage_tree_server.storage_service import StorageService
@@ -57,6 +63,8 @@ def create_app(
     *,
     enable_t3_bridge: bool = True,
     t3_bridge: T3BridgeService | None = None,
+    active_chat: ActiveChatCoordinator | None = None,
+    chat_adapters: dict[str, ChatStateAdapter] | None = None,
     worktree_poll_interval: float | None = None,
     worktree_fetch_interval: float | None = None,
 ) -> FastAPI:
@@ -101,6 +109,18 @@ def create_app(
         bridge.add_connected_callback(
             lambda ok: worktree_lock.schedule_reconcile() if ok else None
         )
+    if active_chat is not None:
+        chat_coordinator = active_chat
+    else:
+        adapters: dict[str, ChatStateAdapter] = (
+            dict(chat_adapters)
+            if chat_adapters is not None
+            else {
+                "t3": T3ChatStateAdapter(bridge),
+                "vii": ViiChatStateAdapter(),
+            }
+        )
+        chat_coordinator = ActiveChatCoordinator(storage, adapters)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -117,6 +137,7 @@ def create_app(
         worktree_lock.start()
         if bridge is not None:
             bridge.start()
+        await chat_coordinator.start()
         refresh_task = asyncio.create_task(
             worktrees.run_auto_refresh_loop(
                 interval_seconds=resolved_poll_interval,
@@ -151,6 +172,7 @@ def create_app(
             with suppress(asyncio.CancelledError):
                 await refresh_task
             worktree_lock.stop()
+            await chat_coordinator.stop()
             if bridge is not None:
                 await bridge.stop()
             await storage.flush_config()
@@ -159,6 +181,7 @@ def create_app(
     app = FastAPI(title="Triage Tree", lifespan=lifespan)
     app.state.storage = storage
     app.state.t3_bridge = bridge
+    app.state.active_chat = chat_coordinator
     app.state.worktrees = worktrees
     app.state.worktree_lock = worktree_lock
     app.add_middleware(
@@ -175,6 +198,7 @@ def create_app(
             t3_bridge=bridge,
             worktree_service=worktrees,
             worktree_lock=worktree_lock,
+            active_chat=chat_coordinator,
         )
     )
 

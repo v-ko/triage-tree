@@ -1502,7 +1502,8 @@ async function run() {
       "agent marked Read"
     );
 
-    // Verify live active T3 badge + context pie indicator update from fake T3
+    // Verify live active Vii highlight + 75% context pie, then hot-swap target to T3 and back
+    await page.click(`#treePane .row[data-id="${taskA}"] .agent-pill-body`);
     await fetch(`${fakeT3Url}/__fake_t3__/context-usage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1513,10 +1514,45 @@ async function run() {
         page.evaluate(
           `document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-context-percent') === '75' &&
            Boolean(document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-ctx-pie')) &&
-           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-opened-in-t3') === 'true'`
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-active-chat-target') === 'vii' &&
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-active-chat-tag')?.textContent?.trim() === 'Vii'`
         ),
-      "live 75% context pie and active T3 highlight"
+      "live 75% context pie and active Vii highlight"
     );
+
+    // Hot-swap Settings target -> T3 Code and verify badge switches to T3, then switch back to Vii Chat
+    await page.click('.hdr-btn[title*="Settings"]');
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('.settings-modal'))`), "settings modal open for target swap");
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.settings-choice-card')].find(
+        (b) => b.querySelector('.settings-choice-title')?.textContent?.trim() === 'T3 Code'
+      );
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-active-chat-target') === 't3' &&
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-active-chat-tag')?.textContent?.trim() === 'T3'`
+        ),
+      "active chat highlight hot-swapped to T3"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.settings-choice-card')].find(
+        (b) => b.querySelector('.settings-choice-title')?.textContent?.trim() === 'Vii Chat'
+      );
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill')?.getAttribute('data-active-chat-target') === 'vii' &&
+           document.querySelector('#treePane .row[data-id="${taskA}"] .agent-pill-active-chat-tag')?.textContent?.trim() === 'Vii'`
+        ),
+      "active chat highlight hot-swapped back to Vii"
+    );
+    await page.click('.settings-modal .panel-close-btn');
+    await waitFor(() => page.evaluate(`!document.querySelector('.settings-modal')`), "settings modal closed after target swap");
 
     // Right-click taskB -> AssignNewAgentMenu -> verify "New child item" is first, then spawn new agent via one-click
     await page.rightClick(`#treePane .row[data-id="${taskB}"] .row-main`);

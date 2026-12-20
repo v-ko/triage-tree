@@ -87,9 +87,6 @@ export class AgentViewState extends ProjectedViewState {
   get isRunning(): boolean {
     return Boolean(this._t3?.is_running);
   }
-  get activeInT3(): boolean {
-    return Boolean(this._t3?.active_in_t3);
-  }
   get worktreePath(): string | null {
     return this._t3?.worktree_path ?? null;
   }

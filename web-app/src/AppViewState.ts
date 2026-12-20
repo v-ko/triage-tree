@@ -251,7 +251,9 @@ export class AppViewState {
 
   t3Connected: boolean = false;
   t3EnvironmentId: string | null = null;
-  t3ActiveThreadId: string | null = null;
+  activeChatTarget: ThreadOpenTarget = "vii";
+  activeChatThreadId: string | null = null;
+  activeChatConnected: boolean = false;
   t3Catalog: T3Catalog = EMPTY_T3_CATALOG;
 
   selectedId: string | null = null;
@@ -345,7 +347,9 @@ export class AppViewState {
       orgStatsLastSettledAt: observable,
       t3Connected: observable,
       t3EnvironmentId: observable,
-      t3ActiveThreadId: observable,
+      activeChatTarget: observable,
+      activeChatThreadId: observable,
+      activeChatConnected: observable,
       t3Catalog: observable.ref,
       selectedId: observable,
       selectedIds: observable,
@@ -434,11 +438,13 @@ export class AppViewState {
     return this.sidePane === null;
   }
 
-  isThreadOpenedInT3(threadId: string | null | undefined): boolean {
-    if (!threadId || !this.t3Connected) return false;
-    const ag = this.agentsById.get(threadId);
-    if (ag) return ag.activeInT3;
-    return this.t3ActiveThreadId === threadId;
+  activeChatTargetForThread(
+    threadId: string | null | undefined
+  ): ThreadOpenTarget | null {
+    if (!threadId || !this.activeChatConnected) return null;
+    if (this.activeChatTarget !== this.threadOpenTarget) return null;
+    if (this.activeChatThreadId !== threadId) return null;
+    return this.activeChatTarget;
   }
 
   getTreeNode(id: string): TreeNodeViewState | undefined {

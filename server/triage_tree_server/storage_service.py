@@ -105,6 +105,12 @@ class StorageService:
             return clean or None
         return None
 
+    def get_thread_open_target(self) -> str:
+        settings = self.config_store.find_one(id=USER_SETTINGS_ID)
+        if isinstance(settings, UserSettings) and settings.thread_open_target in ("vii", "t3"):
+            return settings.thread_open_target
+        return "vii"
+
     @action("triage.spawn_periodic_items", issuer="service")
     def spawn_periodic_items(self, today: str | None = None) -> int:
         """Spawn the current cycle occurrence for Periodic Folders if no linked item exists yet."""

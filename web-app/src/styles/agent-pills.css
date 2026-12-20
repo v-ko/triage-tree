@@ -155,12 +155,12 @@
   opacity: 0.92;
 }
 
-/* Big, unmistakable highlight for the agent thread currently opened in T3 Code */
-@keyframes t3ActiveDotPulse {
+/* Big, unmistakable highlight for the agent thread currently opened in the active chat client */
+@keyframes activeChatDotPulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.75); }
 }
-.row:has(.agent-pill.is-opened-in-t3):not(.selected):not(.review-current):not(.drop-before):not(.drop-after):not(.drop-into) {
+.row:has(.agent-pill.is-active-chat):not(.selected):not(.review-current):not(.drop-before):not(.drop-after):not(.drop-into) {
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--blue) 12%, transparent) 0%,
@@ -169,21 +169,21 @@
   );
   box-shadow: inset 3px 0 0 var(--blue);
 }
-.agent-pill.is-opened-in-t3,
-.agent-pill.state-regular.is-opened-in-t3,
-.agent-pill.state-running.is-opened-in-t3,
-.agent-pill.state-done.is-opened-in-t3,
-.agent-pill.state-waiting.is-opened-in-t3,
-.agent-pill.state-error.is-opened-in-t3,
-.agent-pill.state-settled.is-opened-in-t3,
-.agent-pill.state-frozen.is-opened-in-t3,
-.agent-pill.state-frozen.is-opened-in-t3:focus-within,
-.agent-pill.state-frozen.is-opened-in-t3:has(.menu-open),
-.row:hover .agent-pill.state-frozen.is-opened-in-t3,
-.row.selected .agent-pill.state-frozen.is-opened-in-t3,
-.row.review-current .agent-pill.state-frozen.is-opened-in-t3,
-.buffer-card:hover .agent-pill.state-frozen.is-opened-in-t3,
-.agent-pill.is-archived.is-opened-in-t3 {
+.agent-pill.is-active-chat,
+.agent-pill.state-regular.is-active-chat,
+.agent-pill.state-running.is-active-chat,
+.agent-pill.state-done.is-active-chat,
+.agent-pill.state-waiting.is-active-chat,
+.agent-pill.state-error.is-active-chat,
+.agent-pill.state-settled.is-active-chat,
+.agent-pill.state-frozen.is-active-chat,
+.agent-pill.state-frozen.is-active-chat:focus-within,
+.agent-pill.state-frozen.is-active-chat:has(.menu-open),
+.row:hover .agent-pill.state-frozen.is-active-chat,
+.row.selected .agent-pill.state-frozen.is-active-chat,
+.row.review-current .agent-pill.state-frozen.is-active-chat,
+.buffer-card:hover .agent-pill.state-frozen.is-active-chat,
+.agent-pill.is-archived.is-active-chat {
   position: relative;
   z-index: 4;
   opacity: 1;
@@ -198,9 +198,9 @@
     0 0 0 5px var(--blue),
     0 4px 18px 2px color-mix(in srgb, var(--blue) 50%, transparent);
 }
-.agent-pill.is-opened-in-t3:hover,
-.agent-pill.state-frozen.is-opened-in-t3:hover,
-.row:hover .agent-pill.state-frozen.is-opened-in-t3:hover {
+.agent-pill.is-active-chat:hover,
+.agent-pill.state-frozen.is-active-chat:hover,
+.row:hover .agent-pill.state-frozen.is-active-chat:hover {
   background: linear-gradient(135deg, var(--blue-strong) 0%, var(--blue-strong) 100%);
   border-color: var(--blue-strong);
   color: var(--on-accent);
@@ -209,31 +209,31 @@
     0 0 0 5.5px var(--blue-strong),
     0 5px 20px 3px color-mix(in srgb, var(--blue) 58%, transparent);
 }
-.agent-pill.is-opened-in-t3 .agent-pill-avatar,
-.row:hover .agent-pill.state-frozen.is-opened-in-t3 .agent-pill-avatar,
-.row.selected .agent-pill.state-frozen.is-opened-in-t3 .agent-pill-avatar,
-.row.review-current .agent-pill.state-frozen.is-opened-in-t3 .agent-pill-avatar {
+.agent-pill.is-active-chat .agent-pill-avatar,
+.row:hover .agent-pill.state-frozen.is-active-chat .agent-pill-avatar,
+.row.selected .agent-pill.state-frozen.is-active-chat .agent-pill-avatar,
+.row.review-current .agent-pill.state-frozen.is-active-chat .agent-pill-avatar {
   border-color: var(--bg);
   box-shadow:
     0 0 0 2.5px var(--blue),
     var(--shadow-xs);
 }
-.agent-pill.is-opened-in-t3 .agent-pill-state {
+.agent-pill.is-active-chat .agent-pill-state {
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 4px var(--blue),
     var(--shadow-xs);
 }
-.agent-pill.is-opened-in-t3 .agent-pill-title {
+.agent-pill.is-active-chat .agent-pill-title {
   font-weight: 700;
   color: var(--on-accent);
 }
-.agent-pill.is-opened-in-t3 .agent-pill-tag {
+.agent-pill.is-active-chat .agent-pill-tag {
   background: color-mix(in srgb, var(--on-accent) 18%, transparent);
   color: var(--on-accent);
   border-color: color-mix(in srgb, var(--on-accent) 34%, transparent);
 }
-.agent-pill-t3-active-tag {
+.agent-pill-active-chat-tag {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -248,13 +248,13 @@
   flex-shrink: 0;
   box-shadow: var(--shadow-xs);
 }
-.agent-pill-t3-live-dot {
+.agent-pill-active-live-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--green);
   box-shadow: 0 0 4px color-mix(in srgb, var(--green) 80%, transparent);
-  animation: t3ActiveDotPulse 1.8s ease-in-out infinite;
+  animation: activeChatDotPulse 1.8s ease-in-out infinite;
 }
 
 .agent-pill-avatar {

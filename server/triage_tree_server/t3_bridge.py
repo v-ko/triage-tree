@@ -22,7 +22,6 @@ from typing import Any
 
 from triage_tree_server.actions.agents import (
     remove_t3_thread,
-    set_active_t3_thread,
     sync_t3_threads,
     update_t3_context_usage,
     upsert_t3_thread,
@@ -256,7 +255,7 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
     raw_status = str(thread.get("status") or "idle").lower()
     settled = bool(thread.get("settledAt"))
     archived = bool(thread.get("archivedAt"))
-    pinned = bool(thread.get("pinnedAt"))
+    pinned_dt = _parse_iso_dt(thread.get("pinnedAt"))
     raw_snoozed_until = thread.get("snoozedUntil")
     snoozed_until = (
         raw_snoozed_until.strip()
@@ -295,13 +294,15 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         else None
     )
     completed_dt = _parse_iso_dt(latest_run_completed_at)
-    # T3's lastVisitedAt is intentionally ignored; TriageTree tracks Read manually.
+    # T3's `pinnedAt` is hijacked as manualReadAt (shared between TriageTree and Vii);
+    # T3's `lastVisitedAt` is ignored for Read/Unread because T3 auto-visits on click.
     is_unread = (
         not settled
         and not snoozed
         and not is_running
         and not is_waiting
         and completed_dt is not None
+        and (pinned_dt is None or completed_dt > pinned_dt)
     )
 
     if settled:
@@ -348,7 +349,7 @@ def derive_t3_thread_state(thread: dict[str, Any]) -> dict[str, Any]:
         "unread": is_unread,
         "latest_run_completed_at": latest_run_completed_at,
         "archived": archived,
-        "pinned": pinned,
+        "pinned": False,
         "snoozed": snoozed,
         "snoozed_until": snoozed_until,
         "is_subagent": is_subagent,
@@ -551,9 +552,27 @@ class T3BridgeService:
         self._ignored_visit_until: dict[str, float] = {}
         self._task: asyncio.Task[None] | None = None
         self._connected_callbacks: list[Callable[[bool], None]] = []
+        self._active_thread_callbacks: list[Callable[[str | None], None]] = []
 
     def add_connected_callback(self, cb: Callable[[bool], None]) -> None:
         self._connected_callbacks.append(cb)
+
+    def remove_connected_callback(self, cb: Callable[[bool], None]) -> None:
+        with suppress(ValueError):
+            self._connected_callbacks.remove(cb)
+
+    def add_active_thread_callback(self, cb: Callable[[str | None], None]) -> None:
+        self._active_thread_callbacks.append(cb)
+
+    def remove_active_thread_callback(self, cb: Callable[[str | None], None]) -> None:
+        with suppress(ValueError):
+            self._active_thread_callbacks.remove(cb)
+
+    def _emit_active_thread_changed(self) -> None:
+        tid = self._active_t3_thread_id
+        for cb in list(self._active_thread_callbacks):
+            with suppress(Exception):
+                cb(tid)
 
     def attach_storage(self, storage: Any) -> None:
         """Bind the SivKit StorageService so T3 thread state syncs directly into the store."""
@@ -572,14 +591,13 @@ class T3BridgeService:
         return self._active_t3_thread_id
 
     def set_active_thread(self, thread_id: str | None) -> None:
-        """Record which thread is currently opened in T3 Code and sync `active_in_t3`."""
+        """Record which thread is currently opened in T3 Code and notify observers."""
         tid = (thread_id or "").strip() or None
+        changed = self._active_t3_thread_id != tid
         self._active_t3_thread_id = tid
         self._active_t3_pinned_at_ms = time.time() * 1000.0 if tid is not None else 0.0
-        for existing_tid, st in self._states.items():
-            st["active_in_t3"] = tid is not None and existing_tid == tid
-        if self._storage is not None:
-            set_active_t3_thread(self._storage.store, tid)
+        if changed:
+            self._emit_active_thread_changed()
 
     def _infer_active_thread(self) -> tuple[str | None, float]:
         best_tid: str | None = None
@@ -885,6 +903,7 @@ class T3BridgeService:
         self._states = next_states
 
         inferred_tid, inferred_ms = self._infer_active_thread()
+        prev_active = self._active_t3_thread_id
         if (
             self._active_t3_thread_id is None
             or self._active_t3_thread_id not in next_threads
@@ -894,11 +913,6 @@ class T3BridgeService:
             if inferred_ms > self._active_t3_pinned_at_ms:
                 self._active_t3_pinned_at_ms = inferred_ms
 
-        for tid, st in self._states.items():
-            st["active_in_t3"] = (
-                self._active_t3_thread_id is not None and tid == self._active_t3_thread_id
-            )
-
         if self._storage is not None:
             sync_t3_threads(
                 self._storage.store,
@@ -906,9 +920,10 @@ class T3BridgeService:
                 environment_id=self._environment_id,
                 deleted_ids=deleted_ids,
                 prune_missing="threads" in snapshot,
-                active_thread_id=self._active_t3_thread_id,
                 protected_ids=self._protected_entity_ids(),
             )
+        if prev_active != self._active_t3_thread_id:
+            self._emit_active_thread_changed()
 
     def _apply_shell_event(self, payload: dict[str, Any]) -> None:
         kind = str(payload.get("kind") or "")
@@ -960,8 +975,6 @@ class T3BridgeService:
             if opened_changed or (visited_changed and not visit_suppressed):
                 self._active_t3_thread_id = tid
                 self._active_t3_pinned_at_ms = time.time() * 1000.0
-                if prev_active and prev_active != tid and prev_active in self._states:
-                    self._states[prev_active]["active_in_t3"] = False
 
             self._threads[tid] = thread
             state = derive_t3_thread_state(thread)
@@ -980,9 +993,6 @@ class T3BridgeService:
                     cached_ctx = self._context_usage[tid]
                     state["context_used_tokens"] = cached_ctx[0]
                     state["context_max_tokens"] = cached_ctx[1]
-            state["active_in_t3"] = (
-                self._active_t3_thread_id is not None and tid == self._active_t3_thread_id
-            )
             self._states[tid] = state
             if self._storage is not None:
                 upsert_t3_thread(
@@ -991,8 +1001,8 @@ class T3BridgeService:
                     environment_id=self._environment_id,
                     protected_ids=self._protected_entity_ids(),
                 )
-                if prev_active != self._active_t3_thread_id:
-                    set_active_t3_thread(self._storage.store, self._active_t3_thread_id)
+            if prev_active != self._active_t3_thread_id:
+                self._emit_active_thread_changed()
             return
 
         ev_kind = kind or str(event.get("type") or "")
@@ -1010,7 +1020,8 @@ class T3BridgeService:
         self._threads.pop(tid, None)
         self._states.pop(tid, None)
         self._context_usage.pop(tid, None)
-        if self._active_t3_thread_id == tid:
+        active_cleared = self._active_t3_thread_id == tid
+        if active_cleared:
             self._active_t3_thread_id = None
             self._active_t3_pinned_at_ms = 0.0
         if self._storage is not None:
@@ -1019,6 +1030,8 @@ class T3BridgeService:
                 tid,
                 protected_ids=self._protected_entity_ids(),
             )
+        if active_cleared:
+            self._emit_active_thread_changed()
 
     # --- T3 write-back & interactive chat commands -----------------------
 
@@ -1075,22 +1088,26 @@ class T3BridgeService:
                 "reason": "user",
             }
         elif action == "visit":
-            now_dt = datetime.datetime.now(datetime.timezone.utc)
-            completed_dt = _parse_iso_dt(
-                (self._threads.get(thread_id) or {}).get("latestRunCompletedAt")
-            )
-            visited_dt = max(now_dt, completed_dt) if completed_dt is not None else now_dt
-            visited_iso = visited_dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            self._ignored_visit_until[thread_id] = time.monotonic() + 5.0
+            # `pinnedAt` is hijacked as manualReadAt. T3's `thread.pin` preserves an existing
+            # `pinnedAt` if already pinned, so unpin first to refresh `pinnedAt` past the
+            # latest completed run.
+            if (self._threads.get(thread_id) or {}).get("pinnedAt"):
+                await conn.request(
+                    "orchestration.dispatchCommand",
+                    {
+                        "type": "thread.unpin",
+                        "commandId": str(uuid.uuid4()),
+                        "threadId": thread_id,
+                    },
+                )
             cmd = {
-                "type": "thread.visit",
+                "type": "thread.pin",
                 "commandId": cmd_id,
                 "threadId": thread_id,
-                "visitedAt": visited_iso,
             }
         elif action == "mark_unread":
             cmd = {
-                "type": "thread.mark-unread",
+                "type": "thread.unpin",
                 "commandId": cmd_id,
                 "threadId": thread_id,
             }

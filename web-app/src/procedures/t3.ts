@@ -19,6 +19,13 @@ export async function openT3Chat(state: AppViewState, threadId: string): Promise
   if (!threadId) return;
   try {
     await triage.t3.openChatWindow(threadId);
+    if (state.threadOpenTarget === "vii") {
+      appActions.setActiveChat(state, {
+        target: "vii",
+        threadId,
+        connected: true,
+      });
+    }
   } catch (err) {
     const fullMsg = err instanceof Error ? err.message : String(err);
     console.error("[TriageTree] Failed to open chat in Vii:", fullMsg, err);
@@ -46,7 +53,13 @@ export async function openInT3(
   const envId = ref.environmentId || state.t3EnvironmentId;
   try {
     await triage.t3.openThreadInT3(ref.threadId, envId);
-    appActions.setT3ActiveThreadId(state, ref.threadId);
+    if (state.threadOpenTarget === "t3") {
+      appActions.setActiveChat(state, {
+        target: "t3",
+        threadId: ref.threadId,
+        connected: true,
+      });
+    }
   } catch {
     if (fallbackWebUrl) {
       window.open(fallbackWebUrl, "_blank", "noopener,noreferrer");
@@ -237,22 +250,22 @@ export async function setT3ThreadTargetState(
     return;
   }
   if (target === "regular") {
-    noteActions.setAgentReadState(state, threadId, true);
     if (agent?.settled) {
       await triage.t3.updateThreadState(threadId, "unsettle");
     }
     if (agent?.snoozed) {
       await triage.t3.updateThreadState(threadId, "unsnooze");
     }
+    await triage.t3.updateThreadState(threadId, "visit");
     return;
   }
   if (target === "done") {
-    noteActions.setAgentReadState(state, threadId, false);
     if (agent?.settled) {
       await triage.t3.updateThreadState(threadId, "unsettle");
     }
     if (agent?.snoozed) {
       await triage.t3.updateThreadState(threadId, "unsnooze");
     }
+    await triage.t3.updateThreadState(threadId, "mark_unread");
   }
 }

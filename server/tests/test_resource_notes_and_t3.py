@@ -396,6 +396,13 @@ class _FakeT3Server:
             assert isinstance(cmd.get("visitedAt"), str) and cmd["visitedAt"]
             self.thread_state["lastVisitedAt"] = cmd["visitedAt"]
             await self._broadcast_shell_thread()
+        elif ctype == "thread.pin":
+            if not self.thread_state.get("pinnedAt"):
+                self.thread_state["pinnedAt"] = "2026-11-29T04:15:00.000Z"
+            await self._broadcast_shell_thread()
+        elif ctype == "thread.unpin":
+            self.thread_state["pinnedAt"] = None
+            await self._broadcast_shell_thread()
         elif ctype == "thread.settle":
             self.thread_state["settledAt"] = "2026-11-29T04:10:00.000Z"
             await self._broadcast_shell_thread()
@@ -586,38 +593,14 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                 assert live_ent["parent_id"] == "__buffer_root__"
                 assert live_ent["display_state"] == "done"
 
-                # T3 visit must NOT auto-clear TriageTree's manual Unread state
+                # Mark Read via T3 `thread.pin` (`pinnedAt` hijacked as manualReadAt)
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "visit"}).status_code
                     == 200
                 )
-                time.sleep(0.1)
-                ag_after_visit = next(
-                    a for a in client.get("/api/agents").json() if a["id"] == "th-live-1"
-                )
-                assert ag_after_visit["display_state"] == "done"
-
-                # Manually mark Read in TriageTree via SivKit store delta (preserved across T3 syncs)
-                sync_ws.send_json(
-                    {
-                        "type": "delta",
-                        "seq": 1,
-                        "base_seq": init_msg["seq"],
-                        "delta": {
-                            "th-live-1": [
-                                "th-live-1",
-                                {"metadata": {}, "unread": True, "display_state": "done"},
-                                {
-                                    "metadata": {"tt_read_at": "2026-12-03T00:00:00.000Z"},
-                                    "unread": False,
-                                    "display_state": "regular",
-                                },
-                            ]
-                        },
-                    }
-                )
-                ack1 = _recv_json_timeout(sync_ws)
-                assert ack1["type"] == "ack" and ack1["seq"] == 1
+                fwd_read = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd_read["display_state"] == "regular"
+                assert fwd_read["unread"] is False
 
                 assert (
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "settle"}).status_code
@@ -659,6 +642,9 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
                     client.post("/api/t3/threads/th-live-1/state", json={"action": "mark_unread"}).status_code
                     == 200
                 )
+                fwd_unread = _wait_store_delta(sync_ws, "th-live-1")
+                assert fwd_unread["display_state"] == "done"
+                assert fwd_unread["unread"] is True
 
                 # 3. Verify live /ws/t3/chat/{thread_id} projects @misli/chat-ui messages + live deltas + approval clearing + cancel
                 with client.websocket_connect("/ws/t3/chat/th-live-1") as chat_ws:
@@ -788,12 +774,12 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
 
             cmd_types = [c["type"] for c in fake.commands]
             assert cmd_types == [
-                "thread.visit",
+                "thread.pin",
                 "thread.settle",
                 "thread.unsettle",
                 "thread.snooze",
                 "thread.unsnooze",
-                "thread.mark-unread",
+                "thread.unpin",
                 "message.dispatch",
                 "runtime-request.respond",
                 "run.interrupt",
@@ -938,6 +924,23 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
         import triage_tree_server.endpoints as endpoints_mod
 
         monkeypatch.setattr(endpoints_mod, "_open_t3_desktop_link", _fake_open)
+        # Switch target to T3 and simulate connected T3 bridge so ActiveChatState tracks T3
+        from triage_tree_server.model import ACTIVE_CHAT_STATE_ID, USER_SETTINGS_ID, ActiveChatState, UserSettings
+
+        assert client.portal is not None
+        client.portal.call(
+            app.state.storage.config_store.update_one,
+            UserSettings(id=USER_SETTINGS_ID, thread_open_target="t3"),
+        )
+        client.portal.call(bridge._set_connected, True)
+        # Allow coordinator to mount T3 adapter
+        deadline = time.monotonic() + 2.0
+        while (
+            client.get("/api/t3/status").json().get("active_chat", {}).get("target") != "t3"
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.02)
+
         open_res = client.post("/api/t3/threads/agent-1/open", json={})
         assert open_res.status_code == 200
         assert open_res.json() == {
@@ -946,23 +949,43 @@ def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any)
             "launcher": "t3code",
         }
         assert opened_links == ["t3code://threads/env-local-1/agent-1"]
-        assert client.get("/api/t3/status").json()["active_thread_id"] == "agent-1"
-        agents_after_open = {ag["id"]: ag for ag in client.get("/api/agents").json()}
-        assert agents_after_open["agent-1"]["active_in_t3"] is True
-        assert agents_after_open["agent-2"]["active_in_t3"] is False
+        status_after_open = client.get("/api/t3/status").json()
+        assert status_after_open["active_thread_id"] == "agent-1"
+        assert status_after_open["active_chat"] == {
+            "target": "t3",
+            "thread_id": "agent-1",
+            "connected": True,
+        }
+        active_ent = client.portal.call(
+            lambda: app.state.storage.store.find_one(id=ACTIVE_CHAT_STATE_ID)
+        )
+        assert isinstance(active_ent, ActiveChatState)
+        assert active_ent.target == "t3"
+        assert active_ent.thread_id == "agent-1"
+        assert active_ent.connected is True
 
 
 def test_active_t3_thread_tracking_snapshot_and_live_switch(tmp_path: Path) -> None:
+    from triage_tree_server.model import ACTIVE_CHAT_STATE_ID, USER_SETTINGS_ID, ActiveChatState, UserSettings
+
     t3_home = tmp_path / "t3home"
     (t3_home / "userdata").mkdir(parents=True)
     (t3_home / "userdata" / "environment-id").write_text("env-local-1\n", encoding="utf-8")
 
+    db_dir = tmp_path / "db"
+    db_dir.mkdir(parents=True)
+    (db_dir / "settings.json").write_text(
+        json.dumps({"id": USER_SETTINGS_ID, "type_name": "UserSettings", "thread_open_target": "t3"}),
+        encoding="utf-8",
+    )
+
     bridge = T3BridgeService(t3_home=t3_home, endpoint_finder=lambda: None)
-    app = create_app(data_dir=tmp_path / "db", t3_bridge=bridge)
+    app = create_app(data_dir=db_dir, t3_bridge=bridge)
     with TestClient(app) as client:
         assert client.portal is not None
+        client.portal.call(bridge._set_connected, True)
 
-        # 1. Initial shell snapshot infers the most recently opened/visited thread as active_in_t3
+        # 1. Initial shell snapshot infers the most recently opened/visited thread in ActiveChatState
         client.portal.call(
             bridge._apply_shell_snapshot,
             {
@@ -990,12 +1013,16 @@ def test_active_t3_thread_tracking_snapshot_and_live_switch(tmp_path: Path) -> N
             },
         )
         assert client.get("/api/t3/status").json()["active_thread_id"] == "th-newest"
-        agents = {a["id"]: a for a in client.get("/api/agents").json()}
-        assert agents["th-newest"]["active_in_t3"] is True
-        assert agents["th-older"]["active_in_t3"] is False
+        active_ent = client.portal.call(
+            lambda: app.state.storage.store.find_one(id=ACTIVE_CHAT_STATE_ID)
+        )
+        assert isinstance(active_ent, ActiveChatState)
+        assert active_ent.target == "t3"
+        assert active_ent.thread_id == "th-newest"
+        assert active_ent.connected is True
 
         # 2. Switching back to an older thread in T3 (opens.openedAt updates, even if lastVisitedAt < newest)
-        #    atomically transfers active_in_t3 from th-newest to th-older
+        #    atomically transfers ActiveChatState from th-newest to th-older
         client.portal.call(
             bridge._apply_shell_event,
             {
@@ -1012,11 +1039,12 @@ def test_active_t3_thread_tracking_snapshot_and_live_switch(tmp_path: Path) -> N
             },
         )
         assert client.get("/api/t3/status").json()["active_thread_id"] == "th-older"
-        agents = {a["id"]: a for a in client.get("/api/agents").json()}
-        assert agents["th-older"]["active_in_t3"] is True
-        assert agents["th-newest"]["active_in_t3"] is False
+        active_ent = client.portal.call(
+            lambda: app.state.storage.store.find_one(id=ACTIVE_CHAT_STATE_ID)
+        )
+        assert isinstance(active_ent, ActiveChatState) and active_ent.thread_id == "th-older"
 
-        # 3. A non-visit update (e.g. background completion on th-newest) does not steal active_in_t3
+        # 3. A non-visit update (e.g. background completion on th-newest) does not steal ActiveChatState
         client.portal.call(
             bridge._apply_shell_event,
             {
@@ -1034,11 +1062,12 @@ def test_active_t3_thread_tracking_snapshot_and_live_switch(tmp_path: Path) -> N
             },
         )
         assert client.get("/api/t3/status").json()["active_thread_id"] == "th-older"
-        agents = {a["id"]: a for a in client.get("/api/agents").json()}
-        assert agents["th-older"]["active_in_t3"] is True
-        assert agents["th-newest"]["active_in_t3"] is False
+        active_ent = client.portal.call(
+            lambda: app.state.storage.store.find_one(id=ACTIVE_CHAT_STATE_ID)
+        )
+        assert isinstance(active_ent, ActiveChatState) and active_ent.thread_id == "th-older"
 
-        # 4. Self-initiated mark-as-read visit suppression prevents stealing active_in_t3
+        # 4. Self-initiated visit suppression prevents stealing ActiveChatState
         bridge._ignored_visit_until["th-newest"] = time.monotonic() + 5.0
         client.portal.call(
             bridge._apply_shell_event,
@@ -1057,9 +1086,10 @@ def test_active_t3_thread_tracking_snapshot_and_live_switch(tmp_path: Path) -> N
             },
         )
         assert client.get("/api/t3/status").json()["active_thread_id"] == "th-older"
-        agents = {a["id"]: a for a in client.get("/api/agents").json()}
-        assert agents["th-older"]["active_in_t3"] is True
-        assert agents["th-newest"]["active_in_t3"] is False
+        active_ent = client.portal.call(
+            lambda: app.state.storage.store.find_one(id=ACTIVE_CHAT_STATE_ID)
+        )
+        assert isinstance(active_ent, ActiveChatState) and active_ent.thread_id == "th-older"
 
 
 def test_t3_context_usage_sync_and_live_updates(tmp_path: Path) -> None:
@@ -1224,7 +1254,7 @@ def test_sqlite_schema_drift_never_clobbers_t3_thread_placement(tmp_path: Path) 
         raw_a = json.loads(
             conn.execute("SELECT data_json FROM entities WHERE id = ?", ("th-backfill",)).fetchone()[0]
         )
-        for key in ("active_in_t3", "context_used_tokens", "context_max_tokens"):
+        for key in ("context_used_tokens", "context_max_tokens"):
             raw_a.pop(key, None)
         conn.execute(
             "UPDATE entities SET data_json = ? WHERE id = ?",

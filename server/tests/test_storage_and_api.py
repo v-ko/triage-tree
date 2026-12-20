@@ -1044,7 +1044,7 @@ def test_periodic_spawn_host_and_sqlite_migration(tmp_path: Path) -> None:
 
         thread = storage2.store.find_one(id="t3-legacy-row")
         assert isinstance(thread, T3Thread)
-        assert thread.active_in_t3 is False
+        assert not hasattr(thread, "active_in_t3")
         assert thread.context_used_tokens is None
         assert thread.context_max_tokens is None
 

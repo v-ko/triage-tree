@@ -1,8 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { T3TargetState } from "../actions/notes";
+import { CHAT_TARGET_UI } from "../model/ActiveChatState";
 import { formatEuroSnooze } from "../model/dateFormat";
 import { isSaveShortcut } from "../model/shortcuts";
+import type { ThreadOpenTarget } from "../model/UserSettings";
 import type { T3DisplayState } from "../services/T3Service";
 import {
   CheckMarkIcon,
@@ -21,7 +23,7 @@ interface AgentChatPillProps {
   isLocalT3: boolean;
   isHuman?: boolean;
   isArchived?: boolean;
-  isOpenedInT3?: boolean;
+  activeChatTarget?: ThreadOpenTarget | null;
   contextUsedTokens?: number | null;
   contextMaxTokens?: number | null;
   snoozedUntil?: string | null;
@@ -82,7 +84,7 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
   isLocalT3,
   isHuman = false,
   isArchived = false,
-  isOpenedInT3 = false,
+  activeChatTarget = null,
   contextUsedTokens = null,
   contextMaxTokens = null,
   snoozedUntil = null,
@@ -588,11 +590,15 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
     contextPercent !== null && contextUsedTokens !== null && contextMaxTokens !== null
       ? `Context: ${contextPercent}% (${formatTokenCount(contextUsedTokens)} / ${formatTokenCount(contextMaxTokens)} tokens)`
       : null;
+  const activeTargetUi = activeChatTarget ? CHAT_TARGET_UI[activeChatTarget] : null;
+  const activeChatTooltip = activeTargetUi
+    ? `Currently opened in ${activeTargetUi.label}`
+    : "";
   const avatarTitle = isHuman
     ? title
     : [
         contextTooltip || "Agent avatar",
-        isOpenedInT3 ? "Currently opened in T3 Code" : "",
+        activeChatTooltip,
       ]
         .filter(Boolean)
         .join("\n");
@@ -603,13 +609,13 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
         "agent-pill",
         `state-${effectiveState}`,
         isArchived ? "is-archived" : "",
-        isOpenedInT3 ? "is-opened-in-t3" : "",
+        activeChatTarget ? "is-active-chat" : "",
         fillWidth ? "fill-width" : "",
         compact ? "compact" : "",
       ]
         .filter(Boolean)
         .join(" ")}
-      data-opened-in-t3={isOpenedInT3 ? "true" : undefined}
+      data-active-chat-target={activeChatTarget ?? undefined}
       data-context-percent={contextPercent !== null ? String(contextPercent) : undefined}
       onContextMenu={
         hasCtxMenu
@@ -673,16 +679,16 @@ export const AgentChatPill: React.FC<AgentChatPillProps> = ({
         title={[
           tooltip,
           contextTooltip || "",
-          isOpenedInT3 ? "Currently opened in T3 Code" : "",
+          activeChatTooltip,
         ]
           .filter(Boolean)
           .join("\n")}
         onClick={onOpen}
       >
-        {isOpenedInT3 && (
-          <span className="agent-pill-t3-active-tag" title="Currently opened in T3 Code">
-            <span className="agent-pill-t3-live-dot" aria-hidden="true" />
-            T3
+        {activeTargetUi && (
+          <span className="agent-pill-active-chat-tag" title={activeChatTooltip}>
+            <span className="agent-pill-active-live-dot" aria-hidden="true" />
+            {activeTargetUi.badge}
           </span>
         )}
         <span className="agent-pill-title">{title}</span>

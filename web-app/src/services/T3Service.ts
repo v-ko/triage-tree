@@ -1,4 +1,8 @@
 import { SERVER_BASE_URL } from "../config";
+import {
+  normalizeChatTarget,
+  type ActiveChatInfo,
+} from "../model/ActiveChatState";
 import type { AgentDisplayState, T3PendingRequest } from "../model/Agent";
 import {
   EMPTY_T3_CATALOG,
@@ -32,7 +36,7 @@ export { EMPTY_T3_CATALOG };
 export interface T3StatusUpdate {
   connected: boolean;
   environmentId?: string | null;
-  activeThreadId?: string | null;
+  activeChat?: ActiveChatInfo;
   catalog?: T3Catalog;
 }
 
@@ -82,6 +86,11 @@ interface T3StatusResponse {
   connected?: boolean;
   environment_id?: string | null;
   active_thread_id?: string | null;
+  active_chat?: {
+    target?: string;
+    thread_id?: string | null;
+    connected?: boolean;
+  };
   catalog?: T3Catalog;
 }
 
@@ -156,24 +165,31 @@ export class T3Service {
         const data = (await resp.json()) as T3StatusResponse;
         if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
         connected = Boolean(data.connected);
+        const activeChat: ActiveChatInfo | undefined = data.active_chat
+          ? {
+              target: normalizeChatTarget(data.active_chat.target),
+              threadId:
+                typeof data.active_chat.thread_id === "string" && data.active_chat.thread_id.trim()
+                  ? data.active_chat.thread_id.trim()
+                  : null,
+              connected: Boolean(data.active_chat.connected),
+            }
+          : undefined;
         this._onStatusUpdate?.({
           connected,
           environmentId: data.environment_id !== undefined ? (data.environment_id ?? null) : undefined,
-          activeThreadId:
-            data.active_thread_id !== undefined ? (data.active_thread_id ?? null) : undefined,
+          activeChat,
           catalog: data.catalog,
         });
       } else {
         this._onStatusUpdate?.({
           connected: false,
-          activeThreadId: null,
         });
       }
     } catch {
       if (this._stopped || gen !== this._generation || pollSeq !== this._pollSeq) return;
       this._onStatusUpdate?.({
         connected: false,
-        activeThreadId: null,
       });
     } finally {
       window.clearTimeout(timeoutId);

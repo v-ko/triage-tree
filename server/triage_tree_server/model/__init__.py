@@ -1,3 +1,7 @@
+from triage_tree_server.model.active_chat import (
+    ACTIVE_CHAT_STATE_ID,
+    ActiveChatState,
+)
 from triage_tree_server.model.agent import (
     UNPLACED_AGENTS_ROOT_ID,
     Agent,
@@ -36,7 +40,9 @@ from triage_tree_server.model.worktree import (
 )
 
 __all__ = [
+    "ACTIVE_CHAT_STATE_ID",
     "AGENT_ROOT_ID",
+    "ActiveChatState",
     "Agent",
     "BUFFER_ROOT_ID",
     "Comment",

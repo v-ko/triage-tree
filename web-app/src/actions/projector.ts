@@ -17,6 +17,7 @@ import {
 } from "../AppViewState";
 import type { ConfigStore } from "../ConfigStorage";
 import { TriageStore } from "../TriageStorage";
+import { ACTIVE_CHAT_STATE_ID, ActiveChatState } from "../model/ActiveChatState";
 import { Agent } from "../model/Agent";
 import { Comment } from "../model/Comment";
 import { Folder } from "../model/Folder";
@@ -111,6 +112,10 @@ export function mainProjection(
       } else if (entity instanceof OrgActivityStats) {
         appState.orgActivityCounts = entity.counts;
         appState.orgStatsLastSettledAt = entity.lastSettledAt;
+      } else if (entity instanceof ActiveChatState) {
+        appState.activeChatTarget = entity.target;
+        appState.activeChatThreadId = entity.threadId;
+        appState.activeChatConnected = entity.connected;
       }
     }
     appState.hasHydratedStore = true;
@@ -178,6 +183,10 @@ export function mainProjection(
       if (id === ORG_STATS_ID) {
         appState.orgActivityCounts = {};
         appState.orgStatsLastSettledAt = null;
+      }
+      if (id === ACTIVE_CHAT_STATE_ID) {
+        appState.activeChatThreadId = null;
+        appState.activeChatConnected = false;
       }
       continue;
     }
@@ -247,6 +256,10 @@ export function mainProjection(
     } else if (entity instanceof OrgActivityStats) {
       appState.orgActivityCounts = entity.counts;
       appState.orgStatsLastSettledAt = entity.lastSettledAt;
+    } else if (entity instanceof ActiveChatState) {
+      appState.activeChatTarget = entity.target;
+      appState.activeChatThreadId = entity.threadId;
+      appState.activeChatConnected = entity.connected;
     }
   }
 

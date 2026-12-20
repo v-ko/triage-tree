@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket
 
+from triage_tree_server.chat_targets import ActiveChatCoordinator
 from triage_tree_server.file_picker import pick_local_file
 from triage_tree_server.vii_client import open_thread_in_vii
 from triage_tree_server.routes.common import (
@@ -95,6 +96,7 @@ def build_router(
     t3_bridge: T3BridgeService | None = None,
     worktree_service: WorktreeService | None = None,
     worktree_lock: WorktreeLockService | None = None,
+    active_chat: ActiveChatCoordinator | None = None,
 ) -> APIRouter:
     router = APIRouter()
     wt_service = worktree_service or WorktreeService(storage.store)
@@ -105,6 +107,7 @@ def build_router(
         build_t3_router(
             storage,
             t3_bridge=t3_bridge,
+            active_chat=active_chat,
             open_desktop_link_fn=lambda deep_link: _open_t3_desktop_link(deep_link),
             open_vii_chat_fn=lambda *args, **kwargs: open_thread_in_vii(
                 *args, **kwargs

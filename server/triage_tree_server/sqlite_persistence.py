@@ -23,6 +23,7 @@ from sivkit.storage.in_memory_store import InMemoryStore
 from sivkit.storage.origin import Origin
 
 from triage_tree_server.model import (
+    ACTIVE_CHAT_STATE_ID,
     BUFFER_ROOT_ID,
     SUGGESTIONS_ROOT_ID,
     TREE_ROOT_ID,
@@ -80,7 +81,6 @@ def _make_t3_thread_dict(
         "pinned": False,
         "is_subagent": False,
         "is_running": False,
-        "active_in_t3": False,
         "context_used_tokens": None,
         "context_max_tokens": None,
         "snoozed_until": None,
@@ -1025,6 +1025,27 @@ def _migrate_legacy_rows(conn: sqlite3.Connection, db_path: Path) -> None:
             db_path,
         )
 
+    # Strip deprecated `active_in_t3` field from legacy T3Thread rows and purge any
+    # stray transient ActiveChatState rows before strict deserialization.
+    conn.execute("DELETE FROM entities WHERE id = ? OR type_name = 'ActiveChatState'", (ACTIVE_CHAT_STATE_ID,))
+    stripped_active = 0
+    for ent_id, raw_json in conn.execute(
+        "SELECT id, data_json FROM entities WHERE type_name = 'T3Thread'"
+    ).fetchall():
+        try:
+            data = json.loads(raw_json)
+        except Exception:
+            continue
+        if isinstance(data, dict) and "active_in_t3" in data:
+            data.pop("active_in_t3", None)
+            conn.execute(
+                "UPDATE entities SET data_json = ? WHERE id = ?",
+                (json.dumps(data, ensure_ascii=False), ent_id),
+            )
+            stripped_active += 1
+    if stripped_active:
+        log.info("Stripped legacy active_in_t3 from %d T3Thread row(s) in %s", stripped_active, db_path)
+
     _backfill_missing_default_fields(conn, db_path)
 
 
@@ -1129,6 +1150,8 @@ class SqlitePersistence:
         with self._conn:
             for change_data in delta.asdict().values():
                 entity_id = change_data[0]
+                if entity_id == ACTIVE_CHAT_STATE_ID:
+                    continue
                 if entity_id in self._failed_entity_ids:
                     log.warning(
                         "Refusing to overwrite/delete entity %s in SQLite because it failed to deserialize on load",
