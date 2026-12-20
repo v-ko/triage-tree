@@ -119,6 +119,7 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
     };
     bgUploadHandlerRef.current = handleUploadProjectBackground;
 
+    const isProject = draft.kind === "project";
     const effectiveDefaultT3Id = state.getEffectiveDefaultT3ProjectId();
     const effectiveDefaultT3Proj = effectiveDefaultT3Id
       ? (state.t3Catalog.projects.find((p) => p.id === effectiveDefaultT3Id) ?? null)
@@ -144,66 +145,70 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
 
     return (
       <>
-        <div className="detail-t3-project-row">
-          <span className="detail-t3-project-label">T3 Workspace</span>
-          <select
-            className="gcal-repeat-select"
-            data-detail-field="t3-workspace"
-            value={draft.t3ProjectId}
-            onChange={(e) => {
-              const val = e.target.value;
-              const nextEffWsId = val || effectiveDefaultT3Id;
-              const nextCandidates = getWorkspaceRepoCandidates(state, nextEffWsId);
-              const catalogHasWs = Boolean(
-                nextEffWsId && state.t3Catalog.projects.some((p) => p.id === nextEffWsId)
-              );
-              updateDraft((cur) => ({
-                ...cur,
-                t3ProjectId: val,
-                ...(catalogHasWs &&
-                cur.repoPath &&
-                !nextCandidates.some((c) => c.path === cur.repoPath)
-                  ? { repoPath: "" }
-                  : {}),
-              }));
-            }}
-          >
-            <option value="">
-              {effectiveDefaultT3Proj
-                ? `Default (${effectiveDefaultT3Proj.title})`
-                : "Default (T3 default)"}
-            </option>
-            {savedT3Missing && (
-              <option value={draft.t3ProjectId}>Saved ({draft.t3ProjectId})</option>
-            )}
-            {state.t3Catalog.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
-        </div>
+        {isProject && (
+          <>
+            <div className="detail-t3-project-row">
+              <span className="detail-t3-project-label">T3 Workspace</span>
+              <select
+                className="gcal-repeat-select"
+                data-detail-field="t3-workspace"
+                value={draft.t3ProjectId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const nextEffWsId = val || effectiveDefaultT3Id;
+                  const nextCandidates = getWorkspaceRepoCandidates(state, nextEffWsId);
+                  const catalogHasWs = Boolean(
+                    nextEffWsId && state.t3Catalog.projects.some((p) => p.id === nextEffWsId)
+                  );
+                  updateDraft((cur) => ({
+                    ...cur,
+                    t3ProjectId: val,
+                    ...(catalogHasWs &&
+                    cur.repoPath &&
+                    !nextCandidates.some((c) => c.path === cur.repoPath)
+                      ? { repoPath: "" }
+                      : {}),
+                  }));
+                }}
+              >
+                <option value="">
+                  {effectiveDefaultT3Proj
+                    ? `Default (${effectiveDefaultT3Proj.title})`
+                    : "Default (T3 default)"}
+                </option>
+                {savedT3Missing && (
+                  <option value={draft.t3ProjectId}>Saved ({draft.t3ProjectId})</option>
+                )}
+                {state.t3Catalog.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div className="detail-t3-project-row">
-          <span className="detail-t3-project-label">Git Repo</span>
-          <select
-            className="gcal-repeat-select"
-            data-detail-field="git-repo"
-            value={draft.repoPath}
-            onChange={(e) => {
-              const val = e.target.value;
-              updateDraft((cur) => ({ ...cur, repoPath: val }));
-            }}
-          >
-            <option value="">None</option>
-            {savedRepoMissing && <option value={draft.repoPath}>{draft.repoPath}</option>}
-            {repoCandidates.map((c) => (
-              <option key={c.path} value={c.path}>
-                {c.name} — {c.path}
-              </option>
-            ))}
-          </select>
-        </div>
+            <div className="detail-t3-project-row">
+              <span className="detail-t3-project-label">Git Repo</span>
+              <select
+                className="gcal-repeat-select"
+                data-detail-field="git-repo"
+                value={draft.repoPath}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateDraft((cur) => ({ ...cur, repoPath: val }));
+                }}
+              >
+                <option value="">None</option>
+                {savedRepoMissing && <option value={draft.repoPath}>{draft.repoPath}</option>}
+                {repoCandidates.map((c) => (
+                  <option key={c.path} value={c.path}>
+                    {c.name} — {c.path}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
 
         <div
           className={`detail-bg-section ${bgDropActive ? "drop-active" : ""}`}
@@ -232,7 +237,7 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
           }}
         >
           <div className="detail-bg-head">
-            <span className="detail-t3-project-label">Row Background</span>
+            <span className="detail-t3-project-label">Cover</span>
             <div className="detail-bg-actions">
               <input
                 ref={bgFileInputRef}
@@ -277,7 +282,7 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
           </div>
           {draft.background ? (
             <div
-              className="detail-bg-thumb row is-folder is-project has-bg"
+              className={`detail-bg-thumb row is-folder ${isProject ? "is-project" : ""} has-bg`}
               title="Click to adjust crop or opacity"
               onClick={openAdjustModal}
             >
@@ -295,7 +300,9 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
                 <div className="normal-title-line">
                   <span className="row-title-cluster">
                     <span className="chevron">▾</span>
-                    <span className="row-title">{draft.title.trim() || "Project"}</span>
+                    <span className="row-title">
+                      {draft.title.trim() || (isProject ? "Project" : "Folder")}
+                    </span>
                   </span>
                 </div>
               </div>
@@ -312,6 +319,7 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
           <ProjectBackgroundModal
             key={bgModal.key}
             projectTitle={draft.title.trim() || item.title}
+            isProject={isProject}
             imageUrl={triage.blobs.getUrl(bgModal.initial.blob)}
             initial={bgModal.initial}
             rowAspect={bgModal.rowAspect}

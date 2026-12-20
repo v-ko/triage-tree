@@ -70,7 +70,7 @@ export class FolderViewState extends ProjectedViewState {
     return this._data.t3_project_id || "";
   }
   get background(): FolderBackground | null {
-    return this.isProject ? normalizeFolderBackground(this._data.background) : null;
+    return normalizeFolderBackground(this._data.background);
   }
   get rank(): number {
     return this._data.rank;

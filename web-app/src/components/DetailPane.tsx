@@ -735,7 +735,7 @@ export const DetailPane: React.FC<{ state: AppViewState }> = observer(({ state }
                   </button>
                 ))}
               </div>
-              {draftIsProject && (
+              {draftIsFolder && (
                 <DetailProjectSection
                   key={`proj-${item.id}`}
                   state={state}

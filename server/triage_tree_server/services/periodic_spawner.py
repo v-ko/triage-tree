@@ -219,7 +219,7 @@ def spawn_periodic_items(store: InMemoryStore, today: str | None = None) -> int:
                     t3_project_id=tpl.t3_project_id,
                     background=(
                         dict(tpl.background)
-                        if tpl.is_project and isinstance(tpl.background, dict)
+                        if isinstance(tpl.background, dict)
                         else None
                     ),
                     private=tpl.private or host.private,

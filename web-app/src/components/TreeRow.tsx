@@ -183,7 +183,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const primaryAgent: AgentViewState | null = !isFolder ? (nodeAgents[0] ?? null) : null;
     const assigneeIsHuman = item.isAssigneeSelf;
     const isProjectFolder = item.nodeKind === "folder" && item.isProject;
-    const projectBg = isProjectFolder ? item.background : null;
+    const folderBg = isFolder ? item.background : null;
     const isPeriodicFolder = item.nodeKind === "folder" && item.isPeriodicSelf;
     const isPeriodicGroup = isPeriodicFolder && row.periodicTemplateChildCount > 0;
     const inPeriodicTemplate = row.inPeriodicTemplate;
@@ -319,7 +319,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           item.isRejected ? "is-rejected" : "",
           isFolder ? "is-folder" : "",
           isProjectFolder ? "is-project" : "",
-          projectBg ? "has-bg" : "",
+          folderBg ? "has-bg" : "",
           isPeriodicFolder ? "is-periodic-host" : "",
           isPeriodicGroup ? "is-periodic-group" : "",
           inPeriodicTemplate ? "in-periodic-template" : "",
@@ -502,19 +502,6 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
           setDropState(null);
         }}
       >
-        {projectBg && (
-          <div className="row-bg-layer" aria-hidden="true">
-            <div
-              className="row-bg-image"
-              style={buildRowBgImageStyle(
-                projectBg,
-                triage.blobs.getUrl(projectBg.blob),
-                state.themeResolvedMode
-              )}
-            />
-          </div>
-        )}
-
         {/* Left Excel-like selection gutter */}
         <div
           className="row-select-col"
@@ -556,6 +543,19 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
         >
           {isSel ? "✓" : String(rowIndex + 1)}
         </div>
+
+        {folderBg && (
+          <div className="row-bg-layer" aria-hidden="true">
+            <div
+              className="row-bg-image"
+              style={buildRowBgImageStyle(
+                folderBg,
+                triage.blobs.getUrl(folderBg.blob),
+                state.themeResolvedMode
+              )}
+            />
+          </div>
+        )}
 
         {/* Draggable item main area */}
         <div

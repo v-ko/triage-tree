@@ -1270,7 +1270,7 @@ def test_blob_upload_serve_and_project_background_persistence(tmp_path: Path) ->
         assert client.get("/api/blobs/00/0000000000000000.png").status_code == 404
         assert client.get("/api/blobs/00/not-an-image.txt").status_code == 404
 
-        # 4. Project folder persists background; plain folder strips it
+        # 4. Both Project folders and plain Folders persist background
         bg_payload = {
             "blob": blob_path,
             "pos_x": 50,
@@ -1291,14 +1291,14 @@ def test_blob_upload_serve_and_project_background_persistence(tmp_path: Path) ->
             "/api/folders",
             json={"title": "Plain Folder", "is_project": False, "background": bg_payload},
         ).json()
-        assert plain["background"] is None
+        assert plain["background"] == bg_payload
 
-    # 5. Restart app against same SQLite DB and verify Project background + blob survive
+    # 5. Restart app against same SQLite DB and verify Project + plain Folder backgrounds & blob survive
     app2 = create_app(data_dir=tmp_path, enable_t3_bridge=False)
     with TestClient(app2) as client2:
         folders = {f["id"]: f for f in client2.get("/api/folders").json()}
         assert folders[proj["id"]]["background"] == bg_payload
-        assert folders[plain["id"]]["background"] is None
+        assert folders[plain["id"]]["background"] == bg_payload
         assert client2.get(f"/api/blobs/{blob_path}").content == png_bytes
 
 

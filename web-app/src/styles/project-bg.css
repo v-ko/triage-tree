@@ -100,6 +100,9 @@
   z-index: 0;
   transition: opacity 0.14s ease;
 }
+.row-select-col + .row-bg-layer {
+  left: var(--row-select-col-width, 46px);
+}
 .row-bg-image {
   position: absolute;
   inset: 0;
@@ -186,23 +189,6 @@
 .row.has-bg.is-done:hover .row-bg-layer,
 .row.has-bg.is-blocked:hover .row-bg-layer {
   opacity: 0.72;
-}
-
-/* Left selection gutter: translucent over the full-row banner */
-.row.has-bg .row-select-col {
-  background: rgba(var(--row-bg-cloud-rgb), 0.42);
-  border-right-color: var(--row-bg-divider);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
-}
-.row.has-bg:hover .row-select-col {
-  background: rgba(var(--row-bg-cloud-rgb), 0.68);
-  color: var(--text-muted);
-}
-.row.has-bg.selected .row-select-col {
-  background: color-mix(in srgb, var(--bg-selected-gutter) 86%, transparent);
-  border-right-color: color-mix(in srgb, var(--drop) 45%, transparent);
-  color: var(--blue-text-strong);
 }
 
 /* Soft feathered theme-matched "cloud" halo behind the title + chevron cluster */

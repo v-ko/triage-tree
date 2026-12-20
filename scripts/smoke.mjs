@@ -3257,14 +3257,21 @@ async function run() {
           `(() => {
             const row = document.querySelector('#treePane .row[data-id="${wtProj.id}"].has-bg');
             const regularRow = document.querySelector('#treePane .row:not(.has-bg):not(.review-current)');
+            const bgLayer = row?.querySelector('.row-bg-layer');
+            const gutter = row?.querySelector('.row-select-col');
             const bgImg = row?.querySelector('.row-bg-image');
             const opacity = bgImg ? Number.parseFloat(bgImg.style.opacity || '1') : 1;
             const h = row ? row.getBoundingClientRect().height : 0;
             const regH = regularRow ? regularRow.getBoundingClientRect().height : 36;
+            const bgLeft = bgLayer ? bgLayer.getBoundingClientRect().left : -1;
+            const gutterRight = gutter ? gutter.getBoundingClientRect().right : -1;
             return Boolean(
               row &&
               Math.abs(h - regH) < 0.5 &&
               Math.abs(h - 36) <= 1 &&
+              bgLayer &&
+              gutter &&
+              bgLeft >= gutterRight - 0.5 &&
               bgImg &&
               bgImg.style.backgroundImage.includes('/api/blobs/') &&
               opacity > 0.1 &&
@@ -3272,7 +3279,7 @@ async function run() {
             );
           })()`
         ),
-      "Project row renders full-bleed transparent background banner at standard 36px height"
+      "Project row renders cover starting after selection column at standard 36px height"
     );
 
     // Reload page and confirm background persists from SivKit/SQLite + BlobStore
@@ -3315,7 +3322,119 @@ async function run() {
         ),
       "Project row background removed cleanly"
     );
-    step("12c. Project row background upload, framing modal, full-row render, reload persistence & remove");
+    // Plain folder cover support + root-level issue regular font-weight vs bold folder/project
+    const plainFolder = await apiJson("/api/folders", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Illustrated Plain Folder",
+        is_project: false,
+      }),
+    });
+    const rootIssue = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Root-level regular issue",
+      }),
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${plainFolder.id}"]') &&
+                   document.querySelector('#treePane .row[data-id="${rootIssue.id}"]'))`
+        ),
+      "Plain folder and root-level issue rendered in tree"
+    );
+    const rootWeights = await page.evaluate(`(() => {
+      const issueTitle = document.querySelector('#treePane .row[data-id="${rootIssue.id}"] .row-title');
+      const folderTitle = document.querySelector('#treePane .row[data-id="${plainFolder.id}"] .row-title');
+      const projTitle = document.querySelector('#treePane .row[data-id="${wtProj.id}"] .row-title');
+      return {
+        issueWeight: Number.parseInt(getComputedStyle(issueTitle).fontWeight, 10),
+        folderWeight: Number.parseInt(getComputedStyle(folderTitle).fontWeight, 10),
+        projWeight: Number.parseInt(getComputedStyle(projTitle).fontWeight, 10),
+      };
+    })()`);
+    assert.equal(rootWeights.issueWeight, 400, "Root-level issue title must use regular font-weight");
+    assert.equal(rootWeights.folderWeight, 600, "Folder title must be bold");
+    assert.equal(rootWeights.projWeight, 600, "Project title must be bold");
+
+    await page.evaluate(`(() => {
+      const row = document.querySelector('#treePane .row[data-id="${plainFolder.id}"] .row-main');
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.detail-pane .detail-bg-section input[type="file"]')) &&
+           !document.querySelector('.detail-pane [data-detail-field="t3-workspace"]') &&
+           !document.querySelector('.detail-pane [data-detail-field="git-repo"]')`
+        ),
+      "Plain folder DetailPane shows Cover section without Project workspace/repo fields"
+    );
+    await page.evaluate(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 80;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#2d4a3e';
+      ctx.fillRect(0, 0, 160, 80);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      const file = new File([blob], 'folder-cover.png', { type: 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const input = document.querySelector('.detail-pane .detail-bg-section input[type="file"]');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('.bg-framing-modal .bg-live-row-preview-wrap .row.has-bg')) &&
+           !document.querySelector('.bg-framing-modal .project-worktree-badges')`
+        ),
+      "Folder cover modal opened without Project worktree preview badge"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.bg-framing-modal button')].find(
+        (b) => b.textContent.trim() === 'Apply'
+      );
+      if (!btn) throw new Error('Apply button not found');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('.bg-framing-modal') &&
+           Boolean(document.querySelector('.detail-pane .detail-bg-thumb.has-bg'))`
+        ),
+      "Folder cover framing modal applied"
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('.detail-pane .detail-footer button')].find(
+        (b) => b.textContent.trim().startsWith('Save')
+      );
+      if (!btn || btn.disabled) throw new Error('Save button not enabled for plain folder cover');
+      btn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `(() => {
+            const row = document.querySelector('#treePane .row[data-id="${plainFolder.id}"].has-bg:not(.is-project)');
+            const bgLayer = row?.querySelector('.row-bg-layer');
+            const gutter = row?.querySelector('.row-select-col');
+            return Boolean(
+              row &&
+              bgLayer &&
+              gutter &&
+              bgLayer.getBoundingClientRect().left >= gutter.getBoundingClientRect().right - 0.5 &&
+              row.querySelector('.row-bg-image')?.style.backgroundImage.includes('/api/blobs/')
+            );
+          })()`
+        ),
+      "Plain folder renders cover starting after selection column"
+    );
+    step("12c. Project & folder cover upload, non-gutter render, root issue weight, reload & remove");
 
     // 12d. Theme switching (Light / Dark / Auto) via SettingsModal & persistence across reload
     await page.click('button[aria-label="Settings"]');

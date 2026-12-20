@@ -150,8 +150,8 @@
   flex-shrink: 0;
 }
 .tree-col-hdr-gutter {
-  width: 46px;
-  min-width: 46px;
+  width: var(--row-select-col-width, 46px);
+  min-width: var(--row-select-col-width, 46px);
   height: 100%;
   border-right: 1px solid var(--border-light);
   flex-shrink: 0;
@@ -339,8 +339,8 @@
 .row.review-current:hover { background: var(--blue-bg); }
 
 .row-select-col {
-  width: 46px;
-  min-width: 46px;
+  width: var(--row-select-col-width, 46px);
+  min-width: var(--row-select-col-width, 46px);
   border-right: 1px solid var(--border-light);
   background: var(--bg-chrome);
   display: flex;
@@ -579,7 +579,6 @@
 }
 .row-title.is-editable { cursor: text; }
 .row-title.is-editable:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
-.row.depth-0 .row-title,
 .row.is-folder .row-title { font-weight: 600; }
 .project-lobby-agents {
   display: inline-flex;
@@ -836,7 +835,7 @@
   outline: none;
   user-select: text;
 }
-.row.depth-0 .inline-input { font-weight: 600; }
+.row.is-folder .inline-input { font-weight: 600; }
 .row.review-current .inline-input {
   font-size: 24px;
   font-weight: 600;

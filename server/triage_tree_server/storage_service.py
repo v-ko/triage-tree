@@ -502,7 +502,7 @@ class StorageService:
             "leeway_since": None if periodic_flag else eff_leeway_since,
             "depends_on": list(depends_on or []),
             "t3_project_id": t3_project_id,
-            "background": dict(background) if project_flag and isinstance(background, dict) else None,
+            "background": dict(background) if isinstance(background, dict) else None,
             "private": private,
             "archived_at": archived_at,
             "rank": self.next_rank(parent_id, prepend=prepend),

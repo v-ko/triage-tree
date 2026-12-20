@@ -144,7 +144,7 @@ export class Folder extends TreeNode<FolderData> {
       leeway_since: periodicFlag ? null : (opts.leewaySince ?? null),
       depends_on: opts.dependsOn ? [...opts.dependsOn] : [],
       t3_project_id: opts.t3ProjectId ?? null,
-      background: projectFlag ? normalizeFolderBackground(opts.background) : null,
+      background: normalizeFolderBackground(opts.background),
       private: opts.isPrivate ?? false,
       archived_at: opts.archivedAt ?? null,
       metadata: { ...(opts.metadata ?? {}) },

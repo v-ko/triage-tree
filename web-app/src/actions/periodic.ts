@@ -224,7 +224,7 @@ class PeriodicActions {
             leewaySince: null,
             dependsOn: tpl.dependsOn.map((d) => idMap.get(d) ?? d),
             t3ProjectId: tpl.t3ProjectId,
-            background: tpl.isProject && tpl.background ? { ...tpl.background } : null,
+            background: tpl.background ? { ...tpl.background } : null,
             isPrivate: tpl.isPrivate || host.isPrivate,
             metadata: { ...tpl.metadata, "periodic-host": host.id, "periodic-occ": occIso },
           });

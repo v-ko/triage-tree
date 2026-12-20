@@ -13,6 +13,7 @@ import { sampleBandToneAndDim } from "../services/backgroundImagePrep";
 
 export interface ProjectBackgroundModalProps {
   projectTitle: string;
+  isProject?: boolean;
   imageUrl: string;
   initial: FolderBackground;
   rowAspect?: number;
@@ -23,6 +24,7 @@ export interface ProjectBackgroundModalProps {
 
 export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
   projectTitle,
+  isProject = true,
   imageUrl,
   initial,
   rowAspect = DEFAULT_ROW_BANNER_ASPECT,
@@ -210,7 +212,7 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
       className="settings-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Project row background framing"
+      aria-label={isProject ? "Project cover framing" : "Folder cover framing"}
       onClick={onCancel}
     >
       <div
@@ -219,7 +221,9 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="settings-modal-header">
-          <span className="settings-modal-title">Project Row Background</span>
+          <span className="settings-modal-title">
+            {isProject ? "Project Cover" : "Folder Cover"}
+          </span>
           <button
             type="button"
             className="panel-close-btn"
@@ -249,7 +253,7 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
                 ref={imgRef}
                 className="bg-crop-source-img"
                 src={imageUrl}
-                alt="Project background source"
+                alt="Folder cover source"
                 crossOrigin="anonymous"
                 draggable={false}
                 onLoad={handleImageLoad}
@@ -276,28 +280,32 @@ export const ProjectBackgroundModal: React.FC<ProjectBackgroundModalProps> = ({
           <div>
             <span className="detail-label">Row Preview</span>
             <div className="bg-live-row-preview-wrap">
-              <div className="row depth-0 is-folder is-project has-bg">
+              <div className={`row is-folder ${isProject ? "is-project" : ""} has-bg`}>
+                <div className="row-select-col" style={{ color: "var(--text-faded)" }}>
+                  1
+                </div>
                 <div className="row-bg-layer" aria-hidden="true">
                   <div
                     className="row-bg-image"
                     style={buildRowBgImageStyle(bg, imageUrl, themeMode)}
                   />
                 </div>
-                <div className="row-select-col" style={{ color: "var(--text-faded)" }}>
-                  1
-                </div>
                 <div className="row-main" style={{ paddingLeft: 12, cursor: "default" }}>
                   <div className="normal-title-line">
                     <span className="row-title-cluster">
                       <span className="chevron">▾</span>
-                      <span className="row-title">{projectTitle || "Project"}</span>
-                    </span>
-                    <div className="project-worktree-badges">
-                      <span className="project-wt-badge is-primary">
-                        <span className="project-wt-glyph">⎇</span>
-                        <span className="project-wt-label">main</span>
+                      <span className="row-title">
+                        {projectTitle || (isProject ? "Project" : "Folder")}
                       </span>
-                    </div>
+                    </span>
+                    {isProject && (
+                      <div className="project-worktree-badges">
+                        <span className="project-wt-badge is-primary">
+                          <span className="project-wt-glyph">⎇</span>
+                          <span className="project-wt-label">main</span>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="row-tomatoes-col disabled" />

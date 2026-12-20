@@ -267,7 +267,7 @@ class DetailActions {
         leewaySince: isPeriodicFlag ? null : nextDueSince,
         dependsOn: existingDeps,
         t3ProjectId: isProjectFlag ? draft.t3ProjectId.trim() || null : null,
-        background: isProjectFlag ? normalizeFolderBackground(draft.background) : null,
+        background: normalizeFolderBackground(draft.background),
         isPrivate: draft.isPrivate,
         archivedAt: existing.archivedAt,
         metadata: cleanMeta,
