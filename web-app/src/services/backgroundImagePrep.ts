@@ -166,6 +166,35 @@ export async function prepareBannerImageForUpload(
   }
 }
 
+export async function fetchImageAsPngBlob(imageUrl: string): Promise<Blob> {
+  const res = await fetch(imageUrl);
+  if (!res.ok) {
+    throw new Error(`Failed to load cover image (${res.status}).`);
+  }
+  const blob = await res.blob();
+  if (blob.type === "image/png") {
+    return blob;
+  }
+  const loaded = await loadImageElement(blob);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = loaded.width;
+    canvas.height = loaded.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Could not convert cover image to PNG.");
+    }
+    ctx.drawImage(loaded.img, 0, 0, loaded.width, loaded.height);
+    const png = await canvasToBlob(canvas, "image/png", 1);
+    if (!png) {
+      throw new Error("Could not encode cover image as PNG.");
+    }
+    return png;
+  } finally {
+    loaded.dispose();
+  }
+}
+
 export function measureTreeRowAspect(itemId?: string): number {
   if (itemId) {
     const escaped =

@@ -598,9 +598,21 @@ async function run() {
       "Unbound Project must not display any worktree badge"
     );
 
+    const selectTreeRow = async (id) => {
+      const alreadySole = await page.evaluate(`(() => {
+        const sel = document.querySelectorAll('#treePane .row.selected');
+        return sel.length === 1 && sel[0].getAttribute('data-id') === ${JSON.stringify(id)};
+      })()`);
+      if (!alreadySole) {
+        await page.click(`#treePane .row[data-id="${id}"] .row-main`);
+      } else {
+        await page.evaluate(`document.getElementById('treePane')?.focus({ preventScroll: true })`);
+      }
+    };
+
     // 3. Auto-add live new T3 chat to Buffer (even when a Project bound to the same t3_project_id
     //    is present and selected — Bug fciit8e0 regression), plus dismiss + undo/redo!
-    await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
+    await selectTreeRow(projectId);
     await waitFor(
       () => page.evaluate(`document.querySelector('#treePane .row[data-id="${projectId}"]')?.classList.contains('selected')`),
       "Smoke Project selected"
@@ -670,7 +682,7 @@ async function run() {
 
     // 4. Child creation via N, empty Escape cancellation, inline rename + undo/redo
     const createChildUnderProject = async (title) => {
-      await page.click(`#treePane .row[data-id="${projectId}"] .row-main`);
+      await selectTreeRow(projectId);
       await page.press("n");
       await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane input.inline-input'))`), "inline input");
       await page.type(title);
@@ -729,7 +741,7 @@ async function run() {
     await waitFor(() => page.evaluate(`!document.querySelector('.detail-pane')`), "DetailPane closed");
 
     // Non-Latin E opens DetailPane & focuses Title, non-Latin Ctrl+S saves & closes, and Ctrl+S is suppressed globally on the page
-    await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
+    await selectTreeRow(taskA);
     await page.press("у", { code: "KeyE" });
     await waitFor(
       () => page.evaluate(`document.activeElement?.id === 'detailTitle'`),
@@ -781,7 +793,7 @@ async function run() {
 
     // Pamet-style multi-note paste (\n\n delimiter) creates ordered child items under selected parent,
     // preserves single-newline note bodies, selects all pasted items, ignores pastes inside inputs, and undoes atomically
-    await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
+    await selectTreeRow(taskB);
     const pasteCountBefore = await page.evaluate(`document.querySelectorAll('#treePane .row').length`);
     await page.evaluate(`(() => {
       const dt = new DataTransfer();
@@ -850,6 +862,25 @@ async function run() {
       0,
       "Clicking already-selected gutter clears selection"
     );
+    // Second single-click on row main area (outside title) also deselects sole selected row
+    await page.evaluate(`(() => {
+      const main = document.querySelector('#treePane .row[data-id="${taskA}"] .row-main');
+      main.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    })()`);
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#treePane .row.selected').length`),
+      1,
+      "First click on row main area selects it"
+    );
+    await page.evaluate(`(() => {
+      const main = document.querySelector('#treePane .row[data-id="${taskA}"] .row-main');
+      main.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    })()`);
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#treePane .row.selected').length`),
+      0,
+      "Second single-click on already-selected row main area clears selection"
+    );
 
     // Status menu: set taskA -> QA needed, taskB -> Ready
     const setStatusViaMenu = async (rowId, label) => {
@@ -909,7 +940,7 @@ async function run() {
     assert.ok(spreadPair[0] > spreadPair[1] && spreadPair[0] / spreadPair[1] > 2.05);
 
     // Hot (h) on taskB, Freeze (f) then unfreeze on taskC, Private (p) on taskC + header hide/show toggle
-    await page.click(`#treePane .row[data-id="${taskB}"] .row-main`);
+    await selectTreeRow(taskB);
     await page.press("h");
     await waitFor(() => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskB}"]')?.classList.contains('is-hot')`), "taskB hot");
     const hotSelectedStyle = await page.evaluate(`(() => {
@@ -952,7 +983,7 @@ async function run() {
       () => page.evaluate(`!document.querySelector('.linking-banner') && document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-blocked')`),
       "taskC blocked by taskA"
     );
-    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await selectTreeRow(taskC);
     await waitFor(
       () => page.evaluate(`document.querySelectorAll('.dep-arrows-overlay path').length > 0`),
       "dependency arrow SVG rendered"
@@ -1044,7 +1075,7 @@ async function run() {
     );
 
     // Add a template child under taskC -> taskC becomes a Periodic schedule group (badge count, no inline Leeway/Imp bars)
-    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await selectTreeRow(taskC);
     await page.press("n");
     await waitFor(() => page.evaluate(`Boolean(document.querySelector('#treePane .inline-input'))`), "inline input for template child");
     await page.type("Check changelog");
@@ -1157,7 +1188,7 @@ async function run() {
       () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${tplChildId}"]')`),
       "template child deleted"
     );
-    await page.click(`#treePane .row[data-id="${taskC}"] .row-main`);
+    await selectTreeRow(taskC);
     await page.press("a");
     await waitFor(
       () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${taskC}"]')?.classList.contains('is-periodic-host')`),
@@ -1348,7 +1379,7 @@ async function run() {
     // Transfer selection from the tree to the Buffer, then delete and restore the note.
     const taskARow = `#treePane .row[data-id="${taskA}"]`;
     const bufNoteCard = `.buffer-list [data-buffer-entity-id="${bufNoteId}"]`;
-    await page.click(`${taskARow} .row-main`);
+    await selectTreeRow(taskA);
     await waitFor(
       () => page.evaluate(`document.querySelector('${taskARow} .row-select-col')?.textContent === '✓'`),
       "tree row selected before selecting the Buffer note"
@@ -1597,7 +1628,7 @@ async function run() {
       "buffer note dragged directly into tree preserving ID"
     );
     // Delete that extra dragged note via Delete hotkey to keep tree tidy
-    await page.click(`#treePane .row[data-id="${directBufId}"] .row-main`);
+    await selectTreeRow(directBufId);
     await page.press("Delete");
     await waitFor(() => page.evaluate(`!document.querySelector('#treePane .row[data-id="${directBufId}"]')`), "deleted dragged note");
 
@@ -1869,7 +1900,7 @@ async function run() {
       }
     })()`);
     // Select taskA via row click, focus Threshold slider, then press Ctrl+C -> must still copy taskA ref!
-    await page.click(`#treePane .row[data-id="${taskA}"] .row-main`);
+    await selectTreeRow(taskA);
     await waitFor(
       () => page.evaluate(`document.querySelector('#treePane .row[data-id="${taskA}"]')?.classList.contains('selected')`),
       "taskA selected in tree"
@@ -2167,7 +2198,7 @@ async function run() {
     );
 
     // Clean up temporary Prism Epic subtree before continuing smoke checks
-    await page.click(`#treePane .row[data-id="${prismFolder}"] .row-main`);
+    await selectTreeRow(prismFolder);
     await page.press("Delete");
     await waitFor(
       () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${prismFolder}"]')`),
@@ -3240,9 +3271,48 @@ async function run() {
       () =>
         page.evaluate(
           `!document.querySelector('.bg-framing-modal') &&
-           Boolean(document.querySelector('.detail-pane .detail-bg-thumb.has-bg'))`
+           Boolean(document.querySelector('.detail-pane .detail-bg-thumb.has-bg')) &&
+           [...document.querySelectorAll('.detail-pane .detail-bg-section button')].some(
+             (b) => b.textContent.trim() === 'Copy'
+           )`
         ),
-      "Framing modal closed and DetailPane shows live background thumbnail"
+      "Framing modal closed and DetailPane shows live background thumbnail + Copy button"
+    );
+    // Verify Copy button writes a PNG ClipboardItem and shows Copied feedback
+    await page.evaluate(`(() => {
+      window.__copiedCoverTypes = null;
+      const origWrite = navigator.clipboard?.write?.bind(navigator.clipboard);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          ...navigator.clipboard,
+          write: async (items) => {
+            window.__copiedCoverTypes = items.flatMap((it) => it.types);
+            const first = items[0];
+            if (first && first.types.includes('image/png')) {
+              const blob = await first.getType('image/png');
+              window.__copiedCoverSize = blob.size;
+            }
+          },
+          __origWrite: origWrite,
+        },
+      });
+      const copyBtn = [...document.querySelectorAll('.detail-pane .detail-bg-section button')].find(
+        (b) => b.textContent.trim() === 'Copy'
+      );
+      copyBtn.click();
+    })()`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Array.isArray(window.__copiedCoverTypes) &&
+           window.__copiedCoverTypes.includes('image/png') &&
+           window.__copiedCoverSize > 0 &&
+           [...document.querySelectorAll('.detail-pane .detail-bg-section button')].some(
+             (b) => b.textContent.trim() === 'Copied'
+           )`
+        ),
+      "Cover Copy button wrote PNG image to clipboard and flashed Copied feedback"
     );
     await page.evaluate(`(() => {
       const btn = [...document.querySelectorAll('.detail-pane .detail-footer button')].find(

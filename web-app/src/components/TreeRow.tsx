@@ -588,6 +588,14 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               treeActions.selectRange(state, state.rangeAnchorId, item.id);
             } else if (e.ctrlKey || e.metaKey) {
               treeActions.toggleSelect(state, item.id);
+            } else if (
+              e.detail <= 1 &&
+              !state.reviewMode &&
+              state.selectedId === item.id &&
+              state.selectedIds.size === 1 &&
+              !(e.target as HTMLElement).closest(".row-props-hint")
+            ) {
+              treeActions.clearSelection(state);
             } else {
               treeActions.selectSingle(state, item.id);
             }

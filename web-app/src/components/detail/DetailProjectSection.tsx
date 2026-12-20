@@ -6,6 +6,7 @@ import { triage } from "../../facade";
 import type { FolderBackground } from "../../model/Folder";
 import { buildRowBgImageStyle } from "../../model/folderBackground";
 import {
+  fetchImageAsPngBlob,
   measureTreeRowAspect,
   prepareBannerImageForUpload,
 } from "../../services/backgroundImagePrep";
@@ -24,6 +25,8 @@ export interface DetailProjectSectionProps {
 export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observer(
   ({ state, item, draft, resetToken, updateDraft, onBgModalOpenChange }) => {
     const [bgUploading, setBgUploading] = useState(false);
+    const [bgCopying, setBgCopying] = useState(false);
+    const [bgCopied, setBgCopied] = useState(false);
     const [bgError, setBgError] = useState<string | null>(null);
     const [bgDropActive, setBgDropActive] = useState(false);
     const [bgModal, setBgModal] = useState<{
@@ -33,6 +36,7 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
     } | null>(null);
 
     const bgFileInputRef = useRef<HTMLInputElement | null>(null);
+    const bgCopiedTimerRef = useRef<number | null>(null);
     const bgModalOpenRef = useRef<boolean>(false);
     const bgUploadSeqRef = useRef<number>(0);
     const mountedRef = useRef<boolean>(true);
@@ -51,6 +55,10 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
       return () => {
         mountedRef.current = false;
         bgUploadSeqRef.current += 1;
+        if (bgCopiedTimerRef.current !== null) {
+          window.clearTimeout(bgCopiedTimerRef.current);
+          bgCopiedTimerRef.current = null;
+        }
         onBgModalOpenChangeRef.current(false);
       };
     }, []);
@@ -59,6 +67,12 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
       if (resetToken === 0) return;
       bgUploadSeqRef.current += 1;
       setBgUploading(false);
+      setBgCopying(false);
+      setBgCopied(false);
+      if (bgCopiedTimerRef.current !== null) {
+        window.clearTimeout(bgCopiedTimerRef.current);
+        bgCopiedTimerRef.current = null;
+      }
       setBgModal(null);
     }, [resetToken]);
 
@@ -141,6 +155,49 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
         initial: { ...draft.background },
         rowAspect: measureTreeRowAspect(item.id),
       });
+    };
+
+    const handleCopyBackground = async () => {
+      if (!draft.background || bgCopying) return;
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.clipboard?.write ||
+        typeof ClipboardItem === "undefined"
+      ) {
+        setBgError("Clipboard image copy is unavailable in this browser context.");
+        return;
+      }
+      setBgCopying(true);
+      setBgError(null);
+      try {
+        const imageUrl = triage.blobs.getUrl(draft.background.blob);
+        const pngBlobPromise = fetchImageAsPngBlob(imageUrl);
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ "image/png": pngBlobPromise }),
+          ]);
+        } catch {
+          const pngBlob = await pngBlobPromise;
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+        }
+        if (!mountedRef.current) return;
+        setBgCopied(true);
+        if (bgCopiedTimerRef.current !== null) {
+          window.clearTimeout(bgCopiedTimerRef.current);
+        }
+        bgCopiedTimerRef.current = window.setTimeout(() => {
+          bgCopiedTimerRef.current = null;
+          if (mountedRef.current) setBgCopied(false);
+        }, 1800);
+      } catch (err) {
+        if (mountedRef.current) {
+          setBgError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (mountedRef.current) {
+          setBgCopying(false);
+        }
+      }
     };
 
     return (
@@ -267,6 +324,15 @@ export const DetailProjectSection: React.FC<DetailProjectSectionProps> = observe
                     onClick={openAdjustModal}
                   >
                     Adjust…
+                  </button>
+                  <button
+                    type="button"
+                    className={`detail-chip ${bgCopied ? "active-green" : ""}`}
+                    disabled={bgUploading || bgCopying}
+                    title="Copy cover image to clipboard"
+                    onClick={() => void handleCopyBackground()}
+                  >
+                    {bgCopying ? "Copying…" : bgCopied ? "Copied" : "Copy"}
                   </button>
                   <button
                     type="button"
