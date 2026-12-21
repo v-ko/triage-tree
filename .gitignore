@@ -19,3 +19,7 @@ build/
 *.db-wal
 *.db-shm
 work-log.md
+
+# Local untracked plans & Guided Review walkthroughs
+/planning-docs/
+/reviews/

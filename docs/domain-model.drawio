@@ -1,0 +1,496 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="triage-tree-model-generator" modified="2026-12-17T00:00:00.000Z" agent="generate_model_diagram.py" version="24.0.0" type="device">
+  <diagram id="triage-tree-domain-model" name="Domain Model">
+    <mxGraphModel dx="1420" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1920" pageHeight="1450" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="header_banner" parent="1" value="&lt;b&gt;TriageTree — SivKit Domain Model (Current State)&lt;/b&gt;&lt;br/&gt;&lt;span style='font-size:11px;color:#475569'&gt;Solid hollow-triangle = extends &amp;nbsp;|&amp;nbsp; &lt;span style='color:#2563eb'&gt;Blue solid&lt;/span&gt; = parent_id containment &amp;nbsp;|&amp;nbsp; &lt;span style='color:#7c3aed'&gt;Purple dashed&lt;/span&gt; = ID reference &amp;nbsp;|&amp;nbsp; &lt;span style='color:#dc2626'&gt;&lt;b&gt;Red dashed&lt;/b&gt;&lt;/span&gt; = weak string link / no delete cascade (issue tflsfwi3)&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=16;spacingRight=16;fillColor=#f8fafc;strokeColor=#cbd5e1;fontSize=15;fontColor=#0f172a;" vertex="1">
+          <mxGeometry x="40" y="20" width="1845" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_base" parent="1" value="&lt;b&gt;SivKit Base Hierarchy&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#1e293b;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="40" y="100" width="540" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_roots" parent="1" value="&lt;b&gt;Virtual Root parent_id Constants&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#1e293b;fontSize=12;dashed=1;dashPattern=6 4;container=0;" vertex="1">
+          <mxGeometry x="610" y="100" width="1275" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_core" parent="1" value="&lt;b&gt;Core Tree Domain (Exportable Issue Model)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#eff6ff;strokeColor=#93c5fd;fontColor=#1d4ed8;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="40" y="290" width="1055" height="575" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_kanban" parent="1" value="&lt;b&gt;Kanban Board (Current Model — Issue tflsfwi3)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#fef2f2;strokeColor=#fca5a5;fontColor=#b91c1c;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="1120" y="290" width="440" height="575" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_meta" parent="1" value="&lt;b&gt;Suggestions, Stats &amp;amp; Config&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#f5f3ff;strokeColor=#c4b5fd;fontColor=#6d28d9;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="1585" y="290" width="300" height="575" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_agents" parent="1" value="&lt;b&gt;Agents &amp;amp; T3 Threads&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#ecfdf5;strokeColor=#6ee7b7;fontColor=#047857;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="40" y="895" width="665" height="465" as="geometry" />
+        </mxCell>
+        <mxCell id="grp_worktrees" parent="1" value="&lt;b&gt;Worktrees &amp;amp; Lock Queue (Machine-Local)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#fffbeb;strokeColor=#fcd34d;fontColor=#b45309;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="730" y="895" width="1155" height="465" as="geometry" />
+        </mxCell>
+        <mxCell id="root_tree" parent="1" value="&lt;b&gt;__tree_root__&lt;/b&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#334155;fontFamily=monospace;fontSize=11;" vertex="1">
+          <mxGeometry x="650" y="165" width="195" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="root_buffer" parent="1" value="&lt;b&gt;__buffer_root__&lt;/b&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#334155;fontFamily=monospace;fontSize=11;" vertex="1">
+          <mxGeometry x="895" y="165" width="195" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="root_unplaced" parent="1" value="&lt;b&gt;__unplaced_agents__&lt;/b&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#334155;fontFamily=monospace;fontSize=11;" vertex="1">
+          <mxGeometry x="1125" y="165" width="225" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="root_kanban" parent="1" value="&lt;b&gt;__kanban_root__&lt;/b&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#334155;fontFamily=monospace;fontSize=11;" vertex="1">
+          <mxGeometry x="1385" y="165" width="200" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="root_suggestions" parent="1" value="&lt;b&gt;__suggestions_root__&lt;/b&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#334155;fontFamily=monospace;fontSize=11;" vertex="1">
+          <mxGeometry x="1620" y="165" width="220" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Entity" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«sivkit base»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Entity&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="65" y="145" width="215" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Entity_fields" parent="cls_Entity" value="&lt;b&gt;id&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;parent_id&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="215" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_TreeNode" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«abstract»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;TreeNode&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="330" y="145" width="225" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_TreeNode_fields" parent="cls_TreeNode" value="&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="225" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Folder" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«Folder | Project | Periodic»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Folder&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="65" y="340" width="295" height="362" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Folder_fields" parent="cls_Folder" value="&lt;b&gt;title&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;description&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;is_project&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;is_periodic&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;period&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;period_days&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;period_anchor&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;done&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;importance&lt;/b&gt;: float | None&lt;br/&gt;&lt;b&gt;frozen&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;leeway_until&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;leeway_since&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;depends_on&lt;/b&gt;: list[str] &lt;span style=&quot;color:#64748b&quot;&gt;// node IDs&lt;/span&gt;&lt;br/&gt;&lt;b&gt;t3_project_id&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;background&lt;/b&gt;: dict[str, Any] | None&lt;br/&gt;&lt;b&gt;private&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;archived_at&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;metadata&lt;/b&gt;: dict[str, str]" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="295" height="322" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_TaskItem" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«Issue / Task»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;TaskItem&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#bfdbfe;strokeColor=#1d4ed8;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="440" y="340" width="295" height="311" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_TaskItem_fields" parent="cls_TaskItem" value="&lt;b&gt;title&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;description&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;status&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;importance&lt;/b&gt;: float | None&lt;br/&gt;&lt;b&gt;tomatoes&lt;/b&gt;: int&lt;br/&gt;&lt;b&gt;frozen&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;leeway_until&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;leeway_since&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;depends_on&lt;/b&gt;: list[str] &lt;span style=&quot;color:#64748b&quot;&gt;// node IDs&lt;/span&gt;&lt;br/&gt;&lt;b&gt;human_assignee&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;last_assignee_name&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;private&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;archived_at&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;external_ref&lt;/b&gt;: dict[str, Any] | None&lt;br/&gt;&lt;b&gt;metadata&lt;/b&gt;: dict[str, str]" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="295" height="271" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Note" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«Buffer / Tree / Ref»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Note&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="815" y="340" width="255" height="158" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Note_fields" parent="cls_Note" value="&lt;b&gt;content&lt;/b&gt;: dict[str, Any] &lt;span style=&quot;color:#64748b&quot;&gt;// {text, url}&lt;/span&gt;&lt;br/&gt;&lt;b&gt;style&lt;/b&gt;: dict[str, Any]&lt;br/&gt;&lt;b&gt;metadata&lt;/b&gt;: dict[str, Any]&lt;br/&gt;&lt;b&gt;modified_at&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;private&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;archived_at&lt;/b&gt;: str | None" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="255" height="118" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Comment" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«attached comment»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Comment&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="815" y="595" width="255" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Comment_fields" parent="cls_Comment" value="&lt;b&gt;body&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;author&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;modified_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="255" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_KanbanColumn" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«Board Column»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;KanbanColumn&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fee2e2;strokeColor=#dc2626;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1150" y="340" width="255" height="107" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_KanbanColumn_fields" parent="cls_KanbanColumn" value="&lt;b&gt;title&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="255" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_KanbanCard" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«Linked OR Standalone»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;KanbanCard&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fecaca;strokeColor=#dc2626;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1150" y="505" width="375" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_KanbanCard_fields" parent="cls_KanbanCard" value="&lt;span style=&quot;color:#b91c1c&quot;&gt;&lt;b&gt;title&lt;/b&gt;: str // snapshot copy of TaskItem.title&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#b91c1c&quot;&gt;&lt;b&gt;notes&lt;/b&gt;: str // &amp;quot;task:&amp;lt;id&amp;gt;&amp;quot; string link!&lt;/span&gt;&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="375" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Suggestion" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«SivKit Delta»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Suggestion&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1610" y="340" width="250" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Suggestion_fields" parent="cls_Suggestion" value="&lt;b&gt;delta_json&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;note&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="250" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_OrgActivityStats" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«singleton»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;OrgActivityStats&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1610" y="515" width="250" height="107" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_OrgActivityStats_fields" parent="cls_OrgActivityStats" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = org-activity-stats&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;counts&lt;/b&gt;: dict[str, int]&lt;br/&gt;&lt;b&gt;last_settled_at&lt;/b&gt;: str | None" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="250" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_UserSettings" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«ConfigStore singleton»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;UserSettings&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1610" y="660" width="250" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_UserSettings_fields" parent="cls_UserSettings" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = user-settings&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;thread_open_target&lt;/b&gt;: ThreadOpenTarget&lt;br/&gt;&lt;b&gt;theme_preference&lt;/b&gt;: ThemePreference&lt;br/&gt;&lt;b&gt;default_t3_project_id&lt;/b&gt;: str | None" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="250" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Agent" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«Agent base»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Agent&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#d1fae5;strokeColor=#059669;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="65" y="945" width="260" height="158" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_Agent_fields" parent="cls_Agent" value="&lt;b&gt;name&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;display_state&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;pending_dispatch&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;metadata&lt;/b&gt;: dict[str, Any]&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="260" height="118" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_T3Thread" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«id = t3 thread_id»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;T3Thread&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#a7f3d0;strokeColor=#047857;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="395" y="945" width="285" height="345" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_T3Thread_fields" parent="cls_T3Thread" value="&lt;b&gt;environment_id&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;t3_project_id&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;worktree_path&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;branch&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;raw_status&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;settled&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;unread&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;archived&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;pinned&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;is_subagent&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;is_running&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;active_in_t3&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;context_used_tokens&lt;/b&gt;: int | None&lt;br/&gt;&lt;b&gt;context_max_tokens&lt;/b&gt;: int | None&lt;br/&gt;&lt;b&gt;snoozed_until&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;pending_request&lt;/b&gt;: dict[str, Any] | None&lt;br/&gt;&lt;b&gt;updated_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="285" height="305" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_ProjectWorkspace" parent="1" value="&lt;b&gt;ProjectWorkspace&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=28;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="755" y="945" width="295" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_ProjectWorkspace_fields" parent="cls_ProjectWorkspace" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = ws:&amp;lt;project_folder_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;repo_path&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;worktrees_base_dir&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="28" width="295" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_WorktreeSlot" parent="1" value="&lt;b&gt;WorktreeSlot&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=28;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fde68a;strokeColor=#b45309;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1100" y="945" width="335" height="265" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_WorktreeSlot_fields" parent="cls_WorktreeSlot" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = wt:&amp;lt;project_id&amp;gt;:primary | ...&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;is_primary&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;worktree_path&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;branch&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;active_issue_id&lt;/b&gt;: str | None &lt;span style=&quot;color:#64748b&quot;&gt;// lock -&amp;gt; TaskItem&lt;/span&gt;&lt;br/&gt;&lt;b&gt;external_lock_owner&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;external_lock_source&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;locked_at&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;ahead_count&lt;/b&gt;: int&lt;br/&gt;&lt;b&gt;behind_count&lt;/b&gt;: int&lt;br/&gt;&lt;b&gt;upstream&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="28" width="335" height="237" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_IssueWorktreeBinding" parent="1" value="&lt;b&gt;IssueWorktreeBinding&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=28;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1530" y="945" width="310" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_IssueWorktreeBinding_fields" parent="cls_IssueWorktreeBinding" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = iwb:&amp;lt;issue_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;issue_id&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// -&amp;gt; TaskItem&lt;/span&gt;&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="28" width="310" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_QueuedAction" parent="1" value="&lt;b&gt;QueuedAction&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=28;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1530" y="1110" width="310" height="129" as="geometry" />
+        </mxCell>
+        <mxCell id="cls_QueuedAction_fields" parent="cls_QueuedAction" value="&lt;b&gt;issue_id&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// -&amp;gt; TaskItem&lt;/span&gt;&lt;br/&gt;&lt;b&gt;action_kind&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;agent_id&lt;/b&gt;: str | None &lt;span style=&quot;color:#64748b&quot;&gt;// -&amp;gt; Agent&lt;/span&gt;&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;queued_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="28" width="310" height="101" as="geometry" />
+        </mxCell>
+        <mxCell id="note_kanban_bug" parent="1" value="&lt;b&gt;Problem (tflsfwi3):&lt;/b&gt;&lt;br/&gt;1. Link smuggled in free-text &lt;code&gt;notes=&quot;task:&amp;lt;id&amp;gt;&quot;&lt;/code&gt;&lt;br/&gt;2. &lt;code&gt;removeSubtree()&lt;/code&gt; &amp;amp; MCP delete skip KanbanCard&lt;br/&gt;3. Archive &amp;amp; Tree/MCP &lt;code&gt;done&lt;/code&gt; leave stale cards&lt;br/&gt;4. Random ID → 1:1 uniqueness only client-checked&lt;br/&gt;5. Conflates issue placement vs standalone card" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;size=14;align=left;verticalAlign=top;spacingLeft=8;spacingTop=6;spacingRight=8;fillColor=#fff1f2;strokeColor=#e11d48;fontColor=#881337;fontSize=11;" vertex="1">
+          <mxGeometry x="1150" y="680" width="375" height="155" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_treenode_extends" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="cls_TreeNode" target="cls_Entity">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_folder_extends" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.3;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Folder" target="cls_TreeNode">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_taskitem_extends" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.25;exitY=0;exitDx=0;exitDy=0;entryX=0.6;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_TaskItem" target="cls_TreeNode">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_note_extends" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.2;exitY=0;exitDx=0;exitDy=0;entryX=0.85;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Note" target="cls_TreeNode">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="866" y="275" />
+              <mxPoint x="521" y="275" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_t3thread_extends" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="cls_T3Thread" target="cls_Agent">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_folder_root" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.75;exitY=0;exitDx=0;exitDy=0;entryX=0.2;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Folder" target="root_tree">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="286" y="255" />
+              <mxPoint x="679" y="255" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_folder_self" parent="1" value="parent_id (nesting)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.15;exitY=1;exitDx=0;exitDy=0;entryX=0.45;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Folder" target="cls_Folder">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="109" y="745" />
+              <mxPoint x="198" y="745" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_taskitem_parent" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=1;entryY=0.22;entryDx=0;entryDy=0;" edge="1" source="cls_TaskItem" target="cls_Folder">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_note_parent" parent="1" value="parent_id (Buffer | Tree)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Note" target="root_buffer">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_comment_parent" parent="1" value="parent_id&#10;(TreeNode)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.85;entryDx=0;entryDy=0;" edge="1" source="cls_Comment" target="cls_TaskItem">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_taskitem_deps" parent="1" value="depends_on[]" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.6;exitDx=0;exitDy=0;entryX=1;entryY=0.52;entryDx=0;entryDy=0;" edge="1" source="cls_TaskItem" target="cls_Folder">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_kanban_col_root" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_KanbanColumn" target="root_kanban">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_kanban_card_col" parent="1" value="parent_id (0..N)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.35;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_KanbanCard" target="cls_KanbanColumn">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_kanban_card_task_warn" parent="1" value="notes = &amp;quot;task:&amp;lt;id&amp;gt;&amp;quot; (weak ref, NO cascade)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=8 4;endArrow=classic;endFill=1;strokeColor=#dc2626;strokeWidth=2.5;fontColor=#b91c1c;fontStyle=1;fontSize=11;labelBackgroundColor=#fef2f2;exitX=0;exitY=0.4;exitDx=0;exitDy=0;entryX=1;entryY=0.66;entryDx=0;entryDy=0;" edge="1" source="cls_KanbanCard" target="cls_TaskItem">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1110" y="560" />
+              <mxPoint x="1110" y="548" />
+              <mxPoint x="765" y="548" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_suggestion_root" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Suggestion" target="root_suggestions">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_agent_folder" parent="1" value="parent_id (0..N lobby)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.3;exitY=0;exitDx=0;exitDy=0;entryX=0.55;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Agent" target="cls_Folder">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_agent_taskitem" parent="1" value="parent_id (0..1 assigned)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.7;exitY=0;exitDx=0;exitDy=0;entryX=0.25;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_Agent" target="cls_TaskItem">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="247" y="835" />
+              <mxPoint x="514" y="835" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_ws_folder" parent="1" value="parent_id (1:1 Project)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.25;exitY=0;exitDx=0;exitDy=0;entryX=0.85;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_ProjectWorkspace" target="cls_Folder">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="829" y="845" />
+              <mxPoint x="316" y="845" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_slot_folder" parent="1" value="parent_id (1..N per Project)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.2;exitY=0;exitDx=0;exitDy=0;entryX=0.95;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_WorktreeSlot" target="cls_Folder">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1167" y="875" />
+              <mxPoint x="345" y="875" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_slot_active_issue" parent="1" value="active_issue_id (lock)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.05;exitY=0;exitDx=0;exitDy=0;entryX=0.75;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_WorktreeSlot" target="cls_TaskItem">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1117" y="815" />
+              <mxPoint x="661" y="815" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_iwb_slot" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.18;entryDx=0;entryDy=0;" edge="1" source="cls_IssueWorktreeBinding" target="cls_WorktreeSlot">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_qa_slot" parent="1" value="parent_id&#10;(FIFO)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;" edge="1" source="cls_QueuedAction" target="cls_WorktreeSlot">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_iwb_issue" parent="1" value="issue_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.9;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_IssueWorktreeBinding" target="cls_TaskItem">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1685" y="882" />
+              <mxPoint x="705" y="882" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_qa_agent" parent="1" value="agent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="cls_QueuedAction" target="cls_Agent">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1685" y="1330" />
+              <mxPoint x="195" y="1330" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="divider_current_proposed" parent="1" style="line;strokeWidth=2;direction=south;html=1;dashed=1;dashPattern=8 6;strokeColor=#94a3b8;" vertex="1">
+          <mxGeometry x="1925" y="20" width="10" height="1340" as="geometry" />
+        </mxCell>
+        <mxCell id="p_header_banner" parent="1" value="&lt;b&gt;TriageTree — Proposed Domain Model Rebuild (3-Store Separation + First-Class Board Placement)&lt;/b&gt;&lt;br/&gt;&lt;span style='font-size:11px;color:#065f46'&gt;1. Drop KanbanCard → &lt;b&gt;board: {column_id, rank} | null&lt;/b&gt; on TriageNode &amp;nbsp;|&amp;nbsp; 2. Flat fields + atomic value objects (&lt;code&gt;leeway&lt;/code&gt;, &lt;code&gt;recurrence&lt;/code&gt;) &amp;nbsp;|&amp;nbsp; 3. Separate &lt;b&gt;Synced Domain&lt;/b&gt; vs &lt;b&gt;Machine-Local&lt;/b&gt; vs &lt;b&gt;Ephemeral Telemetry&lt;/b&gt; stores&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=16;spacingRight=16;fillColor=#ecfdf5;strokeColor=#10b981;fontSize=15;fontColor=#064e3b;" vertex="1">
+          <mxGeometry x="1970" y="20" width="1845" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="p_store_domain" parent="1" value="&lt;b&gt;STORE 1: Synced Domain Store (Durable, SQLite WAL, Undoable, Portable Across Machines)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#f0fdf4;strokeColor=#16a34a;fontColor=#15803d;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="1970" y="100" width="1845" height="765" as="geometry" />
+        </mxCell>
+        <mxCell id="p_grp_base" parent="1" value="&lt;b&gt;Clean Inheritance Hierarchy (No Duplicated Fields)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#ffffff;strokeColor=#86efac;fontColor=#166534;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="1990" y="135" width="970" height="265" as="geometry" />
+        </mxCell>
+        <mxCell id="p_grp_board" parent="1" value="&lt;b&gt;Board / Horizon View (Replaces KanbanCard)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#15803d;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="3010" y="135" width="425" height="265" as="geometry" />
+        </mxCell>
+        <mxCell id="p_grp_meta" parent="1" value="&lt;b&gt;Buffer, Suggestions &amp;amp; Stats&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#f5f3ff;strokeColor=#c4b5fd;fontColor=#6d28d9;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="3460" y="135" width="335" height="705" as="geometry" />
+        </mxCell>
+        <mxCell id="p_grp_nodes" parent="1" value="&lt;b&gt;Concrete Tree Entities (Minimal Own Fields)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#eff6ff;strokeColor=#93c5fd;fontColor=#1d4ed8;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="1990" y="415" width="1445" height="425" as="geometry" />
+        </mxCell>
+        <mxCell id="p_store_local" parent="1" value="&lt;b&gt;STORE 2: Machine-Local Store (Local Paths, Worktree Locks, User Settings — Never Exported)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#fffbeb;strokeColor=#f59e0b;fontColor=#b45309;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="1970" y="895" width="1175" height="465" as="geometry" />
+        </mxCell>
+        <mxCell id="p_store_ephemeral" parent="1" value="&lt;b&gt;STORE 3: Ephemeral Live Telemetry (In-Memory Only — Zero SQLite / Undo Churn)&lt;/b&gt;" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=8;fillColor=#f0f9ff;strokeColor=#0ea5e9;fontColor=#0369a1;fontSize=12;container=0;" vertex="1">
+          <mxGeometry x="3170" y="895" width="645" height="465" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Entity" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«sivkit base»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Entity&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2010" y="175" width="195" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Entity_fields" parent="p_cls_Entity" value="&lt;b&gt;id&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;parent_id&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="195" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_TreeNode" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«abstract · ordered in tree/buffer»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;TreeNode&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2245" y="175" width="275" height="141" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_TreeNode_fields" parent="p_cls_TreeNode" value="&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ private&lt;/b&gt;: bool &lt;i&gt;// shared&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ archived_at&lt;/b&gt;: str | None &lt;i&gt;// shared&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ metadata&lt;/b&gt;: dict[str, str] &lt;i&gt;// shared&lt;/i&gt;&lt;/span&gt;" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="275" height="101" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_TriageNode" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«abstract · flat fields + atomic value objects»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;TriageNode&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2555" y="170" width="390" height="175" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_TriageNode_fields" parent="p_cls_TriageNode" value="&lt;b&gt;title&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// flat (1st-level diff)&lt;/span&gt;&lt;br/&gt;&lt;b&gt;description&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// flat (avoid delta bloat)&lt;/span&gt;&lt;br/&gt;&lt;b&gt;importance&lt;/b&gt;: float | None&lt;br/&gt;&lt;b&gt;frozen&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;depends_on&lt;/b&gt;: list[str] &lt;span style=&quot;color:#64748b&quot;&gt;// pruned centrally&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ leeway&lt;/b&gt;: {until, since} | None &lt;i&gt;// atomic pair&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ board&lt;/b&gt;: {column_id, rank} | None &lt;i&gt;// atomic FK -&amp;gt; BoardColumn&lt;/i&gt;&lt;/span&gt;" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="390" height="135" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_BoardColumn" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«replaces KanbanColumn · no KanbanCard!»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;BoardColumn&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#86efac;strokeColor=#15803d;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="3035" y="170" width="380" height="107" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_BoardColumn_fields" parent="p_cls_BoardColumn" value="&lt;b&gt;title&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// Днес / Седмица / Месец&lt;/span&gt;&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="380" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="p_note_kanban_solved" parent="1" value="&lt;b&gt;Why this solves tflsfwi3 by construction:&lt;/b&gt;&lt;br/&gt;• &lt;code&gt;board = {column_id, rank} | null&lt;/code&gt;: atomic, 0 half-null states&lt;br/&gt;• Deleting a node removes placement automatically (0 orphans)&lt;br/&gt;• 1:1 item-to-column guaranteed; zero title duplication&lt;br/&gt;• Quick-add in column creates a real &lt;code&gt;TaskItem&lt;/code&gt;&lt;br/&gt;• Deleting column sets &lt;code&gt;board = null&lt;/code&gt; in 1 undoable delta" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;size=14;align=left;verticalAlign=top;spacingLeft=8;spacingTop=6;spacingRight=8;fillColor=#f0fdf4;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1">
+          <mxGeometry x="3035" y="286" width="380" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Folder" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«extends TriageNode · explicit role»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Folder&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2010" y="460" width="375" height="141" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Folder_fields" parent="p_cls_Folder" value="&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ role&lt;/b&gt;: &amp;quot;folder&amp;quot;|&amp;quot;project&amp;quot;|&amp;quot;periodic&amp;quot; &lt;i&gt;// explicit&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;done&lt;/b&gt;: bool &lt;span style=&quot;color:#64748b&quot;&gt;// ignored if periodic&lt;/span&gt;&lt;br/&gt;&lt;b&gt;t3_project_id&lt;/b&gt;: str | None &lt;span style=&quot;color:#64748b&quot;&gt;// when project&lt;/span&gt;&lt;br/&gt;&lt;b&gt;background&lt;/b&gt;: FolderBackground | None &lt;span style=&quot;color:#64748b&quot;&gt;// atomic&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ recurrence&lt;/b&gt;: {period, days, anchor} | None &lt;i&gt;// atomic&lt;/i&gt;&lt;/span&gt;" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="375" height="101" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_TaskItem" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«extends TriageNode · clean issue core»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;TaskItem&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#bfdbfe;strokeColor=#1d4ed8;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2425" y="460" width="330" height="141" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_TaskItem_fields" parent="p_cls_TaskItem" value="&lt;b&gt;status&lt;/b&gt;: IssueStatus&lt;br/&gt;&lt;b&gt;tomatoes&lt;/b&gt;: int&lt;br/&gt;&lt;b&gt;human_assignee&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;last_assignee_name&lt;/b&gt;: str | None &lt;span style=&quot;color:#64748b&quot;&gt;// archived&lt;/span&gt;&lt;br/&gt;&lt;b&gt;external_ref&lt;/b&gt;: ExternalRef | None &lt;span style=&quot;color:#64748b&quot;&gt;// atomic&lt;/span&gt;" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="330" height="101" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Note" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«extends TreeNode · Pamet-aligned payload»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Note&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2790" y="460" width="280" height="107" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Note_fields" parent="p_cls_Note" value="&lt;b&gt;content&lt;/b&gt;: dict[str, Any] &lt;span style=&quot;color:#64748b&quot;&gt;// {text, url}&lt;/span&gt;&lt;br/&gt;&lt;b&gt;style&lt;/b&gt;: dict[str, Any] &lt;span style=&quot;color:#64748b&quot;&gt;// Pamet interop&lt;/span&gt;&lt;br/&gt;&lt;b&gt;modified_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="280" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Comment" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«extends Entity · parent=TreeNode»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Comment&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2790" y="620" width="280" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Comment_fields" parent="p_cls_Comment" value="&lt;b&gt;body&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;author&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;modified_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="280" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_AgentPlacement" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«extends Entity · durable placement ONLY»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;AgentPlacement&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#a7f3d0;strokeColor=#059669;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="3105" y="460" width="310" height="192" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_AgentPlacement_fields" parent="p_cls_AgentPlacement" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = &amp;lt;t3_thread_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;name&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;pending_dispatch&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;snoozed_until&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;environment_id&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;t3_project_id&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="310" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="p_note_integrity" parent="1" value="&lt;b&gt;Single Domain Integrity Service (Server + Store):&lt;/b&gt;&lt;br/&gt;One atomic handler for &lt;code&gt;delete_subtree&lt;/code&gt;, &lt;code&gt;archive&lt;/code&gt;, and &lt;code&gt;delete_column&lt;/code&gt;:&lt;br/&gt;• Deletes descendant &lt;code&gt;TreeNode&lt;/code&gt;s + &lt;code&gt;Comment&lt;/code&gt;s &amp;amp; rescues &lt;code&gt;AgentPlacement&lt;/code&gt;s&lt;br/&gt;• Prunes dangling &lt;code&gt;depends_on&lt;/code&gt; IDs &amp;amp; notifies Local Store to release locks" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=8;spacingRight=10;fillColor=#eef2ff;strokeColor=#6366f1;fontColor=#312e81;fontSize=11;" vertex="1">
+          <mxGeometry x="2010" y="655" width="745" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="p_note_field_layout" parent="1" value="&lt;b&gt;SivKit Field-Layout Rule (1st-level diffing):&lt;/b&gt; Keep large/independent fields flat top-level (&lt;code&gt;description&lt;/code&gt;, &lt;code&gt;status&lt;/code&gt;, &lt;code&gt;importance&lt;/code&gt;) for tiny deltas, conflict-free merges &amp;amp; declarative migrations. Nest ONLY atomic value objects (&lt;code&gt;board&lt;/code&gt;, &lt;code&gt;leeway&lt;/code&gt;, &lt;code&gt;recurrence&lt;/code&gt;, &lt;code&gt;background&lt;/code&gt;, &lt;code&gt;external_ref&lt;/code&gt;) or polymorphic slots (&lt;code&gt;Note.content&lt;/code&gt;)." style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=10;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#334155;fontSize=11;" vertex="1">
+          <mxGeometry x="2010" y="762" width="745" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Suggestion" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«SivKit Delta»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;Suggestion&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="3485" y="180" width="285" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_Suggestion_fields" parent="p_cls_Suggestion" value="&lt;b&gt;delta_json&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;note&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="285" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_OrgStats" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«singleton»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;OrgActivityStats&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="3485" y="360" width="285" height="107" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_OrgStats_fields" parent="p_cls_OrgStats" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = org-activity-stats&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;counts&lt;/b&gt;: dict[str, int]&lt;br/&gt;&lt;b&gt;last_settled_at&lt;/b&gt;: str | None" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="285" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="p_note_roots" parent="1" value="&lt;b&gt;Virtual Root IDs:&lt;/b&gt;&lt;br/&gt;&lt;code&gt;__tree_root__&lt;/code&gt; — top-level tree&lt;br/&gt;&lt;code&gt;__buffer_root__&lt;/code&gt; — Notes &amp;amp; Agents&lt;br/&gt;&lt;code&gt;__board_root__&lt;/code&gt; — BoardColumns&lt;br/&gt;&lt;code&gt;__suggestions_root__&lt;/code&gt; — Suggestions&lt;br/&gt;&lt;code&gt;__unplaced_agents__&lt;/code&gt; — dismissed" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=8;spacingRight=10;fontFamily=monospace;fillColor=#ffffff;strokeColor=#a78bfa;fontColor=#4c1d95;fontSize=11;" vertex="1">
+          <mxGeometry x="3485" y="510" width="285" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_ProjectWorkspace" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«1:1 with Folder(role=project)»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;ProjectWorkspace&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="1995" y="945" width="275" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_ProjectWorkspace_fields" parent="p_cls_ProjectWorkspace" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = ws:&amp;lt;folder_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;repo_path&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;worktrees_base_dir&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="275" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_WorktreeSlot" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«parent = ProjectWorkspace»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;WorktreeSlot&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fde68a;strokeColor=#b45309;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2305" y="945" width="305" height="209" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_WorktreeSlot_fields" parent="p_cls_WorktreeSlot" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = wt:&amp;lt;project_id&amp;gt;:primary|...&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;is_primary&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;worktree_path&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;branch&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;active_issue_id&lt;/b&gt;: str | None &lt;span style=&quot;color:#64748b&quot;&gt;// lock -&amp;gt; TaskItem&lt;/span&gt;&lt;br/&gt;&lt;b&gt;external_lock_owner&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;external_lock_source&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;locked_at&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="305" height="169" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_IssueWorktreeBinding" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«parent = WorktreeSlot»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;IssueWorktreeBinding&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2655" y="945" width="230" height="107" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_IssueWorktreeBinding_fields" parent="p_cls_IssueWorktreeBinding" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = iwb:&amp;lt;issue_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;issue_id&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// -&amp;gt; TaskItem&lt;/span&gt;&lt;br/&gt;&lt;b&gt;created_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="230" height="67" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_QueuedAction" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«parent = WorktreeSlot (FIFO)»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;QueuedAction&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2655" y="1100" width="230" height="141" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_QueuedAction_fields" parent="p_cls_QueuedAction" value="&lt;b&gt;issue_id&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// -&amp;gt; TaskItem&lt;/span&gt;&lt;br/&gt;&lt;b&gt;action_kind&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;agent_id&lt;/b&gt;: str | None &lt;span style=&quot;color:#64748b&quot;&gt;// -&amp;gt; AgentPlacement&lt;/span&gt;&lt;br/&gt;&lt;b&gt;rank&lt;/b&gt;: float&lt;br/&gt;&lt;b&gt;queued_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="230" height="101" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_UserSettings" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«local ConfigStore singleton»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;UserSettings&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="2915" y="945" width="210" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_UserSettings_fields" parent="p_cls_UserSettings" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = user-settings&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;thread_open_target&lt;/b&gt;: Literal&lt;br/&gt;&lt;b&gt;theme_preference&lt;/b&gt;: Literal&lt;br/&gt;&lt;b&gt;default_t3_project_id&lt;/b&gt;: str | None" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="210" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_AgentRuntime" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«ephemeral · 1:1 with AgentPlacement»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;T3ThreadRuntime&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#bae6fd;strokeColor=#0284c7;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="3195" y="945" width="315" height="328" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_AgentRuntime_fields" parent="p_cls_AgentRuntime" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = &amp;lt;t3_thread_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;b&gt;display_state&lt;/b&gt;: str &lt;span style=&quot;color:#64748b&quot;&gt;// running|waiting|settled|...&lt;/span&gt;&lt;br/&gt;&lt;b&gt;raw_status&lt;/b&gt;: str&lt;br/&gt;&lt;b&gt;is_running&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;active_in_t3&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;settled&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;unread&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;archived&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;pinned&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;is_subagent&lt;/b&gt;: bool&lt;br/&gt;&lt;b&gt;worktree_path&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;branch&lt;/b&gt;: str | None&lt;br/&gt;&lt;b&gt;context_used_tokens&lt;/b&gt;: int | None&lt;br/&gt;&lt;b&gt;context_max_tokens&lt;/b&gt;: int | None&lt;br/&gt;&lt;b&gt;pending_request&lt;/b&gt;: dict | None&lt;br/&gt;&lt;b&gt;updated_at&lt;/b&gt;: str" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="315" height="288" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_GitSlotStatus" parent="1" value="&lt;span style='font-size:10px;font-weight:normal;color:#475569'&gt;«ephemeral · 1:1 with WorktreeSlot»&lt;/span&gt;&lt;br/&gt;&lt;b&gt;WorktreeGitStatus&lt;/b&gt;" style="swimlane;fontStyle=0;align=center;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=40;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#bae6fd;strokeColor=#0284c7;fontColor=#0f172a;fontSize=12;" vertex="1">
+          <mxGeometry x="3535" y="945" width="260" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="p_cls_GitSlotStatus_fields" parent="p_cls_GitSlotStatus" value="&lt;span style=&quot;color:#64748b&quot;&gt;&lt;i&gt;id = &amp;lt;worktree_slot_id&amp;gt;&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ ahead_count&lt;/b&gt;: int &lt;i&gt;// live git&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ behind_count&lt;/b&gt;: int &lt;i&gt;// live git&lt;/i&gt;&lt;/span&gt;&lt;br/&gt;&lt;span style=&quot;color:#15803d&quot;&gt;&lt;b&gt;+ upstream&lt;/b&gt;: str | None &lt;i&gt;// live git&lt;/i&gt;&lt;/span&gt;" style="text;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=5;spacingBottom=5;whiteSpace=wrap;overflow=hidden;strokeColor=none;fillColor=#ffffff;fontFamily=monospace;fontSize=11;fontColor=#1e293b;" vertex="1">
+          <mxGeometry y="40" width="260" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="p_note_ephemeral" parent="1" value="&lt;b&gt;Why separate Ephemeral Store?&lt;/b&gt;&lt;br/&gt;• Token ticks, git ahead/behind &amp;amp; running&lt;br/&gt;  flags no longer dirty SQLite WAL&lt;br/&gt;• Cleaner deltas, smaller DB snapshots,&lt;br/&gt;  zero accidental undo entries&lt;br/&gt;• UI merges &lt;code&gt;AgentPlacement&lt;/code&gt; +&lt;br/&gt;  &lt;code&gt;T3ThreadRuntime&lt;/code&gt; in Projector" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;size=14;align=left;verticalAlign=top;spacingLeft=8;spacingTop=6;spacingRight=8;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0c4a6e;fontSize=11;" vertex="1">
+          <mxGeometry x="3535" y="1105" width="260" height="155" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_tn_ent" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="p_cls_TreeNode" target="p_cls_Entity">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_tr_tn" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=1;entryY=0.45;entryDx=0;entryDy=0;" edge="1" source="p_cls_TriageNode" target="p_cls_TreeNode">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_folder_tr" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.25;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_Folder" target="p_cls_TriageNode">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_task_tr" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.55;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_TaskItem" target="p_cls_TriageNode">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_note_tn" parent="1" value="extends" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=0;endSize=10;strokeColor=#475569;strokeWidth=1.5;fontColor=#475569;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.8;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_Note" target="p_cls_TreeNode">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2917" y="405" />
+              <mxPoint x="2470" y="405" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p_e_triage_board" parent="1" value="board.column_id (0..1)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=classic;endFill=1;strokeColor=#16a34a;strokeWidth=2.5;fontColor=#15803d;fontStyle=1;fontSize=11;labelBackgroundColor=#f0fdf4;exitX=1;exitY=0.55;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="p_cls_TriageNode" target="p_cls_BoardColumn">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_task_folder" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.4;exitDx=0;exitDy=0;entryX=1;entryY=0.4;entryDx=0;entryDy=0;" edge="1" source="p_cls_TaskItem" target="p_cls_Folder">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_comment_node" parent="1" value="parent_id&#10;(TreeNode)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.4;exitDx=0;exitDy=0;entryX=1;entryY=0.85;entryDx=0;entryDy=0;" edge="1" source="p_cls_Comment" target="p_cls_TaskItem">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_agent_target" parent="1" value="parent_id (0..1 Issue | 0..N Folder)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_AgentPlacement" target="p_cls_TaskItem">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="3257" y="665" />
+              <mxPoint x="2570" y="665" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p_e_ws_folder" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.3;exitY=0;exitDx=0;exitDy=0;entryX=0.2;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_ProjectWorkspace" target="p_cls_Folder">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_slot_ws" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.3;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="p_cls_WorktreeSlot" target="p_cls_ProjectWorkspace">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_slot_issue" parent="1" value="active_issue_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.35;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_WorktreeSlot" target="p_cls_TaskItem">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2457" y="875" />
+              <mxPoint x="2520" y="875" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="p_e_iwb_slot" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.2;entryDx=0;entryDy=0;" edge="1" source="p_cls_IssueWorktreeBinding" target="p_cls_WorktreeSlot">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_qa_slot" parent="1" value="parent_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=open;endFill=0;strokeColor=#2563eb;strokeWidth=1.5;fontColor=#1d4ed8;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;" edge="1" source="p_cls_QueuedAction" target="p_cls_WorktreeSlot">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_rt_agent" parent="1" value="1:1 by thread_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.7;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_AgentRuntime" target="p_cls_AgentPlacement">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p_e_git_slot" parent="1" value="1:1 by slot_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#7c3aed;strokeWidth=1.5;fontColor=#6d28d9;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" source="p_cls_GitSlotStatus" target="p_cls_WorktreeSlot">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="3665" y="1320" />
+              <mxPoint x="2457" y="1320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
