@@ -894,11 +894,45 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
             {/* Non-primary worktree indicator on an Issue row */}
             {explicitIssueWorktree && (
               <span
-                className="issue-wt-tag"
-                title={`Targets worktree ${explicitIssueWorktree.label}${explicitIssueWorktree.worktreePath ? `\n${explicitIssueWorktree.worktreePath}` : ""}`}
+                className={[
+                  "issue-wt-tag",
+                  explicitIssueWorktree.behindCount > 0 ? "is-behind" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                title={`Targets worktree ${explicitIssueWorktree.label}${
+                  explicitIssueWorktree.aheadCount > 0 || explicitIssueWorktree.behindCount > 0
+                    ? ` · ${[
+                        explicitIssueWorktree.aheadCount > 0
+                          ? `↑${explicitIssueWorktree.aheadCount} ahead`
+                          : "",
+                        explicitIssueWorktree.behindCount > 0
+                          ? `↓${explicitIssueWorktree.behindCount} behind`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}`
+                    : ""
+                }${explicitIssueWorktree.worktreePath ? `\n${explicitIssueWorktree.worktreePath}` : ""}`}
                 onClick={(e) => e.stopPropagation()}
               >
-                ⎇ {explicitIssueWorktree.label}
+                <span>⎇ {explicitIssueWorktree.label}</span>
+                {explicitIssueWorktree.aheadCount > 0 && (
+                  <span
+                    className="project-wt-sync-up"
+                    aria-label={`${explicitIssueWorktree.aheadCount} ahead`}
+                  >
+                    ↑{explicitIssueWorktree.aheadCount}
+                  </span>
+                )}
+                {explicitIssueWorktree.behindCount > 0 && (
+                  <span
+                    className="project-wt-sync-down"
+                    aria-label={`${explicitIssueWorktree.behindCount} behind`}
+                  >
+                    ↓{explicitIssueWorktree.behindCount}
+                  </span>
+                )}
               </span>
             )}
 

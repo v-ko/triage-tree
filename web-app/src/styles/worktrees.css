@@ -50,21 +50,20 @@
   color: var(--blue-text-strong);
 }
 .project-wt-badge.is-behind:not(.is-locked) {
-  border-color: var(--red-border-strong);
-  background: var(--red-bg);
-  color: var(--red-text);
+  border-color: var(--red-border);
 }
 
 .project-wt-sync-up,
 .project-wt-sync-down {
   font-family: var(--mono);
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   flex-shrink: 0;
+  letter-spacing: -0.02em;
 }
 .project-wt-sync-up {
-  color: var(--green-text, #16a34a);
+  color: var(--text-muted);
 }
 .project-wt-sync-down {
   color: var(--red-text, #dc2626);
@@ -103,6 +102,7 @@
 .issue-wt-tag {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   height: 18px;
   padding: 0 6px;
   margin-left: 4px;
@@ -115,6 +115,9 @@
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
+}
+.issue-wt-tag.is-behind {
+  border-color: var(--red-border);
 }
 
 .agent-dispatch-split.will-queue {
