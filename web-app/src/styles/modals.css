@@ -50,6 +50,49 @@
   color: var(--green-text);
   border-color: var(--green-border);
 }
+.settings-sync-pill.update-ready {
+  background: var(--blue-bg);
+  color: var(--blue-text);
+  border-color: var(--blue-border);
+}
+.settings-sync-pill.update-warn {
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  border-color: var(--amber-border);
+}
+.settings-updates-field {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+}
+.settings-updates-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-updates-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.settings-updates-meta code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+}
+.settings-updates-error {
+  font-size: 11px;
+  color: var(--red-text);
+  word-break: break-word;
+}
+.settings-updates-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
 .settings-modal-body {
   padding: 16px;
   display: flex;

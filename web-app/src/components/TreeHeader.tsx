@@ -9,10 +9,19 @@ import { PRIORITY_HORIZON_OPTIONS, type PriorityHorizon } from "../model/TaskIte
 import { ArchiveSettledModal } from "./ArchiveSettledModal";
 import { SettingsModal } from "./SettingsModal";
 import { AppTreeIcon, ArchiveBoxIcon, SettingsIcon, SparklesIcon, UserIcon } from "./Icons";
+import { useAppUpdateStatus } from "../services/UpdateService";
 
 export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }) => {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const updater = useAppUpdateStatus();
+  const updateStatus = updater.status;
+  const showUpdatePill =
+    updater.restarting ||
+    updateStatus?.state === "update_available" ||
+    updateStatus?.state === "restart_required" ||
+    updateStatus?.state === "dirty" ||
+    updateStatus?.state === "updating";
   const rev = state.reviewSessionRows;
   const pos = state.reviewMode ? rev.findIndex((r) => r.item.id === state.reviewId) : -1;
   const unratedRemaining = state.reviewableItemIds.size;
@@ -214,6 +223,41 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
       >
         Buffer ({state.bufferTotalCount})
       </button>
+      {showUpdatePill && (
+        <button
+          className={`hdr-btn update-pill ${
+            updater.restarting || updateStatus?.state === "updating"
+              ? "updating"
+              : updateStatus?.state === "dirty"
+                ? "dirty"
+                : "ready"
+          }`}
+          type="button"
+          disabled={updater.restarting || updateStatus?.state === "updating"}
+          title={
+            updater.restarting || updateStatus?.state === "updating"
+              ? "Updating and restarting Triage Tree…"
+              : updateStatus?.state === "dirty"
+                ? `${updateStatus.message} — open Settings to inspect`
+                : `${updateStatus?.message ?? "Update available"}${
+                    updateStatus?.commit_summary ? ` — ${updateStatus.commit_summary}` : ""
+                  } (click to update & restart)`
+          }
+          onClick={() => {
+            if (updateStatus?.state === "dirty") {
+              setSettingsModalOpen(true);
+            } else {
+              void updater.applyUpdate(false);
+            }
+          }}
+        >
+          {updater.restarting || updateStatus?.state === "updating"
+            ? "Updating…"
+            : updateStatus?.state === "dirty"
+              ? "Update (dirty)"
+              : `↑ Update${(updateStatus?.behind ?? 0) > 1 ? ` (${updateStatus?.behind})` : ""}`}
+        </button>
+      )}
       <button
         className={`hdr-btn icon-btn ${settingsModalOpen ? "active" : ""}`}
         type="button"
@@ -232,6 +276,7 @@ export const TreeHeader: React.FC<{ state: AppViewState }> = observer(({ state }
         state={state}
         open={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
+        updater={updater}
       />
     </div>
   );

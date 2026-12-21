@@ -45,11 +45,13 @@ from triage_tree_server.routes.schemas import (
 )
 from triage_tree_server.routes.t3_routes import build_t3_router
 from triage_tree_server.routes.tree_routes import build_tree_router
+from triage_tree_server.routes.update_routes import build_update_router
 from triage_tree_server.routes.worktree_routes import build_worktree_router
 from triage_tree_server.storage_service import StorageService
 from triage_tree_server.t3_bridge import T3BridgeService
 from triage_tree_server.worktree_lock import WorktreeLockService
 from triage_tree_server.worktree_service import WorktreeService
+from sivkit.updater import UpdateClient
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +99,7 @@ def build_router(
     worktree_service: WorktreeService | None = None,
     worktree_lock: WorktreeLockService | None = None,
     active_chat: ActiveChatCoordinator | None = None,
+    update_client: UpdateClient | None = None,
 ) -> APIRouter:
     router = APIRouter()
     wt_service = worktree_service or WorktreeService(storage.store)
@@ -116,6 +119,7 @@ def build_router(
         )
     )
     router.include_router(build_worktree_router(wt_service, wt_lock))
+    router.include_router(build_update_router(update_client))
 
     @router.websocket("/store/ws")
     async def store_ws(websocket: WebSocket) -> None:

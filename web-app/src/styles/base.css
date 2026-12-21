@@ -102,6 +102,26 @@ input, textarea, select, button {
   color: var(--blue-text);
   font-weight: 600;
 }
+.hdr-btn.update-pill.ready {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green-text);
+  font-weight: 600;
+}
+.hdr-btn.update-pill.ready:hover {
+  filter: brightness(0.96);
+}
+.hdr-btn.update-pill.dirty {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+  font-weight: 600;
+}
+.hdr-btn.update-pill.updating {
+  background: var(--blue-bg);
+  border-color: var(--blue-border);
+  color: var(--blue-text);
+}
 .review-progress {
   font-size: 11.5px;
   font-family: var(--mono);

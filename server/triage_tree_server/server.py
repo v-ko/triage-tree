@@ -9,6 +9,7 @@ import logging
 import os
 from contextlib import asynccontextmanager, suppress
 from datetime import date
+from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 import sivkit
@@ -18,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sivkit.loop import AsyncioMainLoop
+from sivkit.updater import UpdateClient
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from triage_tree_server.chat_targets import (
@@ -67,6 +69,8 @@ def create_app(
     chat_adapters: dict[str, ChatStateAdapter] | None = None,
     worktree_poll_interval: float | None = None,
     worktree_fetch_interval: float | None = None,
+    enable_updater: bool = True,
+    update_client: UpdateClient | None = None,
 ) -> FastAPI:
     resolved_dir = data_dir or Path(
         os.environ.get("TRIAGE_TREE_DATA_DIR", str(Path.home() / "triage_tree_data"))
@@ -122,6 +126,23 @@ def create_app(
         )
         chat_coordinator = ActiveChatCoordinator(storage, adapters)
 
+    if update_client is not None:
+        resolved_updater: UpdateClient | None = update_client
+    elif enable_updater:
+        repo_dir = Path(__file__).resolve().parents[2]
+        try:
+            app_version = importlib_metadata.version("triage-tree-server")
+        except importlib_metadata.PackageNotFoundError:
+            app_version = "0.0.0"
+        resolved_updater = UpdateClient.from_env(
+            "triage-tree",
+            repo_dir=repo_dir,
+            env_prefix="TRIAGE_TREE",
+            version=app_version,
+        )
+    else:
+        resolved_updater = None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         sivkit.set_main_loop(AsyncioMainLoop())
@@ -138,6 +159,8 @@ def create_app(
         if bridge is not None:
             bridge.start()
         await chat_coordinator.start()
+        if resolved_updater is not None:
+            resolved_updater.start_polling()
         refresh_task = asyncio.create_task(
             worktrees.run_auto_refresh_loop(
                 interval_seconds=resolved_poll_interval,
@@ -171,6 +194,8 @@ def create_app(
                 await spawn_task
             with suppress(asyncio.CancelledError):
                 await refresh_task
+            if resolved_updater is not None:
+                resolved_updater.stop_polling()
             worktree_lock.stop()
             await chat_coordinator.stop()
             if bridge is not None:
@@ -184,6 +209,7 @@ def create_app(
     app.state.active_chat = chat_coordinator
     app.state.worktrees = worktrees
     app.state.worktree_lock = worktree_lock
+    app.state.updater = resolved_updater
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_CORS_ORIGINS,
@@ -199,6 +225,7 @@ def create_app(
             worktree_service=worktrees,
             worktree_lock=worktree_lock,
             active_chat=chat_coordinator,
+            update_client=resolved_updater,
         )
     )
 
