@@ -17,9 +17,14 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from assistant.agents.t3_connection import T3ServerEndpoint, T3TokenProvider
+from assistant.model.trajectory import Message, Run
 from triage_tree_server.bulgarian_names import BULGARIAN_NAMES, pick_bulgarian_name
 from triage_tree_server.server import create_app
-from triage_tree_server.t3_bridge import T3BridgeService, derive_t3_thread_state
+from triage_tree_server.t3_bridge import (
+    T3BridgeService,
+    derive_t3_thread_state,
+    entities_to_chat_messages,
+)
 from triage_tree_server.t3_uri import normalize_resource_uri, parse_t3_thread_uri
 
 
@@ -804,6 +809,66 @@ def test_t3_bridge_state_controls_and_live_chat_stream(tmp_path: Path) -> None:
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
+
+
+def test_entities_to_chat_messages_orders_imported_and_inherited_history_before_local_runs() -> None:
+    entities = [
+        Run(id="run-local-1", agent="copilot", status="done", created_at="2026-12-20T12:12:35Z"),
+        Message(
+            id="imp-1",
+            run_id="",
+            seq=0,
+            role="user",
+            kind="text",
+            text="Imported user",
+            created_at="2026-12-11T12:00:00Z",
+        ),
+        Message(
+            id="imp-2",
+            run_id="",
+            seq=1,
+            role="assistant",
+            kind="text",
+            text="Imported assistant",
+            created_at="2026-12-11T12:00:05Z",
+        ),
+        Message(
+            id="parent-1",
+            run_id="run-parent-1",
+            seq=2,
+            role="user",
+            kind="text",
+            text="Inherited user",
+            created_at="2026-12-15T09:00:00Z",
+        ),
+        Message(
+            id="local-1",
+            run_id="run-local-1",
+            seq=3,
+            role="user",
+            kind="text",
+            text="New user",
+            created_at="2026-12-20T12:12:32Z",
+        ),
+        Message(
+            id="local-2",
+            run_id="run-local-1",
+            seq=4,
+            role="assistant",
+            kind="text",
+            text="New assistant",
+            created_at="2026-12-20T12:14:00Z",
+        ),
+    ]
+    projected = entities_to_chat_messages(entities)
+    assert [m["parts"][0]["text"] for m in projected] == [
+        "Imported user",
+        "Imported assistant",
+        "Inherited user",
+        "New user",
+        "New assistant",
+    ]
+
 
 
 def test_single_assignee_move_displace_and_mcp(tmp_path: Path, monkeypatch: Any) -> None:

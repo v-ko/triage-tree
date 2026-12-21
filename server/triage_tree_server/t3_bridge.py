@@ -397,12 +397,34 @@ def entities_to_chat_messages(entities: list[Any]) -> list[dict[str, Any]]:
         elif isinstance(entity, ToolResult):
             results_by_run_call[(entity.run_id, entity.call_id)] = entity
 
-    runs.sort(key=lambda r: (r.created_at, r.id))
-    ordered_run_ids = [r.id for r in runs]
-    seen_runs = set(ordered_run_ids)
-    for rid in sorted(items_by_run.keys()):
-        if rid not in seen_runs:
-            ordered_run_ids.append(rid)
+    runs_by_id = {r.id: r for r in runs}
+    buckets: list[tuple[str, float | None, int]] = []
+    for rid, items in items_by_run.items():
+        if not items:
+            continue
+        run_obj = runs_by_id.get(rid)
+        run_dt = _parse_iso_dt(run_obj.created_at) if run_obj is not None else None
+        best_ts: float | None = run_dt.timestamp() if run_dt is not None else None
+        min_seq = min(ent.seq for _kind, ent in items)
+        for _kind, ent in items:
+            item_dt = _parse_iso_dt(ent.created_at)
+            if item_dt is not None:
+                item_ts = item_dt.timestamp()
+                if best_ts is None or item_ts < best_ts:
+                    best_ts = item_ts
+        buckets.append((rid, best_ts, min_seq))
+
+    if all(ts is not None for _rid, ts, _min_seq in buckets):
+        buckets.sort(key=lambda b: (b[1], b[2], b[0]))  # type: ignore[arg-type]
+    else:
+        buckets.sort(
+            key=lambda b: (
+                b[2],
+                b[1] if b[1] is not None else float("inf"),
+                b[0],
+            )
+        )
+    ordered_run_ids = [rid for rid, _ts, _min_seq in buckets]
 
     out: list[dict[str, Any]] = []
 
