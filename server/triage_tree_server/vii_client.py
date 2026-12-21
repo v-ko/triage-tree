@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_VII_SERVER_URL = "http://127.0.0.1:51177"
-DEFAULT_VII_TOKEN_FILE = Path.home() / ".config" / "vii-assistant" / "desktop-token"
+DEFAULT_VII_TOKEN_FILE = Path.home() / ".config" / "vii" / "desktop-token"
 
 
 class ViiOpenError(RuntimeError):
@@ -40,6 +40,12 @@ def resolve_vii_token_file(token_file: Path | None = None) -> Path:
     env_path = os.environ.get("VII_DESKTOP_TOKEN_FILE", "").strip()
     if env_path:
         return Path(env_path).expanduser()
+    config_dir = os.environ.get("VII_CONFIG_DIR", "").strip()
+    if config_dir:
+        return Path(config_dir).expanduser() / "desktop-token"
+    xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg_config:
+        return Path(xdg_config).expanduser() / "vii" / "desktop-token"
     return DEFAULT_VII_TOKEN_FILE
 
 

@@ -12,7 +12,38 @@ import pytest
 from fastapi.testclient import TestClient
 
 from triage_tree_server.server import create_app
-from triage_tree_server.vii_client import ViiOpenError, open_thread_in_vii
+from triage_tree_server.vii_client import (
+    DEFAULT_VII_TOKEN_FILE,
+    ViiOpenError,
+    open_thread_in_vii,
+    resolve_vii_token_file,
+)
+
+
+def test_resolve_vii_token_file_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VII_DESKTOP_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("VII_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+    assert DEFAULT_VII_TOKEN_FILE == Path.home() / ".config" / "vii" / "desktop-token"
+    assert resolve_vii_token_file() == DEFAULT_VII_TOKEN_FILE
+
+    xdg_dir = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
+    assert resolve_vii_token_file() == xdg_dir / "vii" / "desktop-token"
+
+    vii_cfg = tmp_path / "vii-cfg"
+    monkeypatch.setenv("VII_CONFIG_DIR", str(vii_cfg))
+    assert resolve_vii_token_file() == vii_cfg / "desktop-token"
+
+    explicit_env = tmp_path / "custom-token"
+    monkeypatch.setenv("VII_DESKTOP_TOKEN_FILE", str(explicit_env))
+    assert resolve_vii_token_file() == explicit_env
+
+    explicit_arg = tmp_path / "arg-token"
+    assert resolve_vii_token_file(explicit_arg) == explicit_arg
 
 
 def test_vii_client_and_open_chat_endpoint(
