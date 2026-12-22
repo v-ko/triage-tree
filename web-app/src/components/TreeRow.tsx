@@ -190,8 +190,8 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
     const projectHasRepo = isProjectFolder && Boolean(state.getProjectWorkspace(item.id)?.repoPath);
     const projectWorktrees = projectHasRepo ? state.getWorktreeSlotsForProject(item.id) : [];
     const collapsedStatusEntries =
-      isProjectFolder && isCollapsed && !isEditing
-        ? state.getProjectStatusIndicators(item.id)
+      isFolder && !isPeriodicFolder && !inPeriodicTemplate && isCollapsed && !isEditing
+        ? state.getFolderStatusIndicators(item.id)
         : null;
     const explicitIssueWorktree =
       item.nodeKind === "issue" ? state.getExplicitWorktreeSlotForIssue(item.id) : null;
@@ -986,7 +986,7 @@ export const TreeRow: React.FC<TreeRowProps> = observer(
               </div>
             )}
 
-            {/* Collapsed project child status indicators (1 row -> 2 rows -> tomato-style shrink) */}
+            {/* Collapsed folder/project child status indicators (1 row -> 2 rows -> tomato-style shrink) */}
             {collapsedStatusEntries && collapsedStatusEntries.length > 0 && (
               <ProjectStatusRollup
                 state={state}

@@ -14,6 +14,8 @@ import {
 import {
   BUFFER_ROOT_ID,
   clampImportance,
+  type CollapsedChildStatusEntry,
+  collectFolderStatusIndicators,
   computeDerivedNodeStates,
   computeEffectiveImportance,
   computeTreePrismMap,
@@ -22,8 +24,6 @@ import {
   horizonCutoffIso,
   horizonLabel,
   horizonSpanDays,
-  isActiveDraftNode,
-  IssueStatus,
   type ItemKind,
   NodePrismState,
   normalizeImportance,
@@ -98,22 +98,7 @@ export {
   WorktreeSlotViewState,
 };
 
-export interface CollapsedChildStatusEntry {
-  id: string;
-  title: string;
-  status: IssueStatus;
-  frozen: boolean;
-}
-
-const STATUS_ROLLUP_ORDER: Record<IssueStatus, number> = {
-  "review-needed": 0,
-  "qa-needed": 1,
-  "in-progress": 2,
-  ready: 3,
-  "": 4,
-  done: 5,
-  rejected: 6,
-};
+export type { CollapsedChildStatusEntry };
 
 export interface PriorityQueueEntry extends PriorityQueueSortable {
   item: TaskItemViewState | FolderViewState | NoteViewState;
@@ -1072,58 +1057,16 @@ export class AppViewState {
 
   /**
    * Collect visible status indicators for all non-archived descendants of a collapsed
-   * project (skipping hidden private items and periodic template hosts/blueprints),
+   * folder or project (skipping hidden private items and periodic template hosts/blueprints),
    * grouped by status urgency while preserving tree order within each status.
    */
-  getProjectStatusIndicators(projectId: string): CollapsedChildStatusEntry[] {
-    const byParent = this.childrenByParentId;
-    const derivedMap = this.derivedNodeStates;
-    const entries: CollapsedChildStatusEntry[] = [];
-    const visited = new Set<string>([projectId]);
-
-    const walk = (parentId: string, ancFrozen: boolean, ancPrivate: boolean) => {
-      const children = byParent.get(parentId) || [];
-      for (const node of children) {
-        if (visited.has(node.id)) continue;
-        visited.add(node.id);
-        if (node.isArchivedSelf) continue;
-        const effPrivate = ancPrivate || node.isPrivateSelf;
-        if (this.hidePrivate && effPrivate) continue;
-        if (node.isPeriodicSelf) continue;
-
-        const isFolder = node.nodeKind === "folder";
-        const closed = node.isDone || node.isRejected;
-        const derived = derivedMap.get(node.id);
-        const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
-
-        if (isFolder) {
-          if (node.isDone) {
-            entries.push({
-              id: node.id,
-              title: node.title,
-              status: "done",
-              frozen: false,
-            });
-          }
-        } else {
-          const status: IssueStatus = node.status;
-          if (status !== "" || isActiveDraftNode(node, effFrozen)) {
-            entries.push({
-              id: node.id,
-              title: node.title,
-              status,
-              frozen: effFrozen,
-            });
-          }
-        }
-
-        walk(node.id, ancFrozen || node.isFrozenSelf, effPrivate);
-      }
-    };
-
-    walk(projectId, false, false);
-    entries.sort((a, b) => STATUS_ROLLUP_ORDER[a.status] - STATUS_ROLLUP_ORDER[b.status]);
-    return entries;
+  getFolderStatusIndicators(folderId: string): CollapsedChildStatusEntry[] {
+    return collectFolderStatusIndicators(folderId, {
+      getNode: (id) => this.getTreeNode(id),
+      childrenByParentId: this.childrenByParentId,
+      derivedNodeStates: this.derivedNodeStates,
+      hidePrivate: this.hidePrivate,
+    });
   }
 
   /** Nearest enclosing Periodic template host Folder, or null if outside any Periodic template. */

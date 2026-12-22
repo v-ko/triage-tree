@@ -588,7 +588,7 @@
   margin-left: 6px;
 }
 
-/* Collapsed project row child status rollup (1 row -> 2 rows -> adaptive shrink) */
+/* Collapsed folder/project row child status rollup (1 row -> 2 rows -> adaptive shrink) */
 .project-status-rollup {
   flex: 1 1 72px;
   min-width: 0;

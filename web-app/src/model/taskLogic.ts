@@ -700,7 +700,7 @@ export interface StatusRollupGridLayout {
 }
 
 /**
- * Adaptive packing for collapsed project child status indicators inside `boxW × boxH`:
+ * Adaptive packing for collapsed folder/project child status indicators inside `boxW × boxH`:
  * 1. Fits on a single row at full badge size (20px) when space permits.
  * 2. Switches to 2 rows (up to 13px in a 28px row) when 1 row fills up.
  * 3. Progressively shrinks across 2..3 rows (down to 7px, like `computeTomatoGrid`)
@@ -1062,4 +1062,117 @@ export function resolveDependencyRowTarget(
   }
 
   return null;
+}
+
+export interface CollapsedChildStatusEntry {
+  id: string;
+  title: string;
+  status: IssueStatus;
+  frozen: boolean;
+}
+
+export interface FolderStatusRollupNode {
+  id: string;
+  parentId: string;
+  title: string;
+  nodeKind: ItemKind;
+  status: IssueStatus;
+  isDone: boolean;
+  isRejected: boolean;
+  isFrozenSelf: boolean;
+  isPrivateSelf: boolean;
+  isArchivedSelf: boolean;
+  isPeriodicSelf: boolean;
+  metadata: Record<string, unknown>;
+}
+
+const STATUS_ROLLUP_ORDER: Record<IssueStatus, number> = {
+  "review-needed": 0,
+  "qa-needed": 1,
+  "in-progress": 2,
+  ready: 3,
+  "": 4,
+  done: 5,
+  rejected: 6,
+};
+
+/**
+ * Collect visible status indicators for all non-archived descendants of a collapsed
+ * folder or project (skipping hidden private items and periodic template hosts/blueprints),
+ * inheriting ancestor frozen/private state and grouping by status urgency while
+ * preserving tree order within each status.
+ */
+export function collectFolderStatusIndicators(
+  folderId: string,
+  opts: {
+    getNode: (id: string) => FolderStatusRollupNode | undefined;
+    childrenByParentId: ReadonlyMap<string, readonly FolderStatusRollupNode[]>;
+    derivedNodeStates: ReadonlyMap<string, DerivedNodeState>;
+    hidePrivate: boolean;
+  }
+): CollapsedChildStatusEntry[] {
+  const { getNode, childrenByParentId, derivedNodeStates, hidePrivate } = opts;
+
+  const root = getNode(folderId);
+  if (!root || root.nodeKind !== "folder") return [];
+
+  let initialFrozen = false;
+  let initialPrivate = false;
+  const ancSeen = new Set<string>();
+  let cur: FolderStatusRollupNode | undefined = root;
+  while (cur && !ancSeen.has(cur.id)) {
+    ancSeen.add(cur.id);
+    if (cur.isArchivedSelf || cur.isPeriodicSelf) return [];
+    if (cur.isFrozenSelf) initialFrozen = true;
+    if (cur.isPrivateSelf) initialPrivate = true;
+    cur = getNode(cur.parentId);
+  }
+  if (hidePrivate && initialPrivate) return [];
+
+  const entries: CollapsedChildStatusEntry[] = [];
+  const visited = new Set<string>([folderId]);
+
+  const walk = (parentId: string, ancFrozen: boolean, ancPrivate: boolean) => {
+    const children = childrenByParentId.get(parentId) || [];
+    for (const node of children) {
+      if (visited.has(node.id)) continue;
+      visited.add(node.id);
+      if (node.isArchivedSelf) continue;
+      const effPrivate = ancPrivate || node.isPrivateSelf;
+      if (hidePrivate && effPrivate) continue;
+      if (node.isPeriodicSelf) continue;
+
+      const isFolder = node.nodeKind === "folder";
+      const closed = node.isDone || node.isRejected;
+      const derived = derivedNodeStates.get(node.id);
+      const effFrozen = !closed && (ancFrozen || Boolean(derived?.frozen ?? node.isFrozenSelf));
+
+      if (isFolder) {
+        if (node.isDone) {
+          entries.push({
+            id: node.id,
+            title: node.title,
+            status: "done",
+            frozen: false,
+          });
+        }
+      } else {
+        const status: IssueStatus = node.status;
+        if (status !== "" || isActiveDraftNode(node, effFrozen)) {
+          entries.push({
+            id: node.id,
+            title: node.title,
+            status,
+            frozen: effFrozen,
+          });
+        }
+      }
+
+      walk(node.id, ancFrozen || node.isFrozenSelf, effPrivate);
+    }
+  };
+
+  walk(folderId, initialFrozen, initialPrivate);
+  entries.sort((a, b) => STATUS_ROLLUP_ORDER[a.status] - STATUS_ROLLUP_ORDER[b.status]);
+  return entries;
 }

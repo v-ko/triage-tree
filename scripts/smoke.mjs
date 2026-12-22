@@ -3540,7 +3540,115 @@ async function run() {
         ),
       "Plain folder renders cover starting after selection column"
     );
-    step("12c. Project & folder cover upload, non-gutter render, root issue weight, reload & remove");
+
+    // Collapsed non-project folders (root and nested) aggregate child status icons like projects
+    const plainSubFolder = await apiJson("/api/folders", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Plain Nested Folder",
+        parent_id: plainFolder.id,
+        is_project: false,
+      }),
+    });
+    const pfReview = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Folder review child",
+        parent_id: plainSubFolder.id,
+        status: "review-needed",
+      }),
+    });
+    const pfReady = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Folder ready child",
+        parent_id: plainSubFolder.id,
+        status: "ready",
+      }),
+    });
+    const pfDraft = await apiJson("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Folder draft child",
+        parent_id: plainSubFolder.id,
+      }),
+    });
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${pfReview.id}"]') &&
+                   document.querySelector('#treePane .row[data-id="${pfReady.id}"]') &&
+                   document.querySelector('#treePane .row[data-id="${pfDraft.id}"]'))`
+        ),
+      "Plain folder nested children rendered"
+    );
+    const expandedPlainFolderHeight = await page.evaluate(
+      `Math.round(document.querySelector('#treePane .row[data-id="${plainFolder.id}"]')?.getBoundingClientRect().height || 0)`
+    );
+    await page.click(`#treePane .row[data-id="${plainFolder.id}"] .chevron`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${plainSubFolder.id}"]') &&
+           Boolean(document.querySelector('#treePane .row[data-id="${plainFolder.id}"]:not(.is-project) .project-status-rollup'))`
+        ),
+      "Collapsed plain folder hides descendants and renders status rollup"
+    );
+    const folderRollupCheck = await page.evaluate(`(() => {
+      const row = document.querySelector('#treePane .row[data-id="${plainFolder.id}"]:not(.is-project)');
+      const rollup = row?.querySelector('.project-status-rollup');
+      const grid = rollup?.querySelector('.project-status-grid');
+      const chips = [...(rollup?.querySelectorAll('.project-status-chip') || [])];
+      const classes = chips.map((c) => [...c.classList].find((k) => k.startsWith('state-')));
+      const revIdx = classes.indexOf('state-review-needed');
+      const readyIdx = classes.indexOf('state-ready');
+      const draftIdx = classes.indexOf('state-draft');
+      const rowHeight = Math.round(row?.getBoundingClientRect().height || 0);
+      const fitsWidth = Boolean(rollup && grid && grid.getBoundingClientRect().width <= rollup.getBoundingClientRect().width + 1);
+      return {
+        count: chips.length,
+        ordered: revIdx === 0 && readyIdx === 1 && draftIdx === 2,
+        sameHeight: Math.abs(rowHeight - ${expandedPlainFolderHeight}) <= 1,
+        fitsWidth,
+      };
+    })()`);
+    assert.deepEqual(
+      folderRollupCheck,
+      { count: 3, ordered: true, sameHeight: true, fitsWidth: true },
+      "Collapsed plain folder must aggregate ordered descendant status indicators within row height & width"
+    );
+    await page.click(`#treePane .row[data-id="${plainFolder.id}"] .project-status-chip.state-review-needed`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `Boolean(document.querySelector('#treePane .row[data-id="${pfReview.id}"]')) &&
+           document.querySelector('#treePane .row[data-id="${pfReview.id}"]')?.classList.contains('selected') &&
+           !document.querySelector('#treePane .row[data-id="${plainFolder.id}"] .project-status-rollup')`
+        ),
+      "Clicking collapsed plain folder status chip expands folder, selects descendant, and hides rollup"
+    );
+    // Nested plain folder also aggregates status icons when collapsed
+    await page.click(`#treePane .row[data-id="${plainSubFolder.id}"] .chevron`);
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!document.querySelector('#treePane .row[data-id="${pfReview.id}"]') &&
+           document.querySelectorAll('#treePane .row[data-id="${plainSubFolder.id}"]:not(.is-project) .project-status-chip').length === 3`
+        ),
+      "Collapsed nested plain folder renders child status rollup"
+    );
+    // Clean up temporary nested folder and children (click gutter so rollup chips aren't hit)
+    await page.click(`#treePane .row[data-id="${plainSubFolder.id}"] .row-select-col`);
+    await waitFor(
+      () => page.evaluate(`document.querySelector('#treePane .row[data-id="${plainSubFolder.id}"]')?.classList.contains('selected')`),
+      "Temporary plain nested folder selected for cleanup"
+    );
+    await page.press("Delete");
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('#treePane .row[data-id="${plainSubFolder.id}"]')`),
+      "Temporary plain nested folder cleaned up"
+    );
+    step("12c. Project & folder cover upload, non-gutter render, root issue weight, folder status rollup, reload & remove");
 
     // 12d. Theme switching (Light / Dark / Auto) via SettingsModal & persistence across reload
     await page.click('button[aria-label="Settings"]');
